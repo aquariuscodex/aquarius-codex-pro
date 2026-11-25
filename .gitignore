@@ -217,7 +217,32 @@ tempCodeRunnerFile.py
 # Marimo
 marimo/_static/
 marimo/_lsp/
-__marimo__/
 
-# Streamlit
-.streamlit/secrets.toml
+# --- Aquarius Codex Pro (dane prywatne i robocze) ---
+gui_config.json
+.env
+.vscode/
+
+# Foldery robocze, wyniki, kopie i runtime
+pdf_out/
+logs/
+venv/
+backup/
+Temp/
+WebView2Runtime/
+__pycache__/
+*.pyc
+
+# Prywatne narzedzia i notatki (nie publikowac)
+verify_fingerprint.py
+sprawdz_podpis.bat
+komendy.txt
+nfo.txt
+
+# Robocze grafiki i pliki testowe ksiazek
+gui3.jpg
+Logo1.jpg
+Logo2.jpg
+Logo3.jpg
+*.pdf
+*.epub
