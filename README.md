@@ -14,4 +14,4 @@ Local, privacy-first AI tool for translating PDF books into HTML, PDF (with book
 
 ## 🖥️ Interface Preview
 
-![Aquarius Codex Pro GUI](assets/Aquarius_GUI3.jpg)
+![Aquarius Codex Pro GUI](assets/Aquarius_GUI3.png)
