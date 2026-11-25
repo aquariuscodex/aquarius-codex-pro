@@ -15,3 +15,8 @@ Local, privacy-first AI tool for translating PDF books into HTML, PDF (with book
 ## 🖥️ Interface Preview
 
 ![Aquarius Codex Pro GUI](assets/Aquarius_GUI3.png)
+
+## Presentation 
+[https://vm.tiktok.com/ZN8uUPYL8/]
+
+[https://www.tiktok.com/@jogin87](https://www.tiktok.com/@jogin87)
