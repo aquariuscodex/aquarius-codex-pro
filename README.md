@@ -4,9 +4,9 @@
 
 <p align="center">
   <b>🇬🇧 English</b> &nbsp;|&nbsp;
-  <a href="README_PL.md">🇵🇱 Polski</a> &nbsp;|&nbsp;
-  <a href="README_RU.md">🇷🇺 Русский</a> &nbsp;|&nbsp;
-  <a href="README_ZH.md">🇨🇳 中文</a>
+  <a href="assets/PL_README.md">🇵🇱 Polski</a> &nbsp;|&nbsp;
+  <a href="assets/RU_README.md">🇷🇺 Русский</a> &nbsp;|&nbsp;
+  <a href="assets/ZH_README.md">🇨🇳 中文</a>
 </p>
 
 # Aquarius Codex Pro v1.6.5 | Hybrid AI Book Translator
@@ -99,6 +99,6 @@ Built for long, complex books (even 2,000+ pages), it splits documents into resi
 - **Support on Ko-fi:** [https://ko-fi.com/jogin87](https://ko-fi.com/jogin87)
 
 Copyright © 2026 Michał Chałupczak (@jogin87).  
-Distributed under a **Non-Commercial Source-Available License** (see `LICENSE`).  
+Distributed under a **Non-Commercial Source-Available License** (see [LICENSE](LICENSE)).  
 - **Commercial inquiries & support:** contact@aquariuscodex.com  
 - **Bug reports & error logs:** dev.jogin87@gmail.com
