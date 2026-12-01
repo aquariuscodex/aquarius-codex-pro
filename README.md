@@ -2,11 +2,18 @@
   <img src="assets/banner.jpg" alt="Aquarius Codex Pro Banner" width="800">
 </p>
 
-# Aquarius Codex Pro | Hybrid AI Book Translator
+<p align="center">
+  <b>🇬🇧 English</b> &nbsp;|&nbsp;
+  <a href="README_PL.md">🇵🇱 Polski</a> &nbsp;|&nbsp;
+  <a href="README_RU.md">🇷🇺 Русский</a> &nbsp;|&nbsp;
+  <a href="README_ZH.md">🇨🇳 中文</a>
+</p>
 
-**Aquarius Codex Pro** is a privacy-first AI desktop application for translating full-length **PDF** and **EPUB** books into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats.
+# Aquarius Codex Pro v1.6.5 | Hybrid AI Book Translator
 
-Designed for long, complex documents, it breaks books into manageable chunks, preserves visual structure via **Docling**, and uses an interactive glossary system to keep terminology consistent across hundreds of pages.
+**Aquarius Codex Pro** is a privacy-first AI desktop application for translating, proofreading, and maintaining full-length **PDF** and **EPUB** books into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats.
+
+Built for long, complex books (even 2,000+ pages), it splits documents into resilient chunks, preserves layout and formulas via **Docling**, runs parallel bilingual AI proofreading, and includes a zero-token **Quick Rebuild** & **Instant Cover Swap** toolkit for maintaining your digital library.
 
 ---
 
@@ -18,65 +25,62 @@ Designed for long, complex documents, it breaks books into manageable chunks, pr
 
 ## ✨ Key Features
 
-### 🤖 Multi-Engine AI & Translation Workflow
-- **3 Operating Modes:**
-  - **🏠 Local Only:** Translate 100% offline via OpenAI-compatible APIs (e.g., **LM Studio**) for complete privacy.
-  - **⚡ Hybrid Mode:** Combine your local LLM with up to two external cloud engines (for glossary extraction, TOC parsing, Plan B fallback, or dedicated translation) plus an optional **3rd Google Translate engine**.
-  - **☁️ Cloud Only (3-Engine Cascade):** Chain up to 3 cloud engines with automatic failover on rate limits (`HTTP 429/503`).
-- **Low-Spec PC Support (`Docling → Google Translate`):** Users without a dedicated GPU or paid API limits can use **Google Translate (Free / No API key)** paired with Docling to retain clean paragraphs, headings, and clickable PDF bookmarks.
-- **Native PDF & EPUB Input:** Translates both PDF documents (Docling + Plan B fallback) and EPUB books directly without heavy layout conversion.
-- **Smart Chunking & Pause/Resume:** Automatically splits large books into smaller chunks. Safely pause or recover from power outages—completed chunks are cached in `progress.json` and automatically skipped.
-- **Translate from Page 1 Toggle:** Dedicated option for articles, scripts, and text documents without a cover page.
+### 🤖 Multi-Engine AI & Parallel Pipeline
+- **3 Operating Modes (HUD Hexagonal Engine Cards):**
+  - **🏠 Local Only:** 100% offline via OpenAI-compatible APIs (e.g., **LM Studio**) for complete privacy.
+  - **⚡ Hybrid Mode:** Combine fast drafts (**Google Translate** or local LLM) with parallel cloud/local **#4 AI Proofreading ("Language Teacher")** and automatic failover.
+  - **☁️ Cloud Only (3-Engine Cascade):** Chain up to 3 cloud engines with automatic failover on rate limits (`HTTP 429/503`) and smart health/cooldown supervision.
+- **AI Creativity & Reasoning Controls:** Dedicated **AI Creativity (temperature)** slider and **⚡ Disable Reasoning / Thinking** toggle for fast, timeout-free runs on Gemma 4, Qwen 3, and GLM Flash.
+- **Low-Spec PC Support (`Docling → Google Translate`):** Translate full books without a dedicated GPU or paid API limits while keeping clean paragraphs, headings, and clickable PDF bookmarks.
+- **Native PDF & EPUB Input + Pause/Resume:** Safely pause or recover from power outages—completed chunks and proofread states are cached in `progress.json`.
 
-### 📚 Smart Glossary & Anti-Hallucination System
-- **Automatic Term Detection:** Scans the front matter and index before translation to identify proper nouns, character names, and key terminology.
-- **Live Editing & Auto-Updates:** Review and edit glossary entries directly in the GUI before and during translation, with automatic updates every 25 pages.
-- **Automated Glossary Appendix:** Generates a formatted glossary appendix at the end of the translated book.
+### 🎓 Standalone Proofreading & 🔧 Zero-Token Maintenance (`--rebuild`)
+- **🎓 Dedicated Proofread Tab (`PR_`):** Proofread already translated PDF or EPUB files without re-translating, with independent **Local / Hybrid / Cloud** mode selection and parallel multi-engine workers.
+- **🔧 Quick Rebuild (`--rebuild` · 0 AI Tokens):** Restore finished HTML chunks from `backup/` (auto-detected or manually picked via **📦 Folder**) to rebuild clean PDF/EPUB in minutes with 6 toggleable repair filters:
+  - **🧹 Deduplicate:** Removes repeated adjacent paragraphs and visually duplicate images (`dHash`).
+  - **📑 Fix TOC:** Validates PDF bookmarks via PDFium and rebuilds clean TOC from `H1/H2` headings if source bookmarks are broken.
+  - **✨ Clean `$...$`:** Strips spurious LaTeX artifacts around quotes in non-scientific books.
+  - **🖼️ Clean Images:** Hides debug image filenames in final exports.
+  - **✂️ Headers & Old TOC:** Strips repeating running headers and duplicated printed tables of contents.
+  - **🧠 AI Translate TOC (optional):** Translates only the original bookmark titles (~3 sec) without touching book text.
+- **🖼️ Full-Bleed A4 Custom Cover & ⚡ Instant Cover Swap:** Replace or prepend a custom cover (`PNG/JPG/WEBP`) at full A4 size—or click **⚡** to swap page 1 of a finished PDF (and matching EPUB) in **2 seconds with 0 AI**.
 
-### 📖 Document Structure & Visual Fidelity
-- **Multi-Format Export:** Outputs ready-to-read **HTML**, **PDF**, and **EPUB 3** files.
-- **Interactive TOC & Bookmarks:** Extracts, translates, and synchronizes Table of Contents (TOC) hierarchies with clickable PDF bookmarks.
-- **High-Resolution Graphics:** Renders book covers at **300 DPI**, extracts embedded images and vector schematics, and preserves scene-break ratios.
-- **Permissive PDF Engine:** Built on `pypdf`, `pypdfium2`, and `Pillow` (free of AGPLv3 dependencies).
+### 🧪 Scientific Mode & 📚 3-Column Smart Glossary
+- **🧪 Scientific / Technical Mode:** Enables Docling formula enrichment, protects LaTeX and chemistry notation, auto-sets temperature to `0.05`, and renders crisp native **vector SVG (`ziamath`) / MathML** equations.
+- **📖 3-Column Glossary (`Original | Translation | Human Edit → AI Teacher`):** Auto-detects key terms before translation, updates every 25 pages, generates a formatted **Glossary Appendix**, and lets you apply human edits directly to existing HTML chunks (`🔧 Apply to HTML`) for targeted re-proofreading.
 
-### 🛠️ User-Friendly Interface
-- **4 Interface Languages:** English, Polish, Chinese, and Russian.
-- **Live Engine Status LEDs:** Instant connection checks for local and cloud endpoints.
-- **Per-Provider API Key Memory:** Automatically remembers your API keys per provider when switching presets.
-- **Collapsible Notes & Tips Panel & Built-in Diagnostics:** First-run tips, live timestamped logs with one-click copy, and optional email notifications with translated attachments.
+### 📖 Document Structure, Protection & UX
+- **Multi-Format Export:** Outputs ready-to-read **HTML**, **PDF (300 DPI covers, clickable bookmarks, optional TOC numbering)**, and **EPUB 3**.
+- **Non-Commercial Attribution:** Localized colophon, subtle 4% logo watermark, Zero-Width fingerprint (EPUB/HTML), and per-page `/ACX_ID` PDF metadata signature.
+- **Futuristic HUD Interface (4 Languages):** English, Polish, Russian, and Chinese; live status LEDs, one-click model fetcher (`🔄`) and chat tester (`⚡`), per-provider API key memory, collapsible logs, and optional email notifications.
 
 ---
 
 ## 🔑 Cloud API Setup & Registration Guide
 
-> **Important:** Before your first translation in **Hybrid** or **Cloud Only** mode, register for free API keys with the providers below and enter them into each engine slot in the **AI Engine** tab. The app saves each key per provider, enabling automatic failover if one service hits rate limits.
-
-| Provider | Free Tier Available | Where to Get API Key | Base URL (Pre-filled in Presets) |
+| Provider | Free Tier | Where to Get API Key | Base URL (Pre-filled in Presets) |
 | :--- | :---: | :--- | :--- |
 | **Google Gemini** | ✅ Yes | [Google AI Studio](https://aistudio.google.com/app/apikey) | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | **Groq** | ✅ Yes | [Groq Console](https://console.groq.com/keys) | `https://api.groq.com/openai/v1` |
+| **Z.ai (GLM Flash)** | ✅ Yes | [Z.ai Console](https://z.ai/) | `https://api.z.ai/api/paas/v4` |
+| **NVIDIA NIM** | ✅ Yes | [NVIDIA Build](https://build.nvidia.com/) | `https://integrate.api.nvidia.com/v1` |
 | **Cohere** | ✅ Yes | [Cohere Dashboard](https://dashboard.cohere.com/api-keys) | `https://api.cohere.ai/compatibility/v1` |
 | **Mistral AI** | ✅ Yes | [Mistral Console](https://console.mistral.ai/api-keys/) | `https://api.mistral.ai/v1` |
-| **OpenRouter** | ✅ Yes (`:free` models) | [OpenRouter Keys](https://openrouter.ai/keys) | `https://openrouter.ai/api/v1` |
-| **Google Translate** | ✅ Free (No key needed) | *No registration required* | `https://translate.googleapis.com/translate_a/single` |
+| **OpenRouter** | ✅ Yes (`:free`) | [OpenRouter Keys](https://openrouter.ai/keys) | `https://openrouter.ai/api/v1` |
+| **Google Translate** | ✅ Free (No key) | *No registration required* | `https://translate.googleapis.com/translate_a/single` |
 
-### How to Configure Engines (Step-by-Step)
-1. Click the link in the table above, sign in (Google/GitHub account works for most providers), and click **Create API Key**.
-2. Copy the generated key.
-3. Open **Aquarius Codex Pro**, go to the **⚙️ AI Engine** tab, and choose **⚡ Hybrid** or **☁️ Cloud Only**.
-4. Select a provider from the **Preset** dropdown — the **Model** and **API URL** will fill in automatically.
-5. Paste your API key into the **API key** field (it saves automatically for that provider).
-6. Click **🔄 Check status** — a **green LED** confirms the engine is ready.
-
-*Tip: In **Cloud Only** mode, setting **Pages / chunk** to **3 p.** helps avoid API timeouts and rate limits.*
+### Quick Engine Configuration
+1. Get a free API key from any provider above and open **Aquarius Codex Pro → ⚙️ AI Engine**.
+2. Choose **🏠 Local Only**, **⚡ Hybrid**, or **☁️ Cloud Only** and click **⚙** on any hexagonal engine card.
+3. Pick a **Preset**, paste your API key (saved automatically per provider), and click **⚡** to test the model (`HTTP 200`).
 
 ---
 
 ## 🚀 Quick Start (Windows)
 
-1. **Download or clone** this repository to your machine.
-2. Run **`install.bat`** — it automatically creates a Python virtual environment (`venv`) and installs all required dependencies.
-3. Launch the application, load your PDF or EPUB, configure your local or cloud AI engines, and click **START TRANSLATION**.
+1. **Download or clone** this repository.
+2. Run **`install.bat`** to automatically create the Python virtual environment (`venv`) and install all dependencies.
+3. Launch the app, drag & drop your PDF or EPUB, choose your engines, and click **▶ START TRANSLATION**.
 
 ---
 
@@ -88,25 +92,13 @@ Designed for long, complex documents, it breaks books into manageable chunks, pr
 
 ---
 
-## 🎬 Presentation & Socials
+## 🎬 Presentation, Support & License
 
-- **Video Demo:** [Watch on TikTok](https://vm.tiktok.com/ZN8uUPYL8/)
-- **Creator Profile:** [@jogin87 on TikTok](https://www.tiktok.com/@jogin87)
-
----
-
-## ☕ Support the Project
-
-If Aquarius Codex Pro saves you hours of manual translation and formatting, consider supporting its development:
-
-- **Ko-fi:** [https://ko-fi.com/jogin87](https://ko-fi.com/jogin87)
-
----
-
-## 📄 License & Contact
+- **Website:** [https://www.aquariuscodex.com](https://www.aquariuscodex.com)
+- **Video Demo & Profile:** [Watch on TikTok](https://vm.tiktok.com/ZN8uUPYL8/) · [@jogin87](https://www.tiktok.com/@jogin87)
+- **Support on Ko-fi:** [https://ko-fi.com/jogin87](https://ko-fi.com/jogin87)
 
 Copyright © 2026 Michał Chałupczak (@jogin87).  
-This project is distributed under a **Non-Commercial Source-Available License**. See the `LICENSE` file for full terms and commercial restrictions.
-
-- **Commercial inquiries & support:** contact@aquariuscodex.com
+Distributed under a **Non-Commercial Source-Available License** (see `LICENSE`).  
+- **Commercial inquiries & support:** contact@aquariuscodex.com  
 - **Bug reports & error logs:** dev.jogin87@gmail.com
