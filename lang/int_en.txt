@@ -1,0 +1,424 @@
+app_title = Aquarius Codex Pro
+header_subtitle = Hybrid AI Book Translator (PDF / EPUB) → HTML + PDF + EPUB 3
+chk_translate_title = 🏷️ Append translated book title to output filenames
+chk_scientific_mode = 🧪 Scientific / Technical document (Math, Physics, Chemistry — native equations)
+
+mode_local = 🏠 Local Only
+mode_hybrid = ⚡ Hybrid
+mode_cloud = ☁️ Cloud Only
+cloud_hint_html = ☁️ <b>Cloud Only mode:</b> local model is disabled — configure up to 3 cloud engines (automatic failover on errors / 429 / 503). For free tiers, <b>2–3 p.</b> chunks are recommended.
+btn_set_3p = Set 3 p.
+
+local_card_title_local = 🏠 1. Local Engine (#1 TOC, #2 Glossary, #3 Draft)
+local_card_title_hybrid = 🏠 1. Local Engine (LM Studio / LAN)
+chk_local_parallel = ⚡ Parallel GPU mode (strong GPUs only)
+
+hybrid_tasks_title = ⚡ Task Assignment (Thread 1: #1/#2/#3)
+lbl_hybrid_analysis = #1/#2 TOC + Gloss.:
+opt_ha_cloud = ☁️ Cloud #1 → #2 (recommended)
+opt_ha_local = 🏠 Local model (LM Studio)
+lbl_hybrid_draft = #3 Draft (Trans.):
+opt_hd_gt = 🌐 Google Translate (fastest)
+opt_hd_local = 🏠 Local model (LM Studio)
+opt_hd_cloud = ☁️ Cloud #1 → #2 (failover)
+
+local_pr_title = 🎓 #4 AI Proofreading (Language Teacher)
+chk_local_pr = Enable #4 AI Proofreading (Language Teacher)
+lbl_pr_engine = Engine:
+opt_lpr_same = 🏠 Same local model
+opt_lpr_lan = 🖥️ 2nd local/LAN server (Custom)
+opt_lpr_cloud = ☁️ Cloud model (parallel)
+hint_local_pr = Using a 2nd LAN server or Cloud lets Proofreading run in parallel without loading your local GPU.
+
+hybrid_pr_title = 🎓 #4 AI Proofreading (Thread 2: Teacher)
+chk_hybrid_pr = Enable per-chunk proofreading (#4 Language Teacher)
+lbl_pr_editor = Editor:
+opt_hpr_cloud = ☁️ Cloud #1 → #2 (parallel)
+opt_hpr_local = 🏠 Local model (LM Studio)
+opt_hpr_custom = 🖥️ Dedicated model (LAN / Cloud)
+
+hybrid_expert1_title = 🧠 Cloud #1 (#1 TOC, #2 Glossary, #4 Teacher)
+chk_use_expert2 = ➕ Cloud #2 — Backup / Failover
+hybrid_expert2_title = ⚡ Cloud #2 (Failover for #1/#2/#4)
+lbl_expert2_role = Engine 2 role:
+role_fallback = Fallback (when Engine 1 fails)
+role_translation = Dedicated for translation
+chk_use_hybrid_gt = 🌐 Google Translate as 3rd engine (optional)
+lbl_hybrid_gt_role = Google Translate role:
+
+cloud_section_title = 1. ☁️ #1 TOC + #2 Glossary + #3 Draft — Failover
+slot_1 = Engine 1 (#1/#2/#3 — primary)
+slot_2 = Engine 2 (backup / failover)
+slot_3 = Engine 3 (backup / Google Translate)
+cloud_pr_col_title = 2. 🎓 #4 AI Proofreading (Thread 2: Teacher)
+cloud_pr_title = 🎓 #4 Language Teacher (parallel)
+chk_cloud_pr = Enable #4 AI Proofreading after each chunk
+opt_cpr_cascade = ☁️ Left cascade (Slot #1 → #2)
+opt_cpr_slot2 = ⚡ Prefer Slot #2 → #1 (split RPM)
+opt_cpr_custom = 🌟 Dedicated Teacher model
+hint_cloud_pr = Using a separate key/slot for the Teacher lets translation and proofreading run in parallel without RPM collisions.
+
+btn_check_status = 🔄 Check status
+status_unchecked = Unchecked
+status_checking = Checking...
+status_ok = Connected
+status_err = Connection error
+lbl_st_local = Local
+lbl_st_cloud1 = Cloud #1
+lbl_st_cloud2 = Cloud #2
+lbl_st_teacher = 🎓 Teacher
+tip_fetch_models = Fetch live model list from API (GET /models)
+tip_test_model = Test this model with a quick ping (chat/completions)
+
+lbl_preset = Preset:
+lbl_expert_model = Model:
+lbl_expert_url = API URL:
+lbl_expert_key = API key:
+placeholder_expert_key = API key (Gemini / OpenRouter / Groq / Cohere / Mistral / NVIDIA / DeepSeek / Cerebras / Z.ai)
+
+lbl_log_retention = 🧹 Auto-clean logs/ (keeps at least 5 latest):
+opt_log_7 = After 7 days (default)
+opt_log_14 = After 14 days
+opt_log_30 = After 30 days
+opt_log_0 = Disabled (never delete)
+
+menu_file = File
+menu_new = 🆕  New translation
+menu_save = 💾  Save
+menu_save_as = 📂  Save as...
+menu_settings = Settings ⚙️
+menu_info = Information
+menu_language = Language
+menu_support = Support ❤️
+menu_about_author = 👤  About the Author
+menu_kofi = ☕  Buy me a coffee (Ko-fi)
+menu_tiktok = 🎵  TikTok (@jogin87)
+menu_version = 📚  Version & Features
+menu_guide = 🧭  GUI & Buttons Guide
+menu_security = 🔐  Security & Email
+menu_license = 📜  License
+menu_exit = ❌  Exit
+
+settings_title = Settings — Export Folder / Cloud
+lbl_export_dir = Default export folder (e.g. Google Drive / OneDrive):
+btn_browse = Browse...
+btn_open_dir = 📁 Open
+btn_clear_dir = Clear path
+btn_clear_logs = 🧹 Clear logs
+confirm_clear_logs = Delete all log files from logs/?
+msg_logs_cleared = Removed log files from logs/: {count}.
+placeholder_export = No folder selected
+hint_export = 💡 Finished PDF and EPUB files will be copied here automatically after translation (and via File → Save).
+msg_saved = Saved to:\n{path}\n\nFiles:\n{files}
+msg_no_results = No finished PDF or EPUB files found in pdf_out.
+
+drop_text = Drag and drop PDF / EPUB file(s) here\n(or click to browse)
+no_file = No file selected
+file_selected = ✓ Selected: {name}
+tab_engine = AI Engine
+tab_glossary = Glossary
+tab_email = Email
+lbl_target_lang = Target language:
+lbl_chunk_size = Pages / chunk:
+chunk_unit = p.
+chk_from_p1 = Translate from page 1 (no cover / text doc)
+lbl_model = AI Model:
+lbl_api_url = API URL:
+lbl_api_key = API key:
+hint_api = 💡 API URL should end with /v1 (LM Studio: http://localhost:1234/v1, Ollama: http://localhost:11434/v1).
+
+chk_use_glossary = Use glossary
+chk_auto_glossary = Auto-update every 25 p.
+btn_scan_glossary = 🔍 Detect terms
+btn_save_glossary = 💾 Save
+btn_reload_glossary = 🔄 Reload
+btn_import_glossary = 📂 Load .txt/.json
+placeholder_glossary = Original = Translation (one per line)\ne.g.\nLaw of One = Prawo Jedności\nNosso Lar = Nasz Dom
+glossary_saved = ✓ Glossary saved!
+confirm_auto_glossary = No glossary file was found for this book.\n\nWould you like to automatically detect key terms (from TOC and Index) before starting translation?\n\nClicking OK enables automatic term detection for all new books.
+
+chk_send_email = Send email with results when finished
+lbl_email = Your email:
+lbl_password = App password:
+hint_email = 💡 Password stays in RAM only and is cleared after work. Leave empty to use system EMAIL_PASS.
+link_security = 🔐 Open security & configuration guide
+
+btn_start = START TRANSLATION
+btn_processing = PROCESSING...
+btn_stop = PAUSE / STOP
+btn_open_folder = Open output folder
+log_header = Progress (live logs)
+log_copy = 📋 Copy
+log_copied = ✓ Copied!
+log_clear = Clear
+
+notes_title = 💡 Notes & Tips
+notes_body = 🔑 IMPORTANT BEFORE FIRST USE:\nRegister with cloud providers (Gemini, OpenRouter, Groq, Cohere, Mistral, NVIDIA, DeepSeek, Cerebras, Z.ai) and use 🔄 (fetch models) and ⚡ (test) before starting.\n\n⚡ Parallel Pipeline (v{APP_VERSION}):\nIn Hybrid and Cloud modes, AI Proofreading (🎓 Teacher) starts right after each translated chunk. Output files get LO_, HY_, CL_ prefixes.\n\n🧪 Scientific Documents:\nEnable "Science" mode to protect LaTeX/chemistry and render native vector SVG/MathML equations.\n\n⏸️ Pause / Resume:\nStop anytime — completed chunks are saved in progress.json.\n\nSupport: {SUPPORT_EMAIL}
+footer_creator = creator: jogin87
+btn_close = Close
+
+warn_no_file = Please select at least one PDF or EPUB file first!
+warn_no_email = Provide an email address or uncheck the notification option.
+warn_bad_file = The dropped file is not a PDF or EPUB.
+confirm_stop = Stop the translation now?\nAll completed chunks are saved in progress.json – you can resume anytime.
+log_stopped = \n⏸️  PAUSED / STOPPED by user. Completed chunks are saved in progress.json.\n
+translation_done = \n=== Finished (code: {code}) ===\n
+password_cleared = \n🔐 Password field cleared automatically (security).\n
+
+about_title = About the Author & Support
+about_bio = Hi, I'm Michał (@jogin87) – a hands-on electrician and local AI enthusiast from Poland. I build 100% free, open, privacy-first tools like Aquarius Codex Pro so anyone can use AI locally without subscriptions.\n\nEverything I create is completely free – if my tools helped you, a virtual coffee is always appreciated!
+guide_title = GUI & Buttons Guide
+guide_content = AI WORKFLOW — 4 DISTINCT ROLES\n════════════════════════════════════════════════════════════\nYour computer (CPU/Docling) handles structural work (cover, images, layout, running headers, duplicate TOC cleanup, HTML/EPUB/PDF assembly). AI handles 4 roles:\n  #1 TOC — extract and translate Table of Contents & PDF bookmarks.\n  #2 Glossary + Title — extract 40–50 key terms and translate the book title.\n  #3 Draft — translate consecutive page chunks.\n  #4 AI Proofreading (🎓 Language Teacher) — bilingual literary editing (style, grammar, accuracy, glossary consistency).\n\n3 AI MODES & FILE PREFIXES\n════════════════════════════════════════════════════════════\n🏠 Local Only [LO_] — 100% private offline mode (#1/#2/#3 via LM Studio/Ollama), with optional #4 Proofreading.\n⚡ Hybrid [HY_] — fastest parallel pipeline! Combines fast Draft (Google Translate / Local / Cloud) with parallel #4 AI Proofreading.\n☁️ Cloud Only [CL_] — no local GPU required. 3-engine failover cascade (1 → 2 → 3) plus parallel #4 Proofreading.\n\nKEY CONTROLS\n════════════════════════════════════════════════════════════\n🧪 Science — Docling formula detection, LaTeX protection, and vector SVG/MathML equations.\n⚡ No Think — disables hidden reasoning tokens in Gemma 4 / Qwen 3 / GLM for much faster runs.\n🔄 / ⚡ — fetch live models from API and run a quick HTTP 200 test before starting.\n🎓 Proofread [PR_] — polish already translated PDF/EPUB files without re-translating.
+version_title = Version & Features
+version_content = Aquarius Codex Pro v{APP_VERSION}\n════════════════════════════════════════════════════════════\n- Native EPUB + PDF pipeline (Docling + Plan B + Markdown cache)\n- Exports: HTML + PDF (with bookmarks) + EPUB 3 + native SVG/MathML equations\n- 3 AI modes (LO_, HY_, CL_) + parallel pipeline (Draft ⇄ 🎓 Teacher)
+sec_title = Security & Email
+sec_content = HOW TO SET UP A GMAIL APP PASSWORD\n════════════════════════════════════════════════════════════\n1. Open: https://myaccount.google.com/security\n2. Enable 2-Step Verification and open "App passwords".\n3. Create a password named "Aquarius Translator" (16 characters).\n4. Enter it in the Email tab (RAM-only, never saved to disk)\n   or set Windows environment variables: EMAIL_USER and EMAIL_PASS.
+license_title = License (Non-Commercial)
+
+# --- LIVE LOG MESSAGES (EN) ---
+log_lang_selected = → Target language selected: {lang_name} ({lang_code})
+log_mode_info = → Mode: {mode} | Primary model: {model} @ {url}
+log_cloud_chain = ☁️ Cloud cascade ({count} engines): {chain}
+log_hybrid_chain = ⚡ Hybrid: local={local_model} | ext.1={exp1_model} | ext.2={exp2_info} | GT={gt_info}
+log_switch_engine = 🔄 Switching to {slot_name} ({model} @ {url}) due to: {reason}
+log_attempt_warning = ⚠️ Warning after {attempts} attempts ({context}): completed {done}/{total} chunks (saved in progress.json). Last error: {reason}. Check API key, switch model/engine, or reduce chunk size (e.g. 2–3 p.).
+log_progress = 📊 Progress: {done}/{total} ({pct}%)
+log_stage_chunks = Translating chunks ({done}/{total})
+log_stage_epub = Generating EPUB file...
+log_stage_pdf = Generating PDF file...
+log_stage_finalize = Adding watermark & PDF bookmarks...
+log_stage_done = Completed successfully!
+
+# --- ROUND 13 (Proofread tab PR_) ---
+tab_proofread = Proofread
+pr_only_desc = 🎓 Proofread an already translated PDF or EPUB without translating it again. Preserves cover, images, TOC bookmarks, glossary terms, and scientific formulas — exports clean PR_* files (HTML + PDF + EPUB 3).
+lbl_pr_only_lang = Book language:
+lbl_pr_only_card = 🎓 Proofreading Engine (Local or Cloud)
+opt_pronly_cloud = ☁️ Cloud AI (from AI Engine tab — parallel)
+opt_pronly_local = 🏠 Local AI (from AI Engine tab)
+opt_pronly_custom = 🌟 Dedicated model (Custom / LAN / Cloud)
+chk_pr_only_parallel = ⚡ Parallel GPU mode (Docling + Local AI at once — strong GPUs only)
+hint_pr_only = 💡 Uses chunk size, page 1 option, Scientific Mode, Glossary, and Email settings from the other tabs automatically.
+btn_start_pr_only = START PROOFREADING (NO TRANSLATION)
+warn_no_pr_engine = Configure a Local or Cloud AI engine (with API key) before starting proofreading!
+
+# --- ROUND 14 (3-column Glossary + Apply to HTML + TOC Numbering) ---
+chk_number_toc = 🔢 Add Table of Contents numbering (matching chapter headings)
+th_gl_orig = 1. Original
+th_gl_trans = 2. Translation
+th_gl_human = 3. ✍️ Human Edit
+btn_add_row = ➕ Add
+btn_apply_glossary = 🔧 Apply to HTML chunks
+pr_gloss_title = 📖 Glossary & TOC for Proofreading
+btn_pr_load_glossary = 📂 Load saved glossary (.txt/.json)
+
+# --- ROUND 15 (Multi-engine parallel proofreading) ---
+opt_hpr_both = ⚡ Local + Cloud parallel (2+ engines at once)
+opt_pronly_both = ⚡ Local + Cloud parallel (2+ engines at once)
+
+# --- ROUND 16 (Dynamic Proofreading Engine List) ---
+btn_pr_add_engine = ➕ Add cloud engine
+btn_pr_add_local = 🏠 + Local AI
+btn_pr_import_engines = 📥 Copy from AI Engine
+btn_pr_check_all = 🔄 Check all
+pr_no_engines_hint = No proofreading engines configured. Click "➕ Add cloud engine" or "🏠 + Local AI".
+
+# --- ROUND 18 (Reasoning Toggle + AI Creativity Slider) ---
+chk_disable_reasoning = ⚡ Disable Reasoning / Thinking (faster for Gemma 4 / Qwen 3 / GLM)
+lbl_creativity = 🎨 AI Creativity:
+temp_strict = 🔬 Strict (Sci)
+temp_balanced = 📖 Balanced
+temp_literary = ✨ Literary
+temp_creative = 🎨 Creative
+
+# --- ROUND 19 (Futuristic HUD v1.6.5 + tooltips + collapsible logs) ---
+pill_from_p1 = From p. 1
+pill_number_toc = TOC No.
+pill_sci = Science
+pill_no_think = No Think
+btn_cfg_show_all = 🎛️ All
+engine_cfg_modal_title = ⚙️ AI Engine Configuration
+hex_local_title = 1. Local Engine
+hex_local_role = LM Studio / LAN
+hex_local_role_only = LM Studio / LAN (#1-#3)
+hex_pr_title = 2. AI Proofread
+hex_pr_cloud_title = 4. AI Proofread
+hex_pr_role = Thread 2: Teacher
+hex_c1_title = 3. Cloud #1
+hex_c1_role = TOC / Glossary / #4
+hex_c2_title = 4. Cloud #2
+hex_c2_role = Backup / Parallel
+hex_draft_title = 4. Cloud Draft
+hex_draft_role = #3 Draft / Roles
+hex_cloud_primary = Primary (#1-#3)
+hex_cloud_backup = Failover / #4
+hex_cloud_gt = Backup / GT
+hex_off = Disabled
+hex_standby = Standby
+hex_gear_btn = ⚙
+btn_gl_view_table = 📋 4 col.
+btn_gl_view_txt = 📝 .txt
+tip_p1_title = Translate from page 1
+tip_p1_body = Skips cover extraction and translates from page 1.\nIdeal for articles, papers, and coverless documents.
+tip_toc_title = Table of Contents numbering
+tip_toc_body = Adds consistent numbering to clickable TOC bookmarks\nand matching chapter headings inside the text.
+tip_sci_title = Scientific / Technical mode
+tip_sci_body = Recognizes formulas (Docling) & protects LaTeX\nRenders vector SVG / MathML equations\nAuto-sets AI Creativity to 0.05
+tip_reas_title = Disable Reasoning / Thinking
+tip_reas_body = Disables hidden reasoning tokens in Gemma 4 / Qwen 3 / GLM\nfor significantly faster proofreading and translation.
+tip_mode_local = 100% offline processing via LM Studio / Ollama on your GPU.
+tip_mode_hybrid = Combines fast Draft (Google Translate / Local)\nwith parallel AI Proofreading and Glossary.
+tip_mode_cloud = Up to 3 independent Cloud API slots with automatic\nfailover and parallel AI Proofreading.
+tip_check_status = Checks live connection to all active AI engines.
+tip_all_engines = Opens full configuration for all engines and task roles.
+tip_click_gear = Click to configure model, API URL, and API key.
+tip_toggle_logs_title = Show / Hide logs
+tip_toggle_logs_body = Collapses the bottom log panel to give more space\nfor engines, Glossary, and Proofreading list.
+tip_copy_logs = Copies full session logs with timestamps to clipboard.
+tip_clear_logs = Clears the log window (saved files in logs/ remain).
+tip_fetch_body = Fetches the live list of available models from this API.
+tip_test_body = Sends a quick probe and verifies HTTP 200 response.
+# --- ROUND 19b (Status icon + #1/#2/#3/#4 role descriptions) ---
+tip_check_status_title = Check AI engines status
+role_legend_title = 📋 AI Engine Roles (#1–#4):
+role_desc_1 = #1 TOC — extract and translate Table of Contents and PDF bookmarks.
+role_desc_2 = #2 Glossary + Title — extract 40–50 key terms and translate the book title.
+role_desc_3 = #3 Draft — working translation of consecutive page chunks.
+role_desc_4 = #4 AI Proofreading (🎓 Teacher) — bilingual literary editing (style, grammar, meaning, glossary consistency).
+tip_roles_assigned = Assigned functions:
+tip_roles_backup = Backup / Failover:
+tip_mode_local_full = 100% offline on your GPU [prefix LO_].\n• Local Engine: #1 TOC, #2 Glossary + Title, #3 Draft\n• AI Proofread: #4 Teacher (same model, 2nd LAN server, or Cloud)
+tip_mode_hybrid_full = Fastest parallel pipeline [prefix HY_].\n• Thread 1: #1 TOC + #2 Glossary (Cloud/Local) & #3 Draft (Google Translate / Local / Cloud)\n• Thread 2: #4 AI Proofreading (🎓 Teacher) in parallel after each chunk
+tip_mode_cloud_full = Runs without local GPU [prefix CL_].\n• Cascade 1 → 2 → 3: #1 TOC, #2 Glossary + Title, #3 Draft (with failover)\n• Thread 2: #4 AI Proofreading (🎓 Teacher) via cascade, Slot #2, or dedicated model
+# === ROUND 21: Proofread (modes, repair filters, --rebuild) ===
+fix_opts_title=🔧 Repair & Rebuild Filters (ON / OFF)
+fix_dedupe=Deduplicate
+fix_toc=Fix TOC
+fix_latex=Clean $...$
+fix_img=Clean Images
+fix_hdr=Headers & Old TOC
+btn_start_rebuild=QUICK REBUILD (NO AI)
+pr_engine_off_mode=(off in this mode)
+tip_pr_mode_local_title=🏠 Proofread mode: Local Only
+tip_pr_mode_local_body=100% offline — uses local / LAN servers only (LM Studio).
+tip_pr_mode_hybrid_title=⚡ Proofread mode: Hybrid
+tip_pr_mode_hybrid_body=Runs local GPU and cloud engines in parallel for maximum speed.
+tip_pr_mode_cloud_title=☁️ Proofread mode: Cloud Only
+tip_pr_mode_cloud_body=Uses cloud engines only — ideal without a local GPU or server.
+tip_fix_dedupe_title=🧹 Remove duplicate paragraphs
+tip_fix_dedupe_body=Detects and removes adjacent repeated paragraphs from chunk boundaries.
+tip_fix_toc_title=📑 Fix bookmarks & Table of Contents
+tip_fix_toc_body=Validates bookmarks via PDFium; rebuilds a clean TOC from H1/H2 headings if source bookmarks are broken.
+tip_fix_latex_title=✨ Clean spurious $...$ quotes
+tip_fix_latex_body=Converts broken LaTeX artifacts around quotes back to plain text in non-scientific mode.
+tip_fix_img_title=🖼️ Clean images
+tip_fix_img_body=Hides debug yellow filenames [strona_XXX_img_1.png] under illustrations in final PDF/EPUB.
+tip_fix_hdr_title=✂️ Strip running headers & old TOC
+tip_fix_hdr_body=Removes repeating page headers and duplicated printed Table of Contents blocks.
+tip_btn_rebuild_title=🔧 Quick Rebuild (--rebuild)
+tip_btn_rebuild_body=Restores finished HTML chunks from backup/, applies selected repair filters,\nand rebuilds clean PDF/EPUB in minutes with zero AI tokens.
+# === ROUND 22: Custom cover ===
+cover_auto=Cover: Auto (from book)
+cover_selected=Cover: {name}
+btn_pick_cover=📂 Cover
+tip_custom_cover_title=🖼️ Custom book cover (page 1)
+tip_custom_cover_body=Pick a PNG/JPG/WEBP image to replace the cover or add one if the book has none.\nWorks in First Translation, AI Proofread, and Quick Rebuild (--rebuild).
+# === ROUND 24: Backup folder picker (--rebuild) ===
+rebuild_backup_auto=Backup (--rebuild): Auto (backup/)
+rebuild_backup_selected=Backup: {name}
+btn_pick_backup=📂 Folder
+tip_rebuild_backup_title=📦 Backup folder for Quick Rebuild (--rebuild)
+tip_rebuild_backup_body=Optionally pick an older or renamed backup folder containing *_chunk_*.html files.\nLeave on Auto to search backup/ automatically.
+# === ROUND 27: Instant Cover Swap + AI TOC Translation in --rebuild ===
+rebuild_toc_ai = AI Translate TOC
+tip_rebuild_toc_ai_title = 🧠 Translate TOC via AI (--rebuild)
+tip_rebuild_toc_ai_body = Optional for Quick Rebuild: translates ONLY the original PDF/EPUB bookmark titles via AI (~3 sec),\nwithout touching or re-translating the book text.
+tip_swap_cover_title = ⚡ Swap Cover ONLY (2 sec · full A4 · 0 AI)
+tip_swap_cover_body = Instantly replaces page 1 of the selected PDF (and matching EPUB next to it) with a full-page A4 cover.\nCheck "From p. 1" to PREPEND the cover before page 1 instead of replacing page 1.
+warn_no_cover = Please pick a cover image file first!
+warn_cover_no_slot = This EPUB has no cover slot yet — use Quick Rebuild (--rebuild) to add one.
+
+# === ROUND 28 (v1.7.0: 2-Mode Split + Scenarios + 4-col Glossary + Gemma Guardian + Hot-Reload + SQLite) ===
+pr_sub_repair = Repair (No AI)
+pr_sub_ai = AI Proofread
+btn_pr_scenarios = Scenario?
+pill_dyn_gloss = Dyn. Glossary
+pill_gpu_parallel = GPU ||
+repair_scenario_hint_html = 💡 <b>Has bookmarks:</b> 5 filters ON (0 AI) · <b>Printed TOC, no bookmarks:</b> + 🧠 AI Translate TOC · <b>No TOC at all:</b> Fix TOC builds it from H1/H2
+
+tip_pr_sub_repair_title = 🔧 Repair (No AI) (--rebuild)
+tip_pr_sub_repair_body = Instant rebuild of an already translated book from backup/ (0 AI tokens).\n• Book has bookmarks → keep all 5 filters ON, leave AI Translate TOC OFF\n• No PDF bookmarks, but has printed TOC → turn ON 🧠 AI Translate TOC\n• No TOC at all → Fix TOC builds bookmarks automatically from H1/H2 & Chapter headings\n• Edited glossary terms → click 🔧 HTML first, then Rebuild
+tip_pr_sub_ai_title = 🎓 AI Proofread (Language Teacher)
+tip_pr_sub_ai_body = Full stylistic and literary editing by the AI Teacher (#4).\n• Applies rules from glossary\rules.txt and template glossary\prompt_template.txt (live Hot-Reload)\n• Inflects terms naturally from the 4-column glossary (priority: ✍️ Human Edit)\n• Can dynamically append newly standardized terms to column 4 (🎓 AI Edit)
+tip_pr_scenarios_title = 🧭 Scenario: Repair (No AI) or AI Proofread?
+tip_pr_scenarios_body = 🔧 Repair (No AI): layout, old TOC removal, bookmarks, headers, images, cover, fonts (0 tokens, ~40 s).\n🎓 AI Proofread: prose polish, mistranslations, glossary inflections, and rules.txt.\nClick to open the full scenario guide.
+
+scenarios_title = 🧭 Book Scenarios — When to Use Which Mode?
+scenarios_content = 🔧 REPAIR (NO AI) (--rebuild · 0 tokens · ~30–60 s)\n════════════════════════════════════════════════════════════\nUse when chunks are already in backup/ and you only want to fix layout, bookmarks, running headers, images, cover, or replace specific terms:\n\n1) Book ALREADY has PDF/EPUB bookmarks (most modern e-books):\n   • Keep all 5 repair filters ON (Deduplicate, Fix TOC, Clean $...$, Clean Images, Headers & Old TOC).\n   • Keep "🧠 AI Translate TOC" OFF (bookmarks are already translated in progress.json).\n\n2) Book has NO PDF bookmarks, but HAS a printed Table of Contents (scans / older PDFs):\n   • Keep all 5 repair filters ON + turn ON "🧠 AI Translate TOC".\n   • The engine detects printed TOC pages, removes the duplicate from body text, and builds clickable translated TOC + PDF bookmarks (~3 s AI).\n\n3) Book has NEITHER bookmarks NOR a printed Table of Contents:\n   • Keep all 5 filters ON (especially "📑 Fix TOC") and leave "🧠 AI Translate TOC" OFF.\n   • The engine promotes H1/H2 and "Chapter N" paragraphs into a clickable TOC & bookmarks automatically!\n\n4) You edited terms in the Glossary (column 3: ✍️ Human Edit):\n   • Click "🔧 HTML" (replaces terms in HTML chunks), then:\n     – if no grammar/inflection adjustments are needed → 🔧 Repair (No AI);\n     – if sentences need grammatical agreement / declension fixes → 🎓 AI Proofread.\n\n🎓 AI PROOFREAD (Language Teacher · #4)\n════════════════════════════════════════════════════════════\nUse to elevate prose quality, smooth out style, fix mistranslations, or apply custom rules from glossary\rules.txt and prompt_template.txt:\n• Open 📖 Glossary → 📜 Rules (rules.txt) to add domain/series rules (e.g. how to render Ojas, Samadhi, tone).\n• Open 📖 Glossary → 🎓 Teacher Prompt to guide the proofreading focus and angle.\n• Thanks to Hot-Reload, you can edit rules.txt or glossary.json even while paused — changes apply starting from the next chunk!\n• Open 🗄️ Versions (SQLite) anytime to see which chapters were processed on an older glossary version and reset ONLY those chunks.
+
+th_gl_ai = 4. 🎓 AI Teacher / Gemma
+gl_sub_terms = 📋 Terms (4 col.)
+gl_sub_rules = 📜 Rules (rules.txt)
+gl_sub_prompt = 🎓 Teacher Prompt
+gl_sub_versions = 🗄️ Versions (SQLite)
+chk_term_guardian = 🛡️ Guardian (Gemma)
+chk_dyn_gloss_ai = ✨ Dynamic AI
+lbl_gl_profile = Profile (glossary\):
+opt_profile_default = Default (glossary\)
+btn_save_hot_reload = 💾 Save (Hot-Reload)
+btn_reset_prompt = ↺ Default
+hint_rules_hotreload = 🔥 Hot-Reload: saved rules (rules.txt) take effect from the very next chunk without restart — applies to #3 Draft & #4 AI Proofread.
+hint_prompt_vars = Variables: {TARGET_LANG} {TASK_BLOCK} {RULES} {GLOSSARY} {HUMAN_CORRECTIONS} {SCIENTIFIC_RULES} {DYNAMIC_GLOSSARY}
+btn_check_outdated = 🔍 Check outdated (SQLite)
+btn_reset_outdated = 🔄 Reset outdated for re-proofread
+hint_sqlite_versions = 🗄️ Each chunk logs its glossary & rules.txt hash in SQLite — easily spot which chapters need updating after terminology changes.
+prompt_new_profile = Enter new thematic profile name in glossary\ (e.g. vivekananda, martial_arts, physics):
+
+tip_term_guardian_title = 🛡️ Terminology Guardian (Local Gemma)
+tip_term_guardian_body = Before sending a chunk to the cloud (e.g. DeepSeek), your local Gemma quickly scans the text,\ncatches new specialized terms (e.g. Ojas, Kundalini), shows a highlighted alert,\nsaves them to column 4 of glossary.json, and forwards them immediately to the cloud!
+tip_dyn_gloss_ai_title = ✨ Dynamic AI Glossary Updates
+tip_dyn_gloss_ai_body = Allows the AI Teacher (#4) to append newly standardized terms to column 4 (glossary.json) live.\nNever overwrites column 3 (✍️ Human Edit).
+tip_gl_sub_terms = 4-column base: 1. Original | 2. Base Translation | 3. ✍️ Human Edit (priority) | 4. 🎓 AI Teacher / Gemma.
+tip_gl_sub_rules = Reusable style & terminology rules in glossary\rules.txt for books on similar topics (Hot-Reloaded live).
+tip_gl_sub_prompt = Prompt template for #4 AI Teacher (glossary\prompt_template.txt) — sets proofreading focus and tone.
+tip_gl_sub_versions = SQLite version history — shows which chunks were processed on an older glossary or rules.txt.
+tip_new_profile_title = ➕ New thematic profile (glossary\)
+tip_new_profile_body = Creates a subfolder in glossary\ with its own rules.txt, prompt_template.txt, and glossary.json for a series or genre.
+tip_save_hot_reload_title = 💾 Save with Hot-Reload
+tip_save_hot_reload_body = Saves to disk immediately. During an active run or pause, the next chunk picks up your changes automatically!
+tip_open_glossary_dir_title = 📂 Open glossary\ folder
+tip_open_glossary_dir_body = Opens the reusable glossary\ templates folder in Explorer (files can also be edited in Notepad).
+tip_pr_profile_mini_title = 📜 Active glossary\ profile
+tip_pr_profile_mini_body = Choose which thematic profile (rules.txt + prompt_template.txt + shared terms) the AI Teacher uses.
+tip_pr_add_cloud = Adds a new cloud engine to the #4 AI Proofread list and opens its settings.
+tip_pr_add_local = Adds your local LM Studio / LAN server to the #4 AI Proofread list.
+tip_pr_import = Copies configured engines from the AI Engine tab into AI Proofread.
+tip_pr_load_gloss = Loads a saved glossary file (.txt / .json) for the current book.
+tip_pr_apply_gloss = Replaces terms from column 3 (✍️ Human Edit) directly in backup HTML chunks and resets their proofreading flag.
+tip_pr_gloss_box = Active glossary counts (total · ✍️ Human Edit · 🎓 AI Teacher).
+# === ROUND 29 (v1.7.1: PDF/EPUB Typography + Repair | AI Proofread | Scenario? bar) ===
+btn_text_style = Text style
+btn_settings_typo = 🔤 Font & Chapter Style...
+typo_modal_title = 🔤 Font & Chapter Style (PDF / EPUB)
+lbl_typo_family = Body font family:
+opt_font_georgia = Georgia (default — serif)
+opt_font_times = Times New Roman (classic serif)
+opt_font_palatino = Palatino / Book Antiqua (literary)
+opt_font_cambria = Cambria (modern serif)
+opt_font_segoe = Segoe UI (clean sans-serif)
+opt_font_arial = Arial / Helvetica (sans-serif)
+opt_font_verdana = Verdana (high readability)
+lbl_typo_body_size = Body text size:
+lbl_typo_head_size = Chapter heading size:
+lbl_typo_bold = Bold chapter titles
+lbl_typo_underline = Underline chapter titles
+typo_preview_h = 4. CHAPTER 1 — Introduction
+typo_preview_p = This is how body paragraphs will look in your exported PDF and EPUB 3 files. Adjust font family, text size, and chapter heading emphasis anytime.
+hint_typo_apply = 💡 Applies to First Translation, AI Proofread, and Quick Rebuild (Repair without AI).
+btn_typo_reset = ↺ Default
+tip_typo_title = 🔤 Book Font & Chapter Style
+tip_typo_body = Change font family (default Georgia), body text size (default 11.5 pt),\nchapter heading size, bold, and underline in PDF & EPUB 3.
+# === ROUND 30 (v1.7.2: AI Image Captioning / Vision — captionless images only) ===
+pill_img_cap = AI Captions
+tip_img_cap_title = 🖼️ AI Image Captioning (Vision)
+tip_img_cap_body = Generates short captions (<figcaption>) ONLY for images that have NO original author caption and NO readable text on the image itself.\n• Strict 1:1 original: if the image already has a caption, the original caption is preserved untouched.\n• Which engine runs it: 🏠 Local → local Gemma (Vision) | ⚡ Hybrid → local Gemma first (free), cloud Vision fallback | ☁️ Cloud → cloud Vision model (e.g. Gemini).\n• ⚠️ Specialized books (e.g. martial arts, anatomy, technical charts): Vision models describe scenes neutrally, but may miss exact stance or technique names — turn OFF if you prefer 100% raw original images with zero AI notes.

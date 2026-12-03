@@ -1,0 +1,11185 @@
+import base64
+import difflib
+import hashlib
+import sqlite3
+import html as html_lib
+import json
+import math
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import socket
+import urllib.request
+import urllib.error
+import urllib.parse
+import smtplib
+import ssl
+import traceback
+import uuid
+import zipfile
+import posixpath
+from urllib.parse import unquote
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from collections import Counter
+import warnings
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+from pypdf import PdfReader, PdfWriter
+import logging
+logging.getLogger("pypdf").setLevel(logging.ERROR)
+
+try:
+    import pypdfium2 as pdfium
+except ImportError:
+    print("[!] BŁĄD: Brak pypdfium2. Zainstaluj: pip install pypdfium2 pillow")
+    sys.exit(1)
+
+try:
+    import markdown
+except ImportError:
+    print("[!] BŁĄD: Brak markdown. Zainstaluj: pip install markdown")
+    sys.exit(1)
+
+# ============================================================
+# USTAWIENIA FORMATOWANIA
+# ============================================================
+PRESERVE_SCENE_BREAKS = True          # Odtwarza puste światło między blokami tekstu z oryginalnego PDF
+WATERMARK_EVERY_N_PAGES = 10          # Co ile stron w PDF nałożyć logo (do szybkiego testu możesz zmienić np. na 2)
+WATERMARK_OPACITY = 0.04              # Przezroczystość logo (0.04 = 4%)
+FINGERPRINT_TAG = "AQUARIUS-CODEX-NC" # Ukryty podpis Zero-Width (PDF, EPUB, HTML)
+SHOW_IMAGE_DEBUG_CAPTIONS = os.environ.get("AQUARIUS_DEBUG_IMG_CAPTIONS", "0").strip() == "1"
+FIX_DEDUPE = os.environ.get("AQUARIUS_FIX_DEDUPE", "1").strip() != "0"
+FIX_TOC = os.environ.get("AQUARIUS_FIX_TOC", "1").strip() != "0"
+FIX_SPURIOUS_LATEX = os.environ.get("AQUARIUS_FIX_SPURIOUS_LATEX", "1").strip() != "0"
+FIX_STRIP_HEADERS = os.environ.get("AQUARIUS_FIX_STRIP_HEADERS", "1").strip() != "0"
+REBUILD_TRANSLATE_TOC = os.environ.get("AQUARIUS_REBUILD_TRANSLATE_TOC", "0").strip() == "1"
+SCIENTIFIC_MODE = os.environ.get("AQUARIUS_SCIENTIFIC_MODE", "0").strip() == "1"
+PROOFREAD_ONLY = os.environ.get("AQUARIUS_PROOFREAD_ONLY", "0").strip() == "1"
+NUMBER_TOC = os.environ.get("AQUARIUS_NUMBER_TOC", "0").strip() == "1"
+DISABLE_REASONING = os.environ.get("AQUARIUS_DISABLE_REASONING", "1").strip() == "1"
+USE_STREAMING = os.environ.get("AQUARIUS_STREAMING", "1").strip() != "0"
+try:
+    CLOUD_STREAM_IDLE_TIMEOUT = max(20, min(300, int(os.environ.get("AQUARIUS_CLOUD_TIMEOUT", "60"))))
+except (TypeError, ValueError):
+    CLOUD_STREAM_IDLE_TIMEOUT = 60
+QUALITY_GATE_ENABLED = os.environ.get("AQUARIUS_QUALITY_GATE", "1").strip() != "0"
+try:
+    QUALITY_GATE_MAX_PASSES = max(0, min(2, int(os.environ.get("AQUARIUS_QUALITY_GATE_PASSES", "1"))))
+except (TypeError, ValueError):
+    QUALITY_GATE_MAX_PASSES = 1
+try:
+    AI_TEMPERATURE = max(0.0, min(1.0, float(os.environ.get("AQUARIUS_TEMPERATURE", "0.2"))))
+except (TypeError, ValueError):
+    AI_TEMPERATURE = 0.2
+TERM_GUARDIAN_ENABLED = os.environ.get("AQUARIUS_TERM_GUARDIAN", "1").strip() != "0"
+DYNAMIC_GLOSSARY_AI = os.environ.get("AQUARIUS_DYNAMIC_GLOSSARY_AI", "1").strip() != "0"
+AI_IMAGE_CAPTIONING = os.environ.get("AQUARIUS_AI_IMAGE_CAPTIONING", "1").strip() != "0"
+
+FONT_FAMILIES = {
+    "georgia": ("'Georgia', serif", "'Segoe UI', Arial, sans-serif"),
+    "times": ("'Times New Roman', Times, serif", "'Times New Roman', Times, serif"),
+    "palatino": ("'Palatino Linotype', 'Book Antiqua', Palatino, serif", "'Palatino Linotype', 'Book Antiqua', Palatino, serif"),
+    "cambria": ("'Cambria', Georgia, serif", "'Calibri', 'Segoe UI', sans-serif"),
+    "segoe": ("'Segoe UI', Arial, sans-serif", "'Segoe UI', Arial, sans-serif"),
+    "arial": ("Arial, Helvetica, sans-serif", "Arial, Helvetica, sans-serif"),
+    "verdana": ("Verdana, Geneva, sans-serif", "Verdana, Geneva, sans-serif"),
+}
+BOOK_FONT_KEY = os.environ.get("AQUARIUS_FONT_FAMILY", "georgia").strip().lower()
+if BOOK_FONT_KEY not in FONT_FAMILIES:
+    BOOK_FONT_KEY = "georgia"
+BOOK_BODY_FONT_CSS, BOOK_HEADING_FONT_CSS = FONT_FAMILIES[BOOK_FONT_KEY]
+try:
+    BOOK_FONT_SIZE_PT = max(8.5, min(22.0, float(os.environ.get("AQUARIUS_FONT_SIZE", "11.5"))))
+except (TypeError, ValueError):
+    BOOK_FONT_SIZE_PT = 11.5
+try:
+    BOOK_HEADING_SIZE_PT = max(11.0, min(28.0, float(os.environ.get("AQUARIUS_HEADING_SIZE", "15.0"))))
+except (TypeError, ValueError):
+    BOOK_HEADING_SIZE_PT = 15.0
+BOOK_HEADING_BOLD = os.environ.get("AQUARIUS_HEADING_BOLD", "1").strip() != "0"
+BOOK_HEADING_UNDERLINE = os.environ.get("AQUARIUS_HEADING_UNDERLINE", "0").strip() == "1"
+
+
+def _apply_llm_controls(payload: dict, api_url: str, model_id: str, apply_temperature: bool = True) -> dict:
+    """Ustawia kreatywność (temperature) oraz wyłącza ukryte myślenie (Reasoning) dla obsługiwanych silników."""
+    if apply_temperature:
+        payload["temperature"] = AI_TEMPERATURE
+    if DISABLE_REASONING:
+        u_low = (api_url or "").lower()
+        m_low = (model_id or "").lower()
+        if "api.z.ai" in u_low or "bigmodel.cn" in u_low:
+            payload["thinking"] = {"type": "disabled"}
+        elif u_low.startswith("http://") and any(
+            k in m_low for k in ("gemma-4", "qwen3", "gpt-oss", "thinking", "reasoner", "-r1", "qwq")
+        ):
+            payload["reasoning_effort"] = "none"
+        elif "generativelanguage.googleapis.com" in u_low and any(
+            k in m_low for k in ("flash", "lite", "gemini-2.5", "gemini-3")
+        ):
+            payload["reasoning_effort"] = "none"
+        elif "openrouter.ai" in u_low and any(
+            k in m_low for k in ("gemini", "flash", "qwen3", "thinking", "reasoner", "-r1", "qwq")
+        ):
+            payload["reasoning"] = {"effort": "none", "exclude": True}
+        elif "api.groq.com" in u_low and "gpt-oss" in m_low:
+            payload["reasoning_effort"] = "low"
+    return payload
+
+SCIENTIFIC_DRAFT_PROMPT = (
+    "SCIENTIFIC / TECHNICAL DOCUMENT MODE (Mathematics, Physics, Chemistry, Engineering): "
+    "Preserve ALL mathematical formulas, equations, chemical formulas, reaction arrows, Greek letters, "
+    "variable symbols, subscripts/superscripts, and SI units EXACTLY as in the source. "
+    "Keep LaTeX math delimiters ($...$, $$...$$, \\(...\\), \\[...\\]) and LaTeX commands intact — "
+    "NEVER translate LaTeX commands, variable names, chemical symbols, or units; translate only prose and words inside \\text{...}. "
+    "Use precise academic terminology."
+)
+
+SCIENTIFIC_GLOSSARY_NOTE = (
+    "This is a scientific/technical text (mathematics, physics, chemistry, engineering). "
+    "Prioritize domain terms, laws, theorems, physical phenomena, and chemical compound names; "
+    "SKIP pure equations, single-letter variables, chemical symbols (e.g. H2O, NaCl), and SI units.\n"
+)
+
+_MATH_SVG_COUNTER = 0
+_DISPLAY_MATH_RE = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", flags=re.DOTALL)
+_INLINE_PAREN_RE = re.compile(r"\\\((.+?)\\\)", flags=re.DOTALL)
+_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^\n$]{1,320}?)(?<=\S)\$(?!\$)(?!\d)")
+
+
+def _is_valid_inline_math(expr: str) -> bool:
+    s = (expr or "").strip()
+    if not s or len(s) > 320:
+        return False
+    if re.fullmatch(r"\d+(?:[.,\s]\d+)*", s):
+        return False
+    if re.search(r"[\\^_=+\-*/<>|{}()\[\]≤≥≠≈∞∑∫∂√±×÷·→←⇌α-ωΑ-Ω]", s):
+        return True
+    if len(s) <= 4 and re.fullmatch(r"[A-Za-z][A-Za-z0-9']*", s):
+        return True
+    return False
+
+
+def _protect_latex_tokens(text: str, include_inline_dollar: bool = True) -> tuple[str, dict[str, str]]:
+    """Zamienia wyrażenia LaTeX na bezpieczne tokeny przed Google Translate lub parserem Markdown."""
+    if not text:
+        return text, {}
+    math_map: dict[str, str] = {}
+
+    def _store(val: str, is_block: bool) -> str:
+        prefix = "ACXMATHBLK" if is_block else "ACXMATHINL"
+        tok = f"{prefix}{len(math_map):04d}END"
+        math_map[tok] = val
+        return f"\n\n{tok}\n\n" if is_block else tok
+
+    out = _DISPLAY_MATH_RE.sub(lambda m: _store(m.group(0), True), text)
+    out = _INLINE_PAREN_RE.sub(lambda m: _store(m.group(0), False), out)
+    if include_inline_dollar:
+        def _sub_inline(m):
+            if _is_valid_inline_math(m.group(1)):
+                return _store(m.group(0), False)
+            return m.group(0)
+        out = _INLINE_DOLLAR_RE.sub(_sub_inline, out)
+    return out, math_map
+
+
+def _restore_latex_tokens(text: str, math_map: dict[str, str]) -> str:
+    if not math_map or not text:
+        return text
+    out = text
+    for tok, orig in math_map.items():
+        out = re.sub(re.escape(tok), lambda _, v=orig: v, out, flags=re.IGNORECASE)
+    return out
+
+
+def _markdown_to_html(md_text: str) -> str:
+    """Konwertuje Markdown do HTML, chroniąc wzory LaTeX przed zniekształceniem (np. podkreślniki w x_1 + x_2)."""
+    if not md_text:
+        return ""
+    if SCIENTIFIC_MODE:
+        protected, math_map = _protect_latex_tokens(md_text, include_inline_dollar=True)
+        html_out = markdown.markdown(_escape_standalone_ordinals(protected), extensions=["tables", "fenced_code"])
+        return _restore_latex_tokens(html_out, math_map)
+    return markdown.markdown(_escape_standalone_ordinals(md_text), extensions=["tables", "fenced_code"])
+
+
+def _convert_chem_mhchem(chem_inner: str) -> str:
+    """Prosta konwersja zapisu chemicznego \\ce{...} do standardowego LaTeX (np. H2O -> \\mathrm{H}_{2}\\mathrm{O})."""
+    s = chem_inner.strip()
+    s = s.replace("<=>", r" \rightleftharpoons ").replace("<->", r" \leftrightarrow ")
+    s = s.replace("->", r" \rightarrow ").replace("<-", r" \leftarrow ")
+    s = re.sub(r"([A-Za-z\)])(\d+)", r"\1_{\2}", s)
+    s = re.sub(r"\^([0-9]*[+\-])", r"^{\1}", s)
+    s = re.sub(r"(?<!\\)\b([A-Z][a-z]?)\b", r"\\mathrm{\1}", s)
+    return s
+
+
+def _preprocess_latex_for_render(expr: str) -> str:
+    s = html_lib.unescape(expr or "").strip()
+    s = re.sub(r"\\displaystyle\b", "", s)
+    s = re.sub(r"\\ce\{([^{}]+)\}", lambda m: _convert_chem_mhchem(m.group(1)), s)
+    return s.strip()
+
+
+def _latex_to_native_html(expr: str, display: bool) -> str:
+    """Renderuje LaTeX do natywnego wektorowego SVG (ziamath, MIT) z fallbackiem MathML (latex2mathml, MIT) lub HTML."""
+    global _MATH_SVG_COUNTER
+    clean_expr = _preprocess_latex_for_render(expr)
+    if not clean_expr:
+        return ""
+
+    wrapper_tag = "div" if display else "span"
+    wrapper_cls = "math-block" if display else "math-inline"
+
+    # 1. Priorytet: ziamath (MIT) -> wektorowy SVG (idealnie ostry w PDF i każdym czytniku EPUB)
+    try:
+        import ziamath as zm
+        px_size = 15 if display else 13
+        svg_str = ""
+        for candidate in (clean_expr, re.sub(r"\\text\{([^{}]*)\}", r"\\mathrm{\1}", clean_expr)):
+            try:
+                try:
+                    m_obj = zm.Latex(candidate, size=px_size)
+                except TypeError:
+                    m_obj = zm.Latex(candidate)
+                svg_str = m_obj.svg()
+                if svg_str and "<svg" in svg_str:
+                    break
+            except Exception:
+                continue
+
+        if svg_str and "<svg" in svg_str:
+            _MATH_SVG_COUNTER += 1
+            uid = f"acxm{_MATH_SVG_COUNTER}_"
+            svg_str = re.sub(r'\bid="([^"]+)"', rf'id="{uid}\1"', svg_str)
+            svg_str = re.sub(r'\b(xlink:href|href)="#([^"]+)"', rf'\1="#{uid}\2"', svg_str)
+            svg_str = re.sub(r'url\(#([^)]+)\)', rf'url(#{uid}\1)', svg_str)
+            return f'<{wrapper_tag} class="{wrapper_cls}">{svg_str}</{wrapper_tag}>'
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 2. Zapas: latex2mathml (MIT) -> natywny MathML (obsługiwany przez Chrome/Edge PDF i EPUB 3)
+    try:
+        import latex2mathml.converter as l2m
+        mathml = l2m.convert(clean_expr, display="block" if display else "inline")
+        if mathml and "<math" in mathml:
+            return f'<{wrapper_tag} class="{wrapper_cls}">{mathml}</{wrapper_tag}>'
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 3. Ostateczny fallback: estetyczny zapis wzoru bez utraty treści
+    return f'<{wrapper_tag} class="{wrapper_cls} math-fallback">{html_lib.escape(clean_expr)}</{wrapper_tag}>'
+
+
+def render_latex_math_in_html(html_str: str) -> tuple[str, int]:
+    """Wykrywa wzory LaTeX w węzłach tekstowych HTML i zamienia je na natywne wektorowe równania SVG/MathML."""
+    if not html_str or not any(tok in html_str for tok in ("$", r"\(", r"\[")):
+        return html_str, 0
+
+    from bs4 import NavigableString
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    skip_parents = {"script", "style", "pre", "code", "svg", "math"}
+    rendered_count = 0
+
+    for text_node in list(soup.find_all(string=True)):
+        if not isinstance(text_node, NavigableString):
+            continue
+        if any((p.name or "").lower() in skip_parents for p in text_node.parents):
+            continue
+        raw_txt = str(text_node)
+        if not any(tok in raw_txt for tok in ("$", r"\(", r"\[")):
+            continue
+
+        # Kolejność: najpierw blokowe $$...$$ / \[...\], potem \(...\), na końcu bezpieczne $...$
+        fragments: list[tuple[bool, str, bool]] = [(False, raw_txt, False)]
+
+        def _split_stage(frags, pattern, is_display: bool, validate_inline: bool = False):
+            new_frags = []
+            for is_math, txt, disp in frags:
+                if is_math:
+                    new_frags.append((True, txt, disp))
+                    continue
+                pos = 0
+                for m in pattern.finditer(txt):
+                    expr = next((g for g in m.groups() if g is not None), "")
+                    if validate_inline and not _is_valid_inline_math(expr):
+                        continue
+                    if m.start() > pos:
+                        new_frags.append((False, txt[pos:m.start()], False))
+                    new_frags.append((True, expr, is_display))
+                    pos = m.end()
+                if pos < len(txt):
+                    new_frags.append((False, txt[pos:], False))
+            return new_frags
+
+        fragments = _split_stage(fragments, _DISPLAY_MATH_RE, is_display=True)
+        fragments = _split_stage(fragments, _INLINE_PAREN_RE, is_display=False)
+        fragments = _split_stage(fragments, _INLINE_DOLLAR_RE, is_display=False, validate_inline=True)
+
+        if not any(is_m for is_m, _, _ in fragments):
+            continue
+
+        built_parts: list[str] = []
+        for is_m, content, is_disp in fragments:
+            if is_m:
+                built_parts.append(_latex_to_native_html(content, display=is_disp))
+                rendered_count += 1
+            else:
+                built_parts.append(html_lib.escape(content))
+
+        frag_soup = BeautifulSoup("".join(built_parts), "html.parser")
+        text_node.replace_with(frag_soup)
+
+    return str(soup), rendered_count
+
+_SPURIOUS_LATEX_QUOTE_RE = re.compile(
+    r"\$\s*[-–—]?\s*([^$\n\\]{1,50}?)\s*\^\s*(?:\{\s*(?:\\prime\s*){1,2}\s*\}|\\prime|\{\s*['\"″”m]\s*\}|'{1,2})\s*\$"
+)
+
+
+def clean_spurious_latex_quotes(html_str: str) -> str:
+    """Czyści przypadkowe pseudowzory LaTeX wokół słów w cudzysłowach (np. $ja^{\\prime\\prime}$) w trybie nienaukowym."""
+    if SCIENTIFIC_MODE or not FIX_SPURIOUS_LATEX or not html_str or ("$" not in html_str and "\\prime" not in html_str):
+        return html_str
+    from bs4 import NavigableString
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    skip_parents = {"script", "style", "pre", "code", "svg", "math"}
+    changed = False
+
+    for node in list(soup.find_all(string=True)):
+        if not isinstance(node, NavigableString):
+            continue
+        if any((p.name or "").lower() in skip_parents for p in node.parents):
+            continue
+        raw = str(node)
+        if "$" not in raw and "\\prime" not in raw:
+            continue
+        _latex_accents = {
+            (r"\hat", "E"): "Ê", (r"\hat", "e"): "ê", (r"\hat", "A"): "Â", (r"\hat", "a"): "â",
+            (r"\hat", "O"): "Ô", (r"\hat", "o"): "ô", (r"\acute", "a"): "á", (r"\acute", "e"): "é",
+            (r"\acute", "i"): "í", (r"\acute", "o"): "ó", (r"\acute", "u"): "ú",
+            (r"\acute", "A"): "Á", (r"\acute", "E"): "É", (r"\tilde", "a"): "ã", (r"\tilde", "o"): "õ",
+        }
+        fixed = re.sub(
+            r"\$\s*(\\hat|\\acute|\\tilde)\s*\{\s*([A-Za-z])\s*\}\s*\$",
+            lambda m: _latex_accents.get((m.group(1), m.group(2)), m.group(2)),
+            raw,
+        )
+        fixed = _SPURIOUS_LATEX_QUOTE_RE.sub(lambda m: f'„{m.group(1).strip()}”', fixed)
+        fixed = re.sub(r"\^\{\s*(?:\\prime\s*){1,2}\s*\}", "”", fixed)
+        if fixed != raw:
+            node.replace_with(fixed)
+            changed = True
+
+    return str(soup) if changed else html_str
+
+
+def deduplicate_adjacent_paragraphs(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """Usuwa zdublowane bloki (1–12 sąsiednich akapitów i powtórzone nagłówki), zachowując pełniejszą i lepiej zakotwiczoną wersję."""
+    soups: list[BeautifulSoup | None] = []
+    # (sec_idx, tag, norm, stems, raw_len, ends_clean, starts_clean, has_anchor, is_heading)
+    items: list[tuple[int, object, str, set[str], int, bool, bool, bool, bool]] = []
+
+    for sec_idx, sec in enumerate(chunk_sections):
+        if 'class="colophon-box' in sec or 'id="glossary-appendix"' in sec:
+            soups.append(None)
+            continue
+        sp = BeautifulSoup(sec, "html.parser")
+        soups.append(sp)
+        for tag in sp.find_all(["h1", "h2", "h3", "h4", "p"]):
+            if "index-entry" in (tag.get("class") or []) or tag.find(["img", "svg", "math"]):
+                continue
+            raw_txt = tag.get_text(" ", strip=True)
+            norm = _normalize_text(raw_txt)
+            is_h = tag.name in ("h1", "h2", "h3", "h4") or (
+                len(raw_txt) <= 85 and bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw_txt))
+            )
+            if len(norm) < (4 if is_h else 32):
+                continue
+            stems = {w[:5] for w in norm.split() if len(w) >= 4}
+            ends_clean = bool(re.search(r'[.!?…"”»\)\]]\s*$', raw_txt)) and not raw_txt.endswith(("...", "…"))
+            starts_clean = not bool(re.match(r"^[a-ząćęłńóśźż]{2,}", raw_txt))
+            has_anchor = str(tag.get("id") or "").startswith("toc-anchor-")
+            items.append((sec_idx, tag, norm, stems, len(raw_txt), ends_clean, starts_clean, has_anchor, is_h))
+
+    n = len(items)
+    if n < 2:
+        return chunk_sections, 0
+
+    def _sim_single(a_idx: int, b_idx: int) -> tuple[float, float]:
+        na, sa = items[a_idx][2], items[a_idx][3]
+        nb, sb = items[b_idx][2], items[b_idx][3]
+        if items[a_idx][8] or items[b_idx][8]:
+            sc = _heading_match_score(na, nb, nb)
+            return sc, sc
+        if min(len(na), len(nb)) / max(1, max(len(na), len(nb))) < 0.45:
+            return 0.0, 0.0
+        jacc = (len(sa & sb) / max(1, len(sa | sb))) if (sa and sb) else 0.0
+        if jacc < 0.24:
+            return jacc, 0.0
+        ratio = difflib.SequenceMatcher(None, na[:600], nb[:600]).ratio()
+        return jacc, ratio
+
+    def _block_score(indices: list[int]) -> tuple[int, int, int, int]:
+        anchors = sum(1 for x in indices if items[x][7])
+        clean_starts = sum(1 for x in indices if items[x][6])
+        clean_ends = sum(1 for x in indices if items[x][5])
+        total_len = sum(items[x][4] for x in indices)
+        return (anchors, clean_starts, clean_ends, total_len)
+
+    to_remove: set[int] = set()
+    dirty_secs: set[int] = set()
+
+    def _mark_drop(indices: list[int]):
+        for idx_d in indices:
+            to_remove.add(idx_d)
+            dirty_secs.add(items[idx_d][0])
+
+    i = 0
+    while i < n - 1:
+        if i in to_remove:
+            i += 1
+            continue
+
+        # 1. Szukanie powtórzonych bloków wieloakapitowych (rozmiar 2..12)
+        matched_multi = False
+        for k in range(2, min(13, (n - i) // 2 + 1)):
+            j = i + k
+            if j >= n or j in to_remove:
+                continue
+            jacc_first, ratio_first = _sim_single(i, j)
+            if jacc_first < 0.28 and ratio_first < 0.48:
+                continue
+
+            idxs_a = [x for x in range(i, j) if x not in to_remove]
+            norm_a = " ".join(items[x][2] for x in idxs_a)
+            if len(norm_a) < 150:
+                continue
+            stems_a = set().union(*(items[x][3] for x in idxs_a))
+
+            best_b: list[int] | None = None
+            best_m_score = 0.0
+            for m_len in (k, max(2, k - 1), min(n - j, k + 1)):
+                if j + m_len > n:
+                    continue
+                idxs_b = [x for x in range(j, j + m_len) if x not in to_remove]
+                if len(idxs_b) < 2:
+                    continue
+                norm_b = " ".join(items[x][2] for x in idxs_b)
+                if len(norm_b) < 150:
+                    continue
+                if min(len(norm_a), len(norm_b)) / max(1, max(len(norm_a), len(norm_b))) < 0.58:
+                    continue
+                stems_b = set().union(*(items[x][3] for x in idxs_b))
+                jacc_blk = len(stems_a & stems_b) / max(1, len(stems_a | stems_b))
+                if jacc_blk < 0.36:
+                    continue
+                seq_blk = difflib.SequenceMatcher(None, norm_a[:1200], norm_b[:1200]).ratio()
+                if (jacc_blk >= 0.42 and seq_blk >= 0.46) or seq_blk >= 0.60:
+                    comb = 0.5 * jacc_blk + 0.5 * seq_blk
+                    if comb > best_m_score:
+                        best_m_score = comb
+                        best_b = idxs_b
+
+            if best_b is not None:
+                drop_blk = idxs_a if _block_score(best_b) >= _block_score(idxs_a) else best_b
+                _mark_drop(drop_blk)
+                i = best_b[-1] + 1
+                matched_multi = True
+                break
+
+        if matched_multi:
+            continue
+
+        # 2. Pojedynczy sąsiadujący dubel (akapit >= 80 zn. lub zdublowany nagłówek)
+        if (i + 1) not in to_remove:
+            jacc_1, ratio_1 = _sim_single(i, i + 1)
+            both_short_hdr = (items[i][8] or items[i + 1][8]) and max(items[i][4], items[i + 1][4]) <= 120
+            is_single_dup = (
+                (both_short_hdr and ratio_1 >= 0.80)
+                or (min(len(items[i][2]), len(items[i + 1][2])) >= 80 and (ratio_1 >= 0.64 or (jacc_1 >= 0.48 and ratio_1 >= 0.52)))
+            )
+            if is_single_dup:
+                drop_one = [i] if _block_score([i + 1]) >= _block_score([i]) else [i + 1]
+                _mark_drop(drop_one)
+                i += 2
+                continue
+
+        i += 1
+
+    if not to_remove:
+        return chunk_sections, 0
+
+    for idx_d in to_remove:
+        items[idx_d][1].decompose()
+
+    out_sections = [
+        (str(soups[s_i]) if (s_i in dirty_secs and soups[s_i] is not None) else sec)
+        for s_i, sec in enumerate(chunk_sections)
+    ]
+    return out_sections, len(to_remove)
+
+# ============================================================
+# KONFIGURACJA JĘZYKÓW (POSORTOWANE ALFABETYCZNIE PO ANGIELSKU)
+# ============================================================
+LANGUAGES = {
+    "ar": ("Arabic", "جدول المحتويات"),
+    "bg": ("Bulgarian", "Съдържание"),
+    "zh": ("Chinese", "目录"),
+    "hr": ("Croatian", "Sadržaj"),
+    "cs": ("Czech", "Obsah"),
+    "da": ("Danish", "Indholdsfortegnelse"),
+    "nl": ("Dutch", "Inhoudsopgave"),
+    "en": ("English", "Table of Contents"),
+    "fi": ("Finnish", "Sisällysluettelo"),
+    "fr": ("French", "Table des matières"),
+    "de": ("German", "Inhaltsverzeichnis"),
+    "he": ("Hebrew", "תוכן עניינים"),
+    "hi": ("Hindi", "विषय सूची"),
+    "hu": ("Hungarian", "Tartalomjegyzék"),
+    "it": ("Italian", "Indice"),
+    "ja": ("Japanese", "目次"),
+    "ko": ("Korean", "목차"),
+    "no": ("Norwegian", "Innholdsfortegnelse"),
+    "pl": ("Polish", "Spis treści"),
+    "pt": ("Portuguese", "Sumário"),
+    "ro": ("Romanian", "Cuprins"),
+    "ru": ("Russian", "Содержание"),
+    "sk": ("Slovak", "Obsah"),
+    "es": ("Spanish", "Índice"),
+    "sv": ("Swedish", "Innehållsförteckning"),
+    "tr": ("Turkish", "İçindekiler"),
+    "uk": ("Ukrainian", "Зміст"),
+}
+
+APPENDIX_TITLES = {
+    "pl": ("Załącznik: Glosariusz pojęć", "Załącznik: Glosariusz (uzupełnienie Indeksu)", "Oryginał", "Tłumaczenie"),
+    "en": ("Appendix: Glossary of Key Terms", "Appendix: Glossary (Index Supplement)", "Original", "Translation"),
+    "de": ("Anhang: Glossar", "Anhang: Glossar (Index-Ergänzung)", "Original", "Übersetzung"),
+    "fr": ("Annexe : Glossaire", "Annexe : Glossaire (Complément d'index)", "Original", "Traduction"),
+    "es": ("Apéndice: Glosario", "Apéndice: Glosario (Suplemento del índice)", "Original", "Traducción"),
+    "it": ("Appendice: Glossario", "Appendice: Glossario (Supplemento all'indice)", "Originale", "Traduzione"),
+    "ru": ("Приложение: Глоссарий терминов", "Приложение: Глоссарий (дополнение к указателю)", "Оригинал", "Перевод"),
+    "zh": ("附录：术语表", "附录：术语表（索引补充）", "原文", "译文"),
+}
+
+COLOPHON_TEXTS = {
+    "ar": ("تمت ترجمة هذا الكتاب باستخدام", "ادعم المؤلف على Ko-fi"),
+    "bg": ("Тази книга е преведена с помощта на", "Подкрепете автора в Ko-fi"),
+    "zh": ("本书由以下工具翻译：", "在 Ko-fi 上支持作者"),
+    "hr": ("Ova knjiga je prevedena pomoću", "Podržite autora na Ko-fi"),
+    "cs": ("Tato kniha byla přeložena pomocí", "Podpořte autora na Ko-fi"),
+    "da": ("Denne bog er oversat ved hjælp af", "Støt forfatteren på Ko-fi"),
+    "nl": ("Dit boek is vertaald met behulp van", "Steun de auteur op Ko-fi"),
+    "en": ("This book was translated using", "Support the author on Ko-fi"),
+    "fi": ("Tämä kirja on käännetty käyttäen", "Tue tekijää Ko-fi:ssa"),
+    "fr": ("Ce livre a été traduit à l'aide de", "Soutenir l'auteur sur Ko-fi"),
+    "de": ("Dieses Buch wurde übersetzt mit", "Unterstütze den Autor auf Ko-fi"),
+    "he": ("ספר זה תורגם באמצעות", "תמכו ביוצר ב-Ko-fi"),
+    "hi": ("इस पुस्तक का अनुवाद इसके द्वारा किया गया है:", "Ko-fi पर लेखक का समर्थन करें"),
+    "hu": ("Ez a könyv a következővel készült:", "Támogasd a szerzőt a Ko-fi-n"),
+    "it": ("Questo libro è stato tradotto con", "Supporta l'autore su Ko-fi"),
+    "ja": ("本書は以下のツールで翻訳されました：", "Ko-fiで作者を支援する"),
+    "ko": ("이 책은 다음 도구로 번역되었습니다:", "Ko-fi에서 제작자 후원하기"),
+    "no": ("Denne boken ble oversatt ved hjelp av", "Støtt forfatteren på Ko-fi"),
+    "pl": ("Ta książka została przetłumaczona za pomocą", "Wesprzyj twórcę na Ko-fi"),
+    "pt": ("Este livro foi traduzido usando", "Apoie o autor no Ko-fi"),
+    "ro": ("Această carte a fost tradusă cu ajutorul", "Susține autorul pe Ko-fi"),
+    "ru": ("Эта книга переведена с помощью", "Поддержать автора на Ko-fi"),
+    "sk": ("Táto kniha bola preložená pomocou", "Podporte autora na Ko-fi"),
+    "es": ("Este libro ha sido traducido con", "Apoya al autor en Ko-fi"),
+    "sv": ("Denna bok översattes med hjälp av", "Stöd skaparen på Ko-fi"),
+    "tr": ("Bu kitap şu araç kullanılarak çevrilmiştir:", "Yazarı Ko-fi üzerinden destekleyin"),
+    "uk": ("Цю книгу перекладено за допомогою", "Підтримати автора на Ko-fi"),
+}
+
+# ============================================================
+# WIELOJĘZYCZNE KOMUNIKATY LOGÓW (Z PLIKÓW lang/int_<kod>.txt + FALLBACK)
+# ============================================================
+_LOG_FALLBACK = {
+    "pl": {
+        "log_lang_selected": "→ Wybrano język docelowy: {lang_name} ({lang_code})",
+        "log_mode_info": "→ Tryb: {mode} | Główny model: {model} @ {url}",
+        "log_cloud_chain": "☁️ Kaskada chmury ({count} silniki): {chain}",
+        "log_hybrid_chain": "⚡ Hybryda: lokalny={local_model} | zewn.1={exp1_model} | zewn.2={exp2_info} | GT={gt_info}",
+        "log_switch_engine": "🔄 Przełączam na silnik {slot_name} ({model} @ {url}) z powodu: {reason}",
+        "log_attempt_warning": "⚠️ Ostrzeżenie po {attempts} próbach ({context}): ukończono dotąd {done}/{total} paczek (zapisane w progress.json). Ostatni błąd: {reason}. Sprawdź klucz API, zmień model/silnik lub zmniejsz rozmiar paczki (np. do 2–3 str.).",
+        "log_progress": "📊 Postęp: {done}/{total} ({pct}%)",
+        "log_stage_chunks": "Tłumaczenie paczek ({done}/{total})",
+        "log_stage_epub": "Generowanie pliku EPUB...",
+        "log_stage_pdf": "Generowanie pliku PDF...",
+        "log_stage_finalize": "Znak wodny i zakładki PDF...",
+        "log_stage_done": "Zakończono pomyślnie!",
+    },
+    "en": {
+        "log_lang_selected": "→ Selected target language: {lang_name} ({lang_code})",
+        "log_mode_info": "→ Mode: {mode} | Primary model: {model} @ {url}",
+        "log_cloud_chain": "☁️ Cloud chain ({count} engines): {chain}",
+        "log_hybrid_chain": "⚡ Hybrid: local={local_model} | ext.1={exp1_model} | ext.2={exp2_info} | GT={gt_info}",
+        "log_switch_engine": "🔄 Switching to {slot_name} ({model} @ {url}) due to: {reason}",
+        "log_attempt_warning": "⚠️ Warning after {attempts} attempts ({context}): {done}/{total} chunks completed so far (saved in progress.json). Last error: {reason}. Check API key, switch model/engine, or lower chunk size (e.g. 2–3 p.).",
+        "log_progress": "📊 Progress: {done}/{total} ({pct}%)",
+        "log_stage_chunks": "Translating chunks ({done}/{total})",
+        "log_stage_epub": "Generating EPUB file...",
+        "log_stage_pdf": "Generating PDF file...",
+        "log_stage_finalize": "Watermark & PDF bookmarks...",
+        "log_stage_done": "Completed successfully!",
+    },
+    "zh": {
+        "log_lang_selected": "→ 已选择目标语言：{lang_name} ({lang_code})",
+        "log_mode_info": "→ 模式：{mode} | 主模型：{model} @ {url}",
+        "log_cloud_chain": "☁️ 云端引擎链（{count} 个）：{chain}",
+        "log_hybrid_chain": "⚡ 混合模式：本地={local_model} | 外部1={exp1_model} | 外部2={exp2_info} | GT={gt_info}",
+        "log_switch_engine": "🔄 正在切换至 {slot_name}（{model} @ {url}），原因：{reason}",
+        "log_attempt_warning": "⚠️ 尝试 {attempts} 次后警告（{context}）：已完成 {done}/{total} 批（已存入 progress.json）。上次错误：{reason}。请检查 API 密钥、更换模型/引擎或调小每批页数（如 2–3 页）。",
+        "log_progress": "📊 进度：{done}/{total} ({pct}%)",
+        "log_stage_chunks": "正在翻译批次 ({done}/{total})",
+        "log_stage_epub": "正在生成 EPUB 文件...",
+        "log_stage_pdf": "正在生成 PDF 文件...",
+        "log_stage_finalize": "正在添加水印与 PDF 书签...",
+        "log_stage_done": "已成功完成！",
+    },
+    "ru": {
+        "log_lang_selected": "→ Выбран целевой язык: {lang_name} ({lang_code})",
+        "log_mode_info": "→ Режим: {mode} | Основная модель: {model} @ {url}",
+        "log_cloud_chain": "☁️ Цепочка облака ({count} движков): {chain}",
+        "log_hybrid_chain": "⚡ Гибрид: локально={local_model} | внеш.1={exp1_model} | внеш.2={exp2_info} | GT={gt_info}",
+        "log_switch_engine": "🔄 Переключаюсь на {slot_name} ({model} @ {url}) из-за: {reason}",
+        "log_attempt_warning": "⚠️ Предупреждение после {attempts} попыток ({context}): готово {done}/{total} пакетов (сохранено в progress.json). Последняя ошибка: {reason}. Проверьте ключ API, смените модель/движок или уменьшите размер пакета (напр. 2–3 стр.).",
+        "log_progress": "📊 Прогресс: {done}/{total} ({pct}%)",
+        "log_stage_chunks": "Перевод пакетов ({done}/{total})",
+        "log_stage_epub": "Создание файла EPUB...",
+        "log_stage_pdf": "Создание файла PDF...",
+        "log_stage_finalize": "Водяной знак и закладки PDF...",
+        "log_stage_done": "Успешно завершено!",
+    },
+}
+
+_UI_LOG_STRINGS: dict[str, str] = {}
+
+
+def init_ui_log_strings(script_dir: str, ui_lang: str):
+    global _UI_LOG_STRINGS
+    code = (ui_lang or "pl").strip().lower()
+    if code not in ("en", "pl", "zh", "ru"):
+        code = "pl"
+    merged = dict(_LOG_FALLBACK.get("en", {}))
+    merged.update(_LOG_FALLBACK.get(code, {}))
+
+    lang_file = os.path.join(script_dir, "lang", f"int_{code}.txt")
+    if os.path.isfile(lang_file):
+        try:
+            with open(lang_file, "r", encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.rstrip("\r\n")
+                    s = line.strip()
+                    if not s or s.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    if k.startswith("log_"):
+                        merged[k] = v.strip().replace("\\n", "\n")
+        except Exception:
+            pass
+    _UI_LOG_STRINGS = merged
+
+
+def t_log(key: str, **kwargs) -> str:
+    template = _UI_LOG_STRINGS.get(key) or _LOG_FALLBACK["pl"].get(key) or key
+    if kwargs:
+        try:
+            return template.format(**kwargs)
+        except Exception:
+            return template
+    return template
+
+
+def emit_attempt_warning(attempts: int, context: str, done: int, total: int, reason: str):
+    print("\n" + t_log(
+        "log_attempt_warning",
+        attempts=attempts,
+        context=context,
+        done=done,
+        total=total,
+        reason=(reason or "unknown error").strip(),
+    ), flush=True)
+
+
+def build_colophon_html(target_lang: str, position: str = "start") -> str:
+    intro_text, kofi_label = COLOPHON_TEXTS.get(target_lang, COLOPHON_TEXTS["en"])
+    pos_class = "colophon-start" if position == "start" else "colophon-end"
+
+    return (
+        f'<aside class="colophon-box {pos_class}">\n'
+        f'    <p class="colophon-title">{html_lib.escape(intro_text)} '
+        f'<strong>Aquarius Codex Pro | Hybrid AI Book Translator</strong></p>\n'
+        '    <p class="colophon-links">\n'
+        '        🌐 <a href="https://www.aquariuscodex.com">www.aquariuscodex.com</a>'
+        ' &nbsp;|&nbsp; '
+        f'☕ <a href="https://ko-fi.com/jogin87">{html_lib.escape(kofi_label)} (ko-fi.com/jogin87)</a>\n'
+        '    </p>\n'
+        '    <p class="colophon-license">\n'
+        '        This project is distributed under a Non-Commercial Source-Available License. '
+        'See the LICENSE file for full terms and commercial restrictions.<br />\n'
+        '        Commercial inquiries &amp; support: <a href="mailto:contact@aquariuscodex.com">contact@aquariuscodex.com</a><br />\n'
+        '        Bug reports &amp; error logs: <a href="mailto:dev.jogin87@gmail.com">dev.jogin87@gmail.com</a>\n'
+        '    </p>\n'
+        '</aside>\n'
+    )
+
+
+RTL_LANGUAGES = {"ar", "he"}
+
+
+def select_target_language() -> tuple[str, str, str]:
+    if len(sys.argv) >= 3:
+        arg_lang = sys.argv[2].strip().lower()
+        if arg_lang in LANGUAGES:
+            en_name, toc_heading = LANGUAGES[arg_lang]
+            return arg_lang, en_name, toc_heading
+
+    items = list(LANGUAGES.items())
+    cols = 3
+    rows = math.ceil(len(items) / cols)
+
+    print("\n" + "=" * 62)
+    print("  Translation To?")
+    print("=" * 62)
+    for r in range(rows):
+        line_parts = []
+        for c in range(cols):
+            idx = r + c * rows
+            if idx < len(items):
+                code, (en_name, _) = items[idx]
+                line_parts.append(f"  {code:<3} - {en_name:<13}")
+        print("".join(line_parts))
+    print("=" * 62)
+
+    while True:
+        try:
+            choice = input("Enter language code [Enter = pl]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nAnulowano wybór języka.")
+            sys.exit(0)
+
+        if choice == "":
+            choice = "pl"
+
+        if choice in LANGUAGES:
+            en_name, toc_heading = LANGUAGES[choice]
+            print(t_log("log_lang_selected", lang_name=en_name, lang_code=choice) + "\n")
+            return choice, en_name, toc_heading
+
+        print(f"[!] Unknown code '{choice}'. Choose one from the list above (e.g. en, pl, ru, ja).")
+
+
+# ============================================================
+# SYSTEM LOGOWANIA (KONSOLA + PLIK JEDNOCZEŚNIE)
+# ============================================================
+class TeeLogger:
+    def __init__(self, log_path: str, original_stream):
+        self.terminal = original_stream
+        self.log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+        self._lock = threading.Lock()
+        self._tls = threading.local()
+
+    def _emit_locked(self, text: str):
+        if not text:
+            return
+        self.terminal.write(text)
+        if not self.log_file.closed:
+            self.log_file.write(text)
+            self.log_file.flush()
+
+    def write(self, message):
+        if not message:
+            return
+        buf = getattr(self._tls, "buf", "") + message
+        if "\n" in buf:
+            idx = buf.rfind("\n") + 1
+            to_emit, self._tls.buf = buf[:idx], buf[idx:]
+            with self._lock:
+                self._emit_locked(to_emit)
+        else:
+            self._tls.buf = buf
+
+    def flush(self):
+        rem = getattr(self._tls, "buf", "")
+        if rem:
+            self._tls.buf = ""
+            with self._lock:
+                self._emit_locked(rem)
+        with self._lock:
+            self.terminal.flush()
+            if not self.log_file.closed:
+                self.log_file.flush()
+
+    def close(self):
+        self.flush()
+        with self._lock:
+            try:
+                if not self.log_file.closed:
+                    self.log_file.flush()
+                    self.log_file.close()
+            except Exception:
+                pass
+
+
+def emit_progress(percent: int, stage: str = ""):
+    pct = max(0, min(100, int(percent)))
+    print(f"@@PROGRESS:{pct}|{stage}@@", flush=True)
+
+
+def cleanup_old_logs(logs_dir: str, retention_days: int = 7, keep_min: int = 5) -> int:
+    if not retention_days or retention_days <= 0 or not os.path.isdir(logs_dir):
+        return 0
+    cutoff = time.time() - (retention_days * 86400)
+    files = []
+    for name in os.listdir(logs_dir):
+        full_path = os.path.join(logs_dir, name)
+        if os.path.isfile(full_path) and name.lower().endswith((".txt", ".log")):
+            try:
+                files.append((os.path.getmtime(full_path), full_path))
+            except OSError:
+                pass
+    files.sort(key=lambda x: x[0], reverse=True)
+    removed = 0
+    for _, path in [item for item in files[keep_min:] if item[0] < cutoff]:
+        try:
+            os.remove(path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+_DEAD_API_KEYS: set[tuple[str, str]] = set()
+_DEAD_MODELS: set[tuple[str, str]] = set()
+
+
+def _mark_provider_dead(api_url: str, api_key: str, reason: str = "HTTP 401/402/403"):
+    u = (api_url or "").strip().rstrip("/").lower()
+    k = (api_key or "").strip()
+    if not u or "translate.googleapis.com" in u:
+        return
+    if (u, k) not in _DEAD_API_KEYS:
+        _DEAD_API_KEYS.add((u, k))
+        print(f"🚫 Dostawca ({u}) wyłączony na resztę sesji ({reason}) — pomijam w kolejnych krokach.", flush=True)
+
+
+def _mark_model_dead(api_url: str, model_id: str, reason: str = "HTTP 404 model_not_found"):
+    u = (api_url or "").strip().rstrip("/").lower()
+    m = (model_id or "").strip().lower()
+    if not u or not m or "translate.googleapis.com" in u:
+        return
+    if (u, m) not in _DEAD_MODELS:
+        _DEAD_MODELS.add((u, m))
+        print(f"🚫 Model '{model_id}' ({u}) wyłączony na resztę sesji ({reason}) — pomijam w kolejnych krokach.", flush=True)
+
+_COOLDOWN_LOCK = threading.Lock()
+_MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
+_MODEL_REJECT_STREAK: dict[tuple[str, str], int] = {}
+_ENGINE_IN_FLIGHT: dict[tuple[str, str], int] = {}
+_ENGINE_EWMA_SEC: dict[tuple[str, str], float] = {}
+_ENGINE_TIMEOUT_STREAK: dict[tuple[str, str], int] = {}
+
+
+def _eng_sig(api_url: str, model_id: str) -> tuple[str, str]:
+    return (
+        (api_url or "").strip().rstrip("/").lower(),
+        (model_id or "").strip().lower(),
+    )
+
+
+def _mark_model_cooldown(api_url: str, model_id: str, cooldown_sec: int = 300, reason: str = "timeout"):
+    sig = _eng_sig(api_url, model_id)
+    if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
+        return
+    with _COOLDOWN_LOCK:
+        _MODEL_COOLDOWN_UNTIL[sig] = time.monotonic() + cooldown_sec
+    mins = max(1, cooldown_sec // 60)
+    print(
+        f"🧊 Nadzorca: '{model_id}' w cooldownie na {mins} min ({reason}) — wolny silnik przejmuje zadanie.",
+        flush=True,
+    )
+
+
+def _supervisor_record_timeout(api_url: str, model_id: str, reason: str = "timeout 90s"):
+    """Eskaluje cooldown: 1. timeout -> 5 min, 2. z rzędu -> 15 min, 3. z rzędu -> wyłączenie z sesji."""
+    sig = _eng_sig(api_url, model_id)
+    if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
+        return
+    with _COOLDOWN_LOCK:
+        streak = _ENGINE_TIMEOUT_STREAK.get(sig, 0) + 1
+        _ENGINE_TIMEOUT_STREAK[sig] = streak
+    if streak >= 3:
+        _mark_model_dead(api_url, model_id, f"3x z rzędu {reason}")
+    elif streak == 2:
+        _mark_model_cooldown(api_url, model_id, cooldown_sec=900, reason=f"2x z rzędu {reason}")
+    else:
+        _mark_model_cooldown(api_url, model_id, cooldown_sec=300, reason=reason)
+
+
+def _supervisor_acquire(api_url: str, model_id: str):
+    sig = _eng_sig(api_url, model_id)
+    with _COOLDOWN_LOCK:
+        _ENGINE_IN_FLIGHT[sig] = _ENGINE_IN_FLIGHT.get(sig, 0) + 1
+
+
+def _supervisor_release(api_url: str, model_id: str):
+    sig = _eng_sig(api_url, model_id)
+    with _COOLDOWN_LOCK:
+        cur = _ENGINE_IN_FLIGHT.get(sig, 0)
+        _ENGINE_IN_FLIGHT[sig] = max(0, cur - 1)
+
+
+def _supervisor_record_success(api_url: str, model_id: str, elapsed_sec: float):
+    sig = _eng_sig(api_url, model_id)
+    with _COOLDOWN_LOCK:
+        was_recovering = _ENGINE_TIMEOUT_STREAK.get(sig, 0) > 0
+        _ENGINE_TIMEOUT_STREAK[sig] = 0
+        _MODEL_REJECT_STREAK[sig] = 0
+        prev = _ENGINE_EWMA_SEC.get(sig)
+        _ENGINE_EWMA_SEC[sig] = elapsed_sec if prev is None else (0.35 * elapsed_sec + 0.65 * prev)
+    if was_recovering:
+        print(f"🟢 Nadzorca: model '{model_id}' wrócił do pełnej sprawności ({elapsed_sec:.1f} s).", flush=True)
+
+
+def _order_engines_by_health(chain: list[dict]) -> list[dict]:
+    """Nadzorca: eliminuje martwe, preferuje WOLNE (in_flight=0) i NAJSZYBSZE (EWMA), a wracające z cooldownu testuje pojedynczo."""
+    healthy: list[tuple[tuple, dict]] = []
+    cooling: list[tuple[float, dict]] = []
+    now = time.monotonic()
+
+    with _COOLDOWN_LOCK:
+        for idx, eng in enumerate(chain):
+            u = eng.get("api_url", "")
+            k = eng.get("api_key", "")
+            m = eng.get("model_id", "")
+            if _is_google_translate_engine(eng) or not _has_valid_api_key(u, k, m):
+                continue
+            sig = _eng_sig(u, m)
+            until = _MODEL_COOLDOWN_UNTIL.get(sig, 0.0)
+            in_fl = _ENGINE_IN_FLIGHT.get(sig, 0)
+            streak = _ENGINE_TIMEOUT_STREAK.get(sig, 0)
+            default_lat = 40.0 if sig[0].startswith("http://") else 22.0
+            ewma = _ENGINE_EWMA_SEC.get(sig, default_lat)
+
+            if until > now:
+                cooling.append((until, eng))
+            elif streak > 0 and in_fl > 0:
+                # Model wraca po cooldownie i jeden wątek już go sprawdza — inne wątki go omijają
+                cooling.append((now + 1.0, eng))
+            else:
+                # Priorytet: 1) wolny vs zajęty, 2) bez wcześniejszych timeoutów, 3) najmniej aktywnych, 4) najszybszy czas
+                score = (1 if in_fl > 0 else 0, 1 if streak > 0 else 0, in_fl, ewma, idx)
+                healthy.append((score, eng))
+
+    healthy.sort(key=lambda x: x[0])
+    cooling.sort(key=lambda x: x[0])
+    return [e for _, e in healthy] + [e for _, e in cooling]
+
+def is_fatal_auth_or_billing_error(err_text: str) -> bool:
+    low = str(err_text).lower()
+    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
+        return False
+    if re.search(r"(?:http(?:\s+error)?|status(?:\s+error)?|raw_status_code)[^\d]{0,16}(?:401|402|403)\b", low):
+        return True
+    markers = (
+        "payment required",
+        "billing_no_api_budget",
+        "need a subscription to access this api",
+        "invalid_api_key",
+        "incorrect api key",
+        "insufficient_quota",
+        "account_deactivated",
+    )
+    return any(m in low for m in markers)
+
+
+def is_model_not_found_error(err_text: str) -> bool:
+    low = str(err_text).lower()
+    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
+        return False
+    if re.search(r"(?:http(?:\s+error)?|status(?:\s+error)?|raw_status_code)[^\d]{0,16}404\b", low):
+        return True
+    markers = (
+        "model_not_found",
+        "does not exist or you do not have access",
+        "model not found",
+        "unknown model",
+        "decommissioned",
+    )
+    return any(m in low for m in markers)
+
+def is_hard_quota_exhausted(err_text: str) -> bool:
+    """Rozpoznaje twardy limit miesięczny/dzienny (nie chwilowy RPM) — takiego dostawcę odcinamy od razu."""
+    low = str(err_text or "").lower()
+    markers = (
+        "calls / month",
+        "calls/month",
+        "monthly limit",
+        "trial key",
+        "daily limit",
+        "requests per day",
+        "tokens per day",
+        "exceeded your current quota",
+        "insufficient_quota",
+        "credit balance is too low",
+        "exhausted",
+    )
+    return any(m in low for m in markers)
+
+def is_rate_limit_error(err_text: str) -> bool:
+    low = str(err_text).lower()
+    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
+        return False
+    if re.search(r"(?<!\.)\b(?:429|503)\b(?!\.)", low):
+        return True
+    markers = (
+        "service unavailable",
+        "overloaded",
+        "too many requests",
+        "rate limit",
+        "rate_limit",
+        "resource_exhausted",
+        "quota exceeded",
+        "tokens per minute",
+        "requests per minute",
+    )
+    return any(m in low for m in markers)
+
+
+def wait_for_rate_limit(attempt: int, retry_after=None, context: str = "API", delays: list[int] | None = None):
+    default_delays = delays or [20, 40, 60]
+    if retry_after is not None:
+        try:
+            delay = min(max(int(float(retry_after)) + 2, 5), 90)
+        except Exception:
+            delay = default_delays[min(attempt - 1, len(default_delays) - 1)]
+    else:
+        delay = default_delays[min(attempt - 1, len(default_delays) - 1)]
+
+    reason_txt = (
+        "Serwer API chwilowo przeciążony (HTTP 503)"
+        if "503" in str(context)
+        else "Limit zapytań API (HTTP 429)"
+    )
+    print(
+        f"⏳ [{context}] {reason_txt}. Bezpiecznik aktywny — czekam {delay} s (próba {attempt})...",
+        flush=True,
+    )
+    for _ in range(delay):
+        time.sleep(1)
+
+
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+class _SafeResponse:
+    def __init__(self, raw_bytes: bytes):
+        self._raw = raw_bytes
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+_RPM_META_LOCK = threading.Lock()
+_RPM_KEY_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_RPM_LAST_TS: dict[tuple[str, str], float] = {}
+
+
+def _acquire_rpm_slot(req, min_gap_cloud: float = 1.6):
+    """Pilnuje minimalnego odstępu między równoległymi zapytaniami na ten sam klucz API (chroni przed HTTP 429)."""
+    if not isinstance(req, urllib.request.Request):
+        return
+    full_u = (req.full_url or "").strip()
+    low_u = full_u.lower()
+    if low_u.startswith("http://") or "translate.googleapis.com" in low_u:
+        return
+    parsed = urllib.parse.urlparse(full_u)
+    host = (parsed.netloc or "").lower()
+    auth = (req.get_header("Authorization") or req.headers.get("Authorization") or "").strip()
+    slot_key = (host, auth)
+
+    with _RPM_META_LOCK:
+        lk = _RPM_KEY_LOCKS.get(slot_key)
+        if lk is None:
+            lk = threading.Lock()
+            _RPM_KEY_LOCKS[slot_key] = lk
+
+    with lk:
+        now = time.monotonic()
+        last = _RPM_LAST_TS.get(slot_key, 0.0)
+        wait_s = min_gap_cloud - (now - last)
+        if wait_s > 0:
+            time.sleep(wait_s)
+        _RPM_LAST_TS[slot_key] = time.monotonic()    
+
+def _is_transient_conn_error(exc: Exception, is_local: bool = False) -> bool:
+    if isinstance(exc, (http.client.RemoteDisconnected, http.client.IncompleteRead, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError)):
+        return True
+    if isinstance(exc, ssl.SSLError):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        low = str(exc).lower()
+        if is_local and ("refused" in low or "10061" in low):
+            return False
+        if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+            return False
+        return True
+    return False
+
+
+def _extract_choice_text(choice: dict, prefer_delta: bool = False) -> str:
+    if not isinstance(choice, dict):
+        return ""
+    containers = (choice.get("delta"), choice.get("message")) if prefer_delta else (choice.get("message"), choice.get("delta"))
+    for box in containers:
+        if not isinstance(box, dict):
+            continue
+        content = box.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict) and part.get("type") in (None, "text", "output_text"):
+                    t_val = part.get("text")
+                    if isinstance(t_val, str):
+                        parts.append(t_val)
+            if parts:
+                return "".join(parts)
+    txt = choice.get("text")
+    return txt if isinstance(txt, str) else ""
+
+
+def _parse_chat_json_body(raw_bytes: bytes) -> str:
+    data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+    if isinstance(data, dict) and data.get("error"):
+        err_obj = data["error"]
+        err_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else str(err_obj)
+        raise RuntimeError(f"API error: {err_msg}")
+    choices = data.get("choices") if isinstance(data, dict) else None
+    if isinstance(choices, list) and choices:
+        if choices[0].get("finish_reason") == "length":
+            print("  ⚠️ Ostrzeżenie: odpowiedź modelu osiągnęła limit tokenów (finish_reason=length).", flush=True)
+        return _extract_choice_text(choices[0], prefer_delta=False)
+    return ""
+
+
+def _read_sse_chat_response(resp, total_deadline: float) -> str:
+    """Odbiera odpowiedź SSE (stream=True) linia po linii; obsługuje również niespodziewany zwykły JSON."""
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "application/json" in ctype and "text/event-stream" not in ctype:
+        return _parse_chat_json_body(resp.read())
+
+    chunks: list[str] = []
+    non_sse_lines: list[bytes] = []
+    saw_sse = "text/event-stream" in ctype
+    finish_reason = ""
+
+    while True:
+        if time.monotonic() > total_deadline:
+            raise TimeoutError("timed out (przekroczony łączny limit czasu strumienia SSE)")
+        raw_line = resp.readline()
+        if not raw_line:
+            break
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line:
+            continue
+        # Komentarze keep-alive SSE (np. ': OPENROUTER PROCESSING') utrzymują połączenie przy życiu
+        if line.startswith(":"):
+            saw_sse = True
+            continue
+        if line.startswith("event:"):
+            saw_sse = True
+            continue
+        if line.startswith("data:"):
+            saw_sse = True
+            data_str = line[5:].strip()
+            if not data_str:
+                continue
+            if data_str == "[DONE]":
+                break
+            try:
+                evt = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(evt, dict) and evt.get("error"):
+                err_obj = evt["error"]
+                err_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else str(err_obj)
+                raise RuntimeError(f"SSE stream error: {err_msg}")
+            choices = evt.get("choices") if isinstance(evt, dict) else None
+            if isinstance(choices, list) and choices:
+                ch0 = choices[0]
+                piece = _extract_choice_text(ch0, prefer_delta=True)
+                if piece:
+                    chunks.append(piece)
+                fr = ch0.get("finish_reason")
+                if fr:
+                    finish_reason = str(fr)
+        elif not saw_sse:
+            non_sse_lines.append(raw_line)
+            if line.startswith("{"):
+                rest = resp.read()
+                return _parse_chat_json_body(b"".join(non_sse_lines) + rest)
+
+    if non_sse_lines and not saw_sse:
+        return _parse_chat_json_body(b"".join(non_sse_lines))
+
+    if finish_reason == "length":
+        print("  ⚠️ Ostrzeżenie (SSE): odpowiedź modelu osiągnęła limit tokenów (finish_reason=length).", flush=True)
+    return "".join(chunks)
+
+
+def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: list[int] | None = None):
+    if isinstance(req, urllib.request.Request) and not req.has_header("User-agent"):
+        req.add_header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+    is_local = isinstance(req, urllib.request.Request) and (req.full_url or "").lower().startswith("http://")
+    conn_delays = [3, 7, 15]
+    for attempt in range(1, max_retries + 1):
+        try:
+            _acquire_rpm_slot(req)
+            with _ORIG_URLOPEN(req, timeout=timeout) as resp:
+                return _SafeResponse(resp.read())
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            if e.code == 429 and is_hard_quota_exhausted(err_body):
+                auth_hdr = req.get_header("Authorization") or req.headers.get("Authorization") or ""
+                tok_key = auth_hdr.replace("Bearer ", "").strip()
+                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
+                _mark_provider_dead(base_u, tok_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
+                raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
+            if e.code in (429, 502, 503, 504) and attempt < max_retries:
+                retry_hdr = e.headers.get("Retry-After") if e.headers else None
+                wait_for_rate_limit(attempt, retry_after=retry_hdr, context=f"HTTP {e.code}", delays=retry_delays)
+                continue
+            if e.code in (401, 402, 403):
+                auth_hdr = req.get_header("Authorization") or req.headers.get("Authorization") or ""
+                tok_key = auth_hdr.replace("Bearer ", "").strip()
+                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
+                _mark_provider_dead(base_u, tok_key, f"HTTP {e.code}")
+            elif e.code == 404:
+                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
+                req_model = ""
+                try:
+                    if req.data:
+                        req_model = str(json.loads(req.data.decode("utf-8")).get("model") or "")
+                except Exception:
+                    pass
+                if req_model:
+                    _mark_model_dead(base_u, req_model, "HTTP 404 model_not_found")
+            raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
+        except Exception as e:
+            if _is_transient_conn_error(e, is_local=is_local) and attempt < max_retries:
+                wait_s = conn_delays[min(attempt - 1, len(conn_delays) - 1)]
+                print(f"  ↻ Chwilowe zerwanie połączenia ({type(e).__name__}) — ponawiam za {wait_s} s (próba {attempt}/{max_retries})...", flush=True)
+                time.sleep(wait_s)
+                continue
+            raise
+
+
+def safe_chat_completion(
+    api_url: str,
+    api_key: str,
+    payload: dict,
+    idle_timeout: int | None = None,
+    total_timeout: int | None = None,
+    max_retries: int = 2,
+    retry_delays: list[int] | None = None,
+    use_stream: bool | None = None,
+    apply_controls: bool = True,
+    apply_temperature: bool = False,
+) -> str:
+    """
+    Wysyła zapytanie /chat/completions z obsługą streamingu SSE (stream=True),
+    odpornością na zrywane połączenia (RemoteDisconnected/IncompleteRead),
+    automatycznym fallbackiem przy HTTP 400 (nieobsługiwany parametr reasoning/stream)
+    oraz bezpiecznym limitem ciszy na gnieździe + łącznym limitem czasu.
+    """
+    url = api_url.rstrip("/") + "/chat/completions"
+    is_local = api_url.lower().startswith("http://")
+    stream_on = USE_STREAMING if use_stream is None else bool(use_stream)
+    sock_timeout = idle_timeout if idle_timeout is not None else (300 if is_local else CLOUD_STREAM_IDLE_TIMEOUT)
+    hard_total = total_timeout if total_timeout is not None else (900 if is_local else max(240, sock_timeout * 4))
+
+    req_payload = dict(payload)
+    if apply_controls:
+        req_payload = _apply_llm_controls(
+            req_payload,
+            api_url,
+            str(req_payload.get("model") or ""),
+            apply_temperature=apply_temperature,
+        )
+
+    conn_delays = [3, 8, 15]
+    fallback_stripped = False
+    attempt = 1
+
+    while attempt <= max_retries:
+        cur_payload = dict(req_payload)
+        if stream_on:
+            cur_payload["stream"] = True
+        else:
+            cur_payload.pop("stream", None)
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        }
+        if stream_on:
+            headers["Accept"] = "text/event-stream, application/json"
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(cur_payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            _acquire_rpm_slot(req)
+            deadline = time.monotonic() + hard_total
+            with _ORIG_URLOPEN(req, timeout=sock_timeout) as resp:
+                if stream_on:
+                    return _read_sse_chat_response(resp, total_deadline=deadline)
+                return _parse_chat_json_body(resp.read())
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            low_body = err_body.lower()
+
+            # Automatyczny fallback przy HTTP 400 (np. model nie obsługuje reasoning_effort / thinking / stream)
+            if e.code == 400 and not fallback_stripped:
+                changed = False
+                for bad_key in ("reasoning_effort", "reasoning", "thinking"):
+                    if bad_key in req_payload and (bad_key in low_body or "unknown" in low_body or "unsupported" in low_body or "invalid" in low_body):
+                        req_payload.pop(bad_key, None)
+                        changed = True
+                if stream_on and ("stream" in low_body or not changed):
+                    stream_on = False
+                    changed = True
+                if changed:
+                    fallback_stripped = True
+                    print(f"  ↻ Serwer zwrócił HTTP 400 dla parametrów rozszerzonych/SSE — ponawiam bez nich...", flush=True)
+                    continue
+
+            if e.code == 429 and is_hard_quota_exhausted(err_body):
+                _mark_provider_dead(api_url, api_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
+                raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
+            if e.code in (429, 502, 503, 504) and attempt < max_retries:
+                retry_hdr = e.headers.get("Retry-After") if e.headers else None
+                wait_for_rate_limit(attempt, retry_after=retry_hdr, context=f"HTTP {e.code}", delays=retry_delays)
+                attempt += 1
+                continue
+            if e.code in (401, 402, 403):
+                _mark_provider_dead(api_url, api_key, f"HTTP {e.code}")
+            elif e.code == 404:
+                req_model = str(req_payload.get("model") or "")
+                if req_model:
+                    _mark_model_dead(api_url, req_model, "HTTP 404 model_not_found")
+            raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
+        except Exception as e:
+            low_err = str(e).lower()
+            if is_hard_quota_exhausted(low_err):
+                _mark_provider_dead(api_url, api_key, "wyczerpany limit w strumieniu SSE")
+                raise
+            if is_rate_limit_error(low_err) and attempt < max_retries:
+                wait_for_rate_limit(attempt, context="SSE 429/503", delays=retry_delays)
+                attempt += 1
+                continue
+            if _is_transient_conn_error(e, is_local=is_local) and attempt < max_retries:
+                wait_s = conn_delays[min(attempt - 1, len(conn_delays) - 1)]
+                print(f"  ↻ Zerwane połączenie w trakcie odpowiedzi ({type(e).__name__}) — odrzucam niepełny fragment i ponawiam za {wait_s} s (próba {attempt}/{max_retries})...", flush=True)
+                time.sleep(wait_s)
+                attempt += 1
+                continue
+            raise
+    return ""
+
+
+def print_progress_status(done: int, total: int, pr_done: int | None = None, log_line: bool = True):
+    pct = min(100, int((done / total) * 100)) if total > 0 else 100
+    if pr_done is not None:
+        if log_line:
+            print(f"📊 Postęp potoku: Draft {done}/{total} ({pct}%) | 🎓 Korekta {pr_done}/{total}", flush=True)
+        overall = 10 + int(((done + pr_done) / max(1, total * 2)) * 74)
+        emit_progress(overall, f"Draft {done}/{total} | 🎓 Korekta {pr_done}/{total}")
+    else:
+        if log_line:
+            print(t_log("log_progress", done=done, total=total, pct=pct), flush=True)
+        overall = 10 + int((done / max(1, total)) * 72)
+        emit_progress(overall, t_log("log_stage_chunks", done=done, total=total))
+
+
+def run_logged_subprocess(cmd: list[str], timeout: int = 1800, max_md_chunks: int = 25):
+    creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        creationflags=creation_flags,
+    )
+    start_time = time.time()
+    saw_rate_limit = False
+    try:
+        assert process.stdout is not None
+        for line in process.stdout:
+            if (
+                "tie_word_embeddings=False" in line
+                or "rope_scaling" in line
+                or "warnings.warn(" in line
+            ):
+                continue
+
+            if is_rate_limit_error(line):
+                saw_rate_limit = True
+
+            if is_fatal_auth_or_billing_error(line):
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                process.kill()
+                process.wait()
+                raise ValueError(f"FATAL_AUTH_BILLING: {line.strip()[:180]}")
+
+            if is_model_not_found_error(line):
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                process.kill()
+                process.wait()
+                raise ValueError(f"FATAL_MODEL_404: {line.strip()[:180]}")
+
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+            m_chunks = re.search(r"Markdown split into (\d+) chunks", line)
+            if m_chunks and int(m_chunks.group(1)) > max_md_chunks:
+                process.kill()
+                process.wait()
+                raise ValueError(f"Docling wygenerował zbyt wiele kawałków ({m_chunks.group(1)}) — przełączam na Plan B")
+
+            m_err = re.search(r"Unresolved error count:\s*(\d+)", line)
+            if m_err and int(m_err.group(1)) > 0:
+                process.kill()
+                process.wait()
+                if saw_rate_limit:
+                    raise ValueError("HTTP 429: Przekroczono limit zapytań API")
+                raise ValueError(f"Brak odpowiedzi z serwera AI (błędy: {m_err.group(1)})")
+
+            if time.time() - start_time > timeout:
+                process.kill()
+                raise subprocess.TimeoutExpired(cmd, timeout)
+        retcode = process.wait(timeout=max(1, int(timeout - (time.time() - start_time))))
+        if retcode != 0:
+            if saw_rate_limit:
+                raise ValueError("HTTP 429: Przekroczono limit zapytań API")
+            raise subprocess.CalledProcessError(retcode, cmd)
+    except KeyboardInterrupt:
+        process.kill()
+        process.wait()
+        raise
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
+
+
+# ============================================================
+# SILNIK GOOGLE TRANSLATE (BEZ KLUCZA API — DLA SŁABSZEGO SPRZĘTU)
+# ============================================================
+def _is_google_translate_engine(eng: dict) -> bool:
+    m = (eng.get("model_id") or "").strip().lower()
+    u = (eng.get("api_url") or "").strip().lower()
+    return m in ("google-translate", "google_translate", "gtranslate") or "translate.googleapis.com" in u
+
+
+def _google_translate_segment(text: str, target_lang: str) -> str:
+    if not text or not text.strip():
+        return text
+    params = urllib.parse.urlencode({
+        "client": "gtx",
+        "sl": "auto",
+        "tl": target_lang,
+        "dt": "t",
+        "q": text,
+    })
+    url = f"https://translate.googleapis.com/translate_a/single?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with safe_urlopen(req, timeout=30, max_retries=3, retry_delays=[3, 7, 15]) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+        if isinstance(raw, list) and raw and isinstance(raw[0], list):
+            return "".join(part[0] for part in raw[0] if isinstance(part, list) and part and part[0])
+    return ""
+
+
+def translate_text_google_free(text: str, target_lang: str) -> str:
+    """Tłumaczy dłuższy tekst/Markdown przez Google Translate z ochroną znaczników [[IMG:...]]."""
+    if not text or not text.strip():
+        return ""
+
+    img_tokens: dict[str, str] = {}
+
+    def _protect_img(m):
+        tok = f"ACXIMG{len(img_tokens):04d}END"
+        img_tokens[tok] = m.group(0)
+        return f"\n{tok}\n"
+
+    protected = re.sub(r"\[\[IMG:[^\]]+\]\]", _protect_img, text)
+    protected, math_tokens = _protect_latex_tokens(protected, include_inline_dollar=SCIENTIFIC_MODE)
+
+    paragraphs = protected.split("\n\n")
+    batches: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for p in paragraphs:
+        if cur and cur_len + len(p) > 2000:
+            batches.append("\n\n".join(cur))
+            cur = []
+            cur_len = 0
+        cur.append(p)
+        cur_len += len(p) + 2
+    if cur:
+        batches.append("\n\n".join(cur))
+
+    translated_batches: list[str] = []
+    for idx, batch in enumerate(batches):
+        if idx > 0:
+            time.sleep(0.6)
+        tr = _google_translate_segment(batch, target_lang)
+        translated_batches.append(tr if tr else batch)
+
+    merged = "\n\n".join(translated_batches)
+    merged = _restore_latex_tokens(merged, math_tokens)
+    for tok, orig_tag in img_tokens.items():
+        merged = re.sub(re.escape(tok), orig_tag, merged, flags=re.IGNORECASE)
+    return merged.strip()
+
+
+# ============================================================
+# SILNIK GLOSARIUSZA 4-KOLUMNOWEGO, HOT-RELOAD, SQLITE I NADZORCA TERMINOLOGICZNY
+# ============================================================
+_GLOSSARY_IO_LOCK = threading.Lock()
+_GUARDIAN_OFFLINE = False
+
+DEFAULT_RULES_TEMPLATE = """# AQUARIUS CODEX PRO — REGUŁY TŁUMACZENIA I KOREKTY (rules.txt)
+# Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą kolejną paczką!
+# Wpisuj konkretne zasady dla całej serii/tematyki (jedna zasada w linii).
+# Linie zaczynające się od # są komentarzem i nie są wysyłane do AI.
+#
+# Przykłady:
+# - Nie tłumacz nazw technik i pojęć źródłowych, jeśli są utrwalone w literaturze (np. Tan Sau, Wu Sau, Chi, Prana, Ojas).
+# - Zawsze tłumacz "samadhi" jako "głębokie skupienie", nie używaj słowa "ekstaza".
+# - Ojas tłumacz jako "ojas (energia witalna)" przy pierwszym wystąpieniu, a dalej jako "ojas".
+# - Zwracaj się do czytelnika w naturalnej formie "ty" (bez sztucznego "Pan/Pani").
+"""
+
+DEFAULT_PROMPT_TEMPLATE = """# AQUARIUS CODEX PRO — SZABLON PROMPTU NAUCZYCIELA AI (prompt_template.txt)
+# Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą kolejną paczką!
+# Dostępne zmienne (zostaną automatycznie podmienione):
+#   {TARGET_LANG}       — język docelowy (np. Polish)
+#   {TASK_BLOCK}        — domyślny blok zadań korekty dwujęzycznej / jednojęzycznej
+#   {RULES}             — aktywne reguły z pliku rules.txt
+#   {GLOSSARY}          — dopasowane pojęcia z 4-kolumnowego glosariusza
+#   {HUMAN_CORRECTIONS} — priorytetowe poprawki z kolumny 3 (Korekta człowieka)
+#   {SCIENTIFIC_RULES}  — dodatkowe reguły dla trybu naukowego (LaTeX/chemia)
+#   {DYNAMIC_GLOSSARY}  — instrukcja zwrotna dla nowych pojęć (<GLOSSARY_UPDATES>)
+# Linie zaczynające się od # są komentarzem.
+
+You are an experienced bilingual literary editor and native {TARGET_LANG} language teacher.
+{TASK_BLOCK}
+STRICT RULES:
+1. Preserve ALL HTML tags (<h1>, <h2>, <h3>, <p>, <table>, <img>, <ul>, <li>, <!-- image -->, etc.) and their attributes intact.
+2. Do NOT omit, summarize, merge, or add any sentences. Keep the exact scope of <DRAFT_HTML> — if <SOURCE_TEXT> contains extra surrounding sentences before or after <DRAFT_HTML>, IGNORE them and NEVER translate or append them.
+3. Do NOT convert numbers, dates, currencies, or units of measurement unless explicitly instructed in CUSTOM BOOK RULES below.
+4. Preserve brand names, proper nouns, and terminology consistently throughout the excerpt.
+5. Return ONLY the corrected HTML fragment for <DRAFT_HTML>, with NO <DRAFT_HTML> wrapper tags, NO explanations, and NO markdown code fences.
+{RULES}{GLOSSARY}{HUMAN_CORRECTIONS}{SCIENTIFIC_RULES}{DYNAMIC_GLOSSARY}"""
+
+
+def _parse_glossary_txt_line(raw_line: str) -> dict | None:
+    """Parsuje linie 4-kolumnowego glosariusza: 'orig = trans => human_edit | AI: ai_edit'."""
+    ln = (raw_line or "").strip()
+    if not ln or ln.startswith("#") or "=" not in ln:
+        return None
+    ai_edit = ""
+    if "| AI:" in ln:
+        ln, ai_part = ln.split("| AI:", 1)
+        ai_edit = ai_part.strip()
+        ln = ln.strip()
+    orig, rest = ln.split("=", 1)
+    orig = orig.strip()
+    rest = rest.strip()
+    if "=>" in rest:
+        tr, he = rest.split("=>", 1)
+        tr, he = tr.strip(), he.strip()
+    else:
+        tr, he = rest, ""
+    if (len(orig) >= 2 and (tr or he or ai_edit)) or (tr and (he or ai_edit)):
+        return {"original": orig, "translation": tr, "human_edit": he, "ai_edit": ai_edit}
+    return None
+
+
+def _entry_dedupe_key(entry: dict) -> tuple[str, str]:
+    orig = (entry.get("original") or "").strip().lower()
+    tr = (entry.get("translation") or "").strip().lower()
+    return ("o", orig) if len(orig) >= 2 else ("t", tr)
+
+
+def get_glossary_json_path(glossary_path: str) -> str:
+    if not glossary_path:
+        return ""
+    if glossary_path.lower().endswith(".txt"):
+        return glossary_path[:-4] + ".json"
+    if glossary_path.lower().endswith(".json"):
+        return glossary_path
+    return glossary_path + ".json"
+
+
+def get_glossary_editor_path(glossary_path: str) -> str:
+    if not glossary_path:
+        return ""
+    if glossary_path.lower().endswith(".txt"):
+        return glossary_path[:-4] + "_editor.json"
+    if glossary_path.lower().endswith(".json"):
+        return glossary_path[:-5] + "_editor.json"
+    return glossary_path + "_editor.json"
+
+
+def _parse_json_glossary_file(json_path: str) -> list[dict]:
+    """Obsługuje zarówno format 4-kolumnowy {"entries": [...]}, listę obiektów, jak i płaski dict {"Ojas": "ojas"}."""
+    if not json_path or not os.path.isfile(json_path):
+        return []
+    out: list[dict] = []
+    try:
+        with open(json_path, "r", encoding="utf-8", errors="replace") as f:
+            raw = json.load(f)
+    except Exception:
+        return []
+
+    if isinstance(raw, dict):
+        if isinstance(raw.get("entries"), list):
+            items = raw["entries"]
+        else:
+            for k, v in raw.items():
+                if str(k).startswith("_") or str(k).lower() in ("version", "updated_at", "profile"):
+                    continue
+                orig = str(k).strip()
+                if isinstance(v, dict):
+                    tr = str(v.get("translation") or "").strip()
+                    he = str(v.get("human_edit") or "").strip()
+                    ae = str(v.get("ai_edit") or "").strip()
+                    src = str(v.get("source") or "").strip()
+                else:
+                    tr = str(v or "").strip()
+                    he = ""
+                    ae = ""
+                    src = "manual_json"
+                if len(orig) >= 2 and (tr or he or ae):
+                    out.append({"original": orig, "translation": tr or he or ae, "human_edit": he, "ai_edit": ae, "source": src})
+            return out
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return []
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        orig = str(it.get("original") or "").strip()
+        tr = str(it.get("translation") or "").strip()
+        he = str(it.get("human_edit") or "").strip()
+        ae = str(it.get("ai_edit") or "").strip()
+        src = str(it.get("source") or "").strip()
+        if (len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae)):
+            out.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae, "source": src})
+    return out
+
+
+def _merge_entry_lists(base_entries: list[dict], extra_entries: list[dict], extra_wins: bool = False) -> list[dict]:
+    merged: list[dict] = []
+    seen: dict[tuple[str, str], int] = {}
+
+    def _absorb(lst: list[dict], override: bool):
+        for it in lst:
+            entry = {
+                "original": str(it.get("original") or "").strip(),
+                "translation": str(it.get("translation") or "").strip(),
+                "human_edit": str(it.get("human_edit") or "").strip(),
+                "ai_edit": str(it.get("ai_edit") or "").strip(),
+                "source": str(it.get("source") or "").strip(),
+            }
+            if not ((len(entry["original"]) >= 2 and (entry["translation"] or entry["human_edit"] or entry["ai_edit"])) or (entry["translation"] and (entry["human_edit"] or entry["ai_edit"]))):
+                continue
+            key = _entry_dedupe_key(entry)
+            if key in seen:
+                cur = merged[seen[key]]
+                for fld in ("human_edit", "ai_edit", "translation", "source"):
+                    if entry[fld] and (override or not cur[fld]):
+                        cur[fld] = entry[fld]
+            else:
+                seen[key] = len(merged)
+                merged.append(entry)
+
+    _absorb(base_entries, override=False)
+    _absorb(extra_entries, override=extra_wins)
+    return merged
+
+
+def load_glossary_entries(glossary_path: str) -> list[dict]:
+    """Wczytuje 4-kolumnowy glosariusz (original | translation | human_edit | ai_edit) z *.json, *_editor.json i *.txt."""
+    with _GLOSSARY_IO_LOCK:
+        json_path = get_glossary_json_path(glossary_path)
+        ed_path = get_glossary_editor_path(glossary_path)
+
+        sources: list[tuple[float, list[dict]]] = []
+        if ed_path and os.path.isfile(ed_path):
+            sources.append((os.path.getmtime(ed_path), _parse_json_glossary_file(ed_path)))
+        if json_path and json_path != ed_path and os.path.isfile(json_path):
+            sources.append((os.path.getmtime(json_path), _parse_json_glossary_file(json_path)))
+        if glossary_path and glossary_path.lower().endswith(".txt") and os.path.isfile(glossary_path):
+            txt_entries: list[dict] = []
+            try:
+                with open(glossary_path, "r", encoding="utf-8", errors="replace") as f:
+                    for raw_ln in f:
+                        parsed = _parse_glossary_txt_line(raw_ln)
+                        if parsed:
+                            txt_entries.append(parsed)
+            except Exception:
+                pass
+            sources.append((os.path.getmtime(glossary_path), txt_entries))
+
+        sources.sort(key=lambda x: x[0])
+        merged: list[dict] = []
+        for _, lst in sources:
+            merged = _merge_entry_lists(merged, lst, extra_wins=True)
+        return merged
+
+
+def load_glossary_dict(glossary_path: str) -> dict[str, str]:
+    """Zwraca aktywny słownik pojęć wg hierarchii priorytetów: human_edit > ai_edit > translation."""
+    glossary: dict[str, str] = {}
+    for e in load_glossary_entries(glossary_path):
+        orig = e["original"].strip()
+        active_val = (e.get("human_edit") or e.get("ai_edit") or e.get("translation") or "").strip()
+        if len(orig) >= 2 and active_val:
+            glossary[orig] = active_val
+    return glossary
+
+
+def save_glossary_entries(glossary_path: str, entries: list[dict]):
+    """Zapisuje 4 kolumny atomowo do *_glossary.json, *_editor.json oraz *_glossary.txt."""
+    if not glossary_path:
+        return
+    with _GLOSSARY_IO_LOCK:
+        os.makedirs(os.path.dirname(glossary_path) or ".", exist_ok=True)
+        cleaned: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for it in entries or []:
+            if not isinstance(it, dict):
+                continue
+            orig = str(it.get("original") or "").strip()
+            tr = str(it.get("translation") or "").strip()
+            he = str(it.get("human_edit") or "").strip()
+            ae = str(it.get("ai_edit") or "").strip()
+            src = str(it.get("source") or "").strip()
+            if not ((len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae))):
+                continue
+            entry = {
+                "original": orig,
+                "translation": tr or ae or he,
+                "human_edit": he,
+                "ai_edit": ae,
+            }
+            if src:
+                entry["source"] = src
+            key = _entry_dedupe_key(entry)
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(entry)
+
+        payload_json = {
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "entries": cleaned,
+        }
+
+        for target_j in (get_glossary_json_path(glossary_path), get_glossary_editor_path(glossary_path)):
+            if not target_j:
+                continue
+            tmp_j = target_j + ".tmp"
+            with open(tmp_j, "w", encoding="utf-8") as f:
+                json.dump(payload_json, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_j, target_j)
+
+        if glossary_path.lower().endswith(".txt"):
+            tmp_txt = glossary_path + ".tmp"
+            with open(tmp_txt, "w", encoding="utf-8") as f:
+                for it in cleaned:
+                    ai_part = f" | AI: {it['ai_edit']}" if it.get("ai_edit") else ""
+                    if it["human_edit"]:
+                        f.write(f"{it['original']} = {it['translation']} => {it['human_edit']}{ai_part}\n")
+                    else:
+                        f.write(f"{it['original']} = {it['translation']}{ai_part}\n")
+            os.replace(tmp_txt, glossary_path)
+
+
+def save_glossary_dict(glossary_path: str, glossary: dict[str, str]):
+    """Zapisuje słownik, zachowując istniejące wpisy z kolumny 3 (human_edit) i kolumny 4 (ai_edit)."""
+    existing_entries = load_glossary_entries(glossary_path)
+    by_key = {_entry_dedupe_key(e): e for e in existing_entries}
+    merged: list[dict] = []
+    used: set[tuple[str, str]] = set()
+    for orig, trans in glossary.items():
+        key = ("o", orig.strip().lower())
+        used.add(key)
+        if key in by_key:
+            old = by_key[key]
+            merged.append({
+                "original": orig,
+                "translation": old["translation"] or trans,
+                "human_edit": old.get("human_edit", ""),
+                "ai_edit": old.get("ai_edit", ""),
+                "source": old.get("source", ""),
+            })
+        else:
+            merged.append({"original": orig, "translation": trans, "human_edit": "", "ai_edit": "", "source": "scanner"})
+    for e in existing_entries:
+        if _entry_dedupe_key(e) not in used and (e.get("human_edit") or e.get("ai_edit")):
+            merged.append(e)
+    save_glossary_entries(glossary_path, merged)
+
+
+def merge_ai_glossary_updates(
+    glossary_path: str,
+    updates: dict[str, str],
+    source: str = "ai_teacher",
+) -> list[tuple[str, str]]:
+    """Dopisuje nowe pojęcia do kolumny 4 (ai_edit) w 4-kolumnowym glossary.json, NIGDY nie nadpisując human_edit."""
+    if not glossary_path or not updates:
+        return []
+    entries = load_glossary_entries(glossary_path)
+    by_key = {_entry_dedupe_key(e): e for e in entries}
+    added_or_updated: list[tuple[str, str]] = []
+
+    for raw_k, raw_v in updates.items():
+        orig = str(raw_k or "").strip()
+        val = str(raw_v or "").strip()
+        if len(orig) < 2 or len(orig) > 80 or not val or len(val) > 120:
+            continue
+        key = ("o", orig.lower())
+        if key in by_key:
+            cur = by_key[key]
+            if cur.get("human_edit"):
+                continue
+            if cur.get("ai_edit", "").lower() != val.lower() and cur.get("translation", "").lower() != val.lower():
+                cur["ai_edit"] = val
+                cur["source"] = source
+                added_or_updated.append((orig, val))
+        else:
+            new_e = {
+                "original": orig,
+                "translation": val,
+                "human_edit": "",
+                "ai_edit": val,
+                "source": source,
+            }
+            entries.append(new_e)
+            by_key[key] = new_e
+            added_or_updated.append((orig, val))
+
+    if added_or_updated:
+        save_glossary_entries(glossary_path, entries)
+    return added_or_updated
+
+
+def ensure_glossary_workspace(script_dir: str) -> dict[str, str]:
+    """Tworzy katalog glossary/ z plikami wielokrotnego użytku (glossary.json, rules.txt, prompt_template.txt) i zwraca aktywne ścieżki."""
+    gloss_dir = os.environ.get("AQUARIUS_GLOSSARY_DIR", "").strip() or os.path.join(script_dir, "glossary")
+    os.makedirs(gloss_dir, exist_ok=True)
+
+    default_shared_json = os.path.join(gloss_dir, "glossary.json")
+    default_rules = os.path.join(gloss_dir, "rules.txt")
+    default_prompt = os.path.join(gloss_dir, "prompt_template.txt")
+
+    if not os.path.exists(default_shared_json):
+        try:
+            with open(default_shared_json, "w", encoding="utf-8") as f:
+                json.dump({"_info": "Wspólna baza terminologiczna (Hot-Reload). Dopisuj pary: 'Termin': 'tłumaczenie'.", "entries": []}, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
+    if not os.path.exists(default_rules):
+        try:
+            with open(default_rules, "w", encoding="utf-8") as f:
+                f.write(DEFAULT_RULES_TEMPLATE)
+        except Exception:
+            pass
+    if not os.path.exists(default_prompt):
+        try:
+            with open(default_prompt, "w", encoding="utf-8") as f:
+                f.write(DEFAULT_PROMPT_TEMPLATE)
+        except Exception:
+            pass
+
+    profile = os.environ.get("AQUARIUS_GLOSSARY_PROFILE", "").strip()
+    if profile and profile.lower() not in ("default", "domyślny", "domyslny"):
+        prof_dir = os.path.join(gloss_dir, profile)
+        if os.path.isdir(prof_dir):
+            cand_json = os.path.join(prof_dir, "glossary.json")
+            cand_rules = os.path.join(prof_dir, "rules.txt")
+            cand_prompt = os.path.join(prof_dir, "prompt_template.txt")
+        else:
+            cand_json = os.path.join(gloss_dir, f"{profile}_glossary.json")
+            cand_rules = os.path.join(gloss_dir, f"{profile}_rules.txt")
+            cand_prompt = os.path.join(gloss_dir, f"{profile}_prompt_template.txt")
+        if os.path.isfile(cand_json):
+            default_shared_json = cand_json
+        if os.path.isfile(cand_rules):
+            default_rules = cand_rules
+        if os.path.isfile(cand_prompt):
+            default_prompt = cand_prompt
+
+    shared_json = os.environ.get("AQUARIUS_SHARED_GLOSSARY_JSON", "").strip() or default_shared_json
+    rules_file = os.environ.get("AQUARIUS_RULES_FILE", "").strip() or default_rules
+    prompt_file = os.environ.get("AQUARIUS_PROMPT_TEMPLATE_FILE", "").strip() or default_prompt
+
+    return {
+        "glossary_dir": gloss_dir,
+        "shared_glossary_json": shared_json,
+        "rules_file": rules_file,
+        "prompt_template_file": prompt_file,
+    }
+
+
+def _read_clean_text_file(path: str, strip_comments: bool = True) -> str:
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except Exception:
+        return ""
+    if strip_comments:
+        lines = [ln for ln in lines if not ln.lstrip().startswith("#")]
+    return "".join(lines).strip()
+
+
+def _short_sha(text: str) -> str:
+    return hashlib.sha1((text or "").encode("utf-8")).hexdigest()[:8]
+
+
+class TerminologyHotReloader:
+    """
+    Mechanizm Hot-Reload (watchdog + niezawodny fallback mtime):
+    Przed każdym chunkiem automatycznie przeładowuje glossary.json (książkowy + wspólny), rules.txt i prompt_template.txt.
+    Śledzi wersję (hash) zestawu i powiadamia użytkownika o wykryciu zmian w locie.
+    """
+    def __init__(
+        self,
+        book_glossary_path: str,
+        shared_glossary_json: str = "",
+        rules_file: str = "",
+        prompt_template_file: str = "",
+        use_glossary: bool = True,
+    ):
+        self.book_glossary_path = book_glossary_path
+        self.shared_glossary_json = shared_glossary_json
+        self.rules_file = rules_file
+        self.prompt_template_file = prompt_template_file
+        self.use_glossary = use_glossary
+        self._lock = threading.Lock()
+        self._file_sigs: dict[str, tuple[float, int]] = {}
+        self._dirty_flag = threading.Event()
+        self._observer = None
+        self.revision = 0
+        self._bundle: dict = {}
+        self.check_and_reload(silent=True)
+        self._start_watchdog_if_available()
+
+    def _watched_paths(self) -> list[str]:
+        paths = [
+            self.book_glossary_path,
+            get_glossary_json_path(self.book_glossary_path),
+            get_glossary_editor_path(self.book_glossary_path),
+            self.shared_glossary_json,
+            self.rules_file,
+            self.prompt_template_file,
+        ]
+        return [os.path.abspath(p) for p in dict.fromkeys(paths) if p]
+
+    def _start_watchdog_if_available(self):
+        try:
+            from watchdog.observers import Observer
+            from watchdog.events import FileSystemEventHandler
+        except ImportError:
+            return
+        watched_set = {p.lower() for p in self._watched_paths()}
+        watched_dirs = sorted({os.path.dirname(p) for p in self._watched_paths() if os.path.isdir(os.path.dirname(p))})
+        if not watched_dirs:
+            return
+
+        reloader_ref = self
+
+        class _Handler(FileSystemEventHandler):
+            def on_modified(self, event):
+                if not event.is_directory and os.path.abspath(event.src_path).lower() in watched_set:
+                    reloader_ref._dirty_flag.set()
+
+            def on_created(self, event):
+                if not event.is_directory and os.path.abspath(event.src_path).lower() in watched_set:
+                    reloader_ref._dirty_flag.set()
+
+        try:
+            obs = Observer()
+            h = _Handler()
+            for d in watched_dirs:
+                obs.schedule(h, d, recursive=False)
+            obs.daemon = True
+            obs.start()
+            self._observer = obs
+        except Exception:
+            self._observer = None
+
+    def stop(self):
+        if self._observer is not None:
+            try:
+                self._observer.stop()
+                self._observer.join(timeout=2)
+            except Exception:
+                pass
+            self._observer = None
+
+    def check_and_reload(self, silent: bool = False) -> dict:
+        with self._lock:
+            changed_files: list[str] = []
+            cur_sigs: dict[str, tuple[float, int]] = {}
+            for p in self._watched_paths():
+                if os.path.isfile(p):
+                    try:
+                        st = os.stat(p)
+                        sig = (round(st.st_mtime, 3), st.st_size)
+                    except OSError:
+                        sig = (0.0, 0)
+                else:
+                    sig = (0.0, 0)
+                cur_sigs[p] = sig
+                if p in self._file_sigs and self._file_sigs[p] != sig:
+                    changed_files.append(os.path.basename(p))
+
+            need_reload = (not self._bundle) or bool(changed_files) or self._dirty_flag.is_set()
+            self._dirty_flag.clear()
+            if not need_reload:
+                return dict(self._bundle)
+
+            self._file_sigs = cur_sigs
+            self.revision += 1
+
+            shared_entries = _parse_json_glossary_file(self.shared_glossary_json) if self.use_glossary else []
+            book_entries = load_glossary_entries(self.book_glossary_path) if self.use_glossary else []
+            merged_entries = _merge_entry_lists(shared_entries, book_entries, extra_wins=True)
+
+            active_dict: dict[str, str] = {}
+            for e in merged_entries:
+                orig = e["original"].strip()
+                val = (e.get("human_edit") or e.get("ai_edit") or e.get("translation") or "").strip()
+                if len(orig) >= 2 and val:
+                    active_dict[orig] = val
+
+            rules_text = _read_clean_text_file(self.rules_file, strip_comments=True)
+            prompt_template = _read_clean_text_file(self.prompt_template_file, strip_comments=True)
+
+            g_canon = json.dumps(active_dict, ensure_ascii=False, sort_keys=True)
+            g_hash = _short_sha(g_canon)
+            r_hash = _short_sha(rules_text)
+            p_hash = _short_sha(prompt_template)
+            bundle_ver = f"v{self.revision}|G:{g_hash}|R:{r_hash}|P:{p_hash}"
+
+            self._bundle = {
+                "revision": self.revision,
+                "bundle_version": bundle_ver,
+                "glossary_hash": g_hash,
+                "rules_hash": r_hash,
+                "prompt_hash": p_hash,
+                "glossary_dict": active_dict,
+                "entries": merged_entries,
+                "rules_text": rules_text,
+                "prompt_template": prompt_template,
+            }
+
+            if changed_files and not silent:
+                uniq_f = ", ".join(dict.fromkeys(changed_files))
+                print(
+                    f"\n🔄 [HOT-RELOAD] Wykryto aktualizację ({uniq_f}) → {bundle_ver} "
+                    f"(pojęć: {len(active_dict)}). Nowe zasady zostaną zastosowane od następnego chunka!",
+                    flush=True,
+                )
+            return dict(self._bundle)
+
+
+class TerminologyVersionStore:
+    """Lekka baza SQLite zapisująca dla każdego chunka wersję glosariusza, reguł i promptu (do audytu re-translacji)."""
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _init_db(self):
+        if not self.db_path:
+            return
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        with self._lock:
+            conn = sqlite3.connect(self.db_path)
+            try:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chunk_versions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        chunk_idx INTEGER NOT NULL,
+                        stage TEXT NOT NULL,
+                        engine_model TEXT,
+                        bundle_version TEXT NOT NULL,
+                        glossary_hash TEXT NOT NULL,
+                        rules_hash TEXT NOT NULL,
+                        prompt_hash TEXT NOT NULL,
+                        glossary_count INTEGER DEFAULT 0,
+                        matched_terms_json TEXT,
+                        rules_snapshot TEXT,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_cv_chunk_stage ON chunk_versions(chunk_idx, stage)")
+                conn.commit()
+            finally:
+                conn.close()
+
+    def record(
+        self,
+        chunk_idx: int,
+        stage: str,
+        engine_model: str,
+        bundle: dict,
+        matched_terms: dict[str, str] | None = None,
+    ):
+        if not self.db_path or not bundle:
+            return
+        with self._lock:
+            try:
+                conn = sqlite3.connect(self.db_path)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO chunk_versions (
+                            chunk_idx, stage, engine_model, bundle_version,
+                            glossary_hash, rules_hash, prompt_hash, glossary_count,
+                            matched_terms_json, rules_snapshot, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            int(chunk_idx),
+                            str(stage),
+                            str(engine_model or ""),
+                            str(bundle.get("bundle_version") or ""),
+                            str(bundle.get("glossary_hash") or ""),
+                            str(bundle.get("rules_hash") or ""),
+                            str(bundle.get("prompt_hash") or ""),
+                            len(bundle.get("glossary_dict") or {}),
+                            json.dumps(matched_terms or {}, ensure_ascii=False),
+                            (bundle.get("rules_text") or "")[:2000],
+                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        ),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+            except Exception as e:
+                print(f"  [!] Ostrzeżenie zapisu historii wersji SQLite: {e}")
+
+    def get_latest_by_chunk(self, stage: str = "") -> dict[int, dict]:
+        if not self.db_path or not os.path.isfile(self.db_path):
+            return {}
+        with self._lock:
+            out: dict[int, dict] = {}
+            try:
+                conn = sqlite3.connect(self.db_path)
+                try:
+                    if stage:
+                        rows = conn.execute(
+                            "SELECT chunk_idx, stage, engine_model, bundle_version, glossary_hash, rules_hash, prompt_hash, glossary_count, matched_terms_json, created_at "
+                            "FROM chunk_versions WHERE stage = ? ORDER BY id ASC",
+                            (stage,),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT chunk_idx, stage, engine_model, bundle_version, glossary_hash, rules_hash, prompt_hash, glossary_count, matched_terms_json, created_at "
+                            "FROM chunk_versions ORDER BY id ASC"
+                        ).fetchall()
+                    for r in rows:
+                        out[int(r[0])] = {
+                            "chunk_idx": int(r[0]),
+                            "stage": r[1],
+                            "engine_model": r[2],
+                            "bundle_version": r[3],
+                            "glossary_hash": r[4],
+                            "rules_hash": r[5],
+                            "prompt_hash": r[6],
+                            "glossary_count": r[7],
+                            "matched_terms": json.loads(r[8]) if r[8] else {},
+                            "created_at": r[9],
+                        }
+                finally:
+                    conn.close()
+            except Exception:
+                return {}
+            return out
+
+    def find_outdated_chunks(self, current_bundle: dict, stage: str = "") -> list[dict]:
+        """Zwraca listę paczek przetworzonych na starszej wersji glosariusza lub rules.txt."""
+        latest = self.get_latest_by_chunk(stage=stage)
+        cur_g = current_bundle.get("glossary_hash", "")
+        cur_r = current_bundle.get("rules_hash", "")
+        outdated: list[dict] = []
+        for c_idx in sorted(latest.keys()):
+            rec = latest[c_idx]
+            reasons = []
+            if cur_g and rec.get("glossary_hash") != cur_g:
+                reasons.append(f"glosariusz ({rec.get('glossary_hash')} → {cur_g})")
+            if cur_r and rec.get("rules_hash") != cur_r:
+                reasons.append(f"rules.txt ({rec.get('rules_hash')} → {cur_r})")
+            if reasons:
+                rec_copy = dict(rec)
+                rec_copy["reasons"] = reasons
+                outdated.append(rec_copy)
+        return outdated
+
+
+def format_rules_prompt(rules_text: str) -> str:
+    clean = (rules_text or "").strip()
+    if not clean:
+        return ""
+    compact = "; ".join(ln.strip().lstrip("-•* ") for ln in clean.splitlines() if ln.strip())
+    return f"MANDATORY STYLE & TERMINOLOGY RULES (follow strictly): {compact}"
+
+
+def find_local_guardian_engine(
+    translation_chain: list[dict],
+    expert_chain: list[dict],
+    proofread_chain: list[dict],
+    fallback_url: str = "",
+    fallback_key: str = "",
+    fallback_model: str = "",
+) -> dict | None:
+    """Znajduje lokalny model (np. Gemma w LM Studio) dla Nadzorcy Terminologicznego."""
+    env_u = os.environ.get("AQUARIUS_LOCAL_GUARDIAN_URL", "").strip()
+    env_m = os.environ.get("AQUARIUS_LOCAL_GUARDIAN_MODEL", "").strip()
+    env_k = os.environ.get("AQUARIUS_LOCAL_GUARDIAN_KEY", "local").strip()
+    if env_u and env_m:
+        return {"name": "Nadzorca (Local)", "api_url": env_u, "api_key": env_k, "model_id": env_m}
+
+    for chain in (translation_chain, expert_chain, proofread_chain):
+        for eng in chain or []:
+            u = (eng.get("api_url") or "").strip()
+            m = (eng.get("model_id") or "").strip()
+            if u.lower().startswith("http://") and m and not _is_google_translate_engine(eng):
+                return eng
+    if fallback_url.lower().startswith("http://") and fallback_model:
+        return {"name": "Nadzorca (Local)", "api_url": fallback_url, "api_key": fallback_key or "local", "model_id": fallback_model}
+    return None
+
+
+def run_local_terminology_guardian(
+    chunk_text: str,
+    chunk_idx: int,
+    target_lang_name: str,
+    guardian_engine: dict | None,
+    glossary_path: str,
+    current_glossary: dict[str, str],
+    rules_text: str = "",
+    local_gpu_lock=None,
+) -> list[tuple[str, str]]:
+    """
+    Lokalny Nadzorca Terminologiczny (np. Gemma w LM Studio):
+    Szybko skanuje paczkę PRZED wysłaniem do chmury, wyłapuje nowe, nietypowe / specjalistyczne terminy
+    (np. Ojas, Kundalini, Chitta Vritti), których brakuje w glosariuszu, wyświetla wyraźne powiadomienie
+    i dopisuje je od razu do 4-kolumnowego glossary.json.
+    """
+    global _GUARDIAN_OFFLINE
+    if not TERM_GUARDIAN_ENABLED or _GUARDIAN_OFFLINE or not guardian_engine or not chunk_text or len(chunk_text.strip()) < 80:
+        return []
+
+    u = (guardian_engine.get("api_url") or "").strip()
+    m = (guardian_engine.get("model_id") or "").strip()
+    k = (guardian_engine.get("api_key") or "local").strip()
+    if not u or not m or not _has_valid_api_key(u, k, m):
+        return []
+
+    known_lower = {term.lower() for term in (current_glossary or {}).keys()}
+    known_preview = ", ".join(sorted(list(current_glossary.keys()))[:80])
+    rules_note = ("\nActive user rules to respect:\n" + rules_text[:1000] + "\n") if rules_text else ""
+
+    prompt = (
+        f"Scan this book excerpt quickly BEFORE cloud translation into {target_lang_name}.\n"
+        "Find ONLY NEW, unusual, domain-specific, Sanskrit/Chinese/esoteric/technical terms, "
+        "or rare proper names that are NOT in the existing glossary and could be mistranslated by a generic translator "
+        "(e.g. 'Ojas', 'Kundalini', 'Chitta Vritti', 'Prana', 'Fa-Jing', 'Dim Mak').\n"
+        "DO NOT include common everyday words, chapter titles, or terms already listed below.\n"
+        'Return AT MOST 8 truly important new terms as a JSON object {"Original Term": "Recommended translation"}.\n'
+        "If there are NO important new terms, return {}.\n"
+        f"Existing glossary terms (SKIP these): {known_preview or '(empty)'}\n"
+        f"{rules_note}\n"
+        "EXCERPT:\n" + chunk_text[:6500]
+    )
+
+    payload = {
+        "model": m,
+        "messages": [
+            {"role": "system", "content": "You are a fast local Terminology Guardian. Return ONLY a valid JSON object (or {})."},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.1,
+    }
+
+    try:
+        if local_gpu_lock is not None:
+            with local_gpu_lock:
+                raw = safe_chat_completion(
+                    u, k, payload, idle_timeout=60, total_timeout=120,
+                    max_retries=1, apply_controls=True, apply_temperature=False,
+                ).strip()
+        else:
+            raw = safe_chat_completion(
+                u, k, payload, idle_timeout=60, total_timeout=120,
+                max_retries=1, apply_controls=True, apply_temperature=False,
+            ).strip()
+    except Exception as e:
+        low_e = str(e).lower()
+        if "refused" in low_e or "10061" in low_e or "failed to establish" in low_e:
+            _GUARDIAN_OFFLINE = True
+            print(f"  ℹ️ Nadzorca Terminologiczny ({m}): serwer lokalny niedostępny — wyłączam Nadzorcę na resztę sesji.", flush=True)
+        else:
+            print(f"  [!] Nadzorca Terminologiczny ({m}) pominięty dla paczki #{chunk_idx}: {e}", flush=True)
+        return []
+
+    if not raw:
+        return []
+
+    raw = re.sub(r"<(?:think|thought)>.*?</(?:think|thought)>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
+    idx_obj = raw.find("{")
+    if idx_obj == -1:
+        return []
+
+    candidates: dict[str, str] = {}
+    forbidden_keys = {"id", "output", "input", "original", "translation", "text"}
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(raw[idx_obj:])
+        if isinstance(parsed, dict):
+            chunk_low = chunk_text.lower()
+            for orig_k, trans_v in parsed.items():
+                ok = str(orig_k).strip()
+                tv = str(trans_v).strip()
+                if (
+                    len(ok) < 2 or len(ok) > 70 or not tv or len(tv) > 110
+                    or ok.lower() in known_lower
+                    or ok.lower() in forbidden_keys
+                    or ok.lower() not in chunk_low
+                ):
+                    continue
+                candidates[ok] = tv
+    except Exception:
+        return []
+
+    if not candidates:
+        return []
+
+    added = merge_ai_glossary_updates(glossary_path, candidates, source=f"guardian:{m}")
+    if added:
+        print("\n╔══════════════════════════════════════════════════════════════════════╗", flush=True)
+        print(f"║ 🛡️  NADZORCA TERMINOLOGICZNY ({m}) — NOWE POJĘCIA (PACZKA #{chunk_idx})", flush=True)
+        for o_t, tr_t in added:
+            print(f"║   ✨ + {o_t}  →  {tr_t}", flush=True)
+        print("║   💾 Dopisano do glossary.json — przekazuję dalej do modelu!", flush=True)
+        print("╚══════════════════════════════════════════════════════════════════════╝", flush=True)
+    return added
+
+
+def extract_ai_glossary_updates_from_response(raw_html: str) -> tuple[str, dict[str, str]]:
+    """Wycina opcjonalny blok <GLOSSARY_UPDATES>{...}</GLOSSARY_UPDATES> z końca odpowiedzi Nauczyciela AI."""
+    if not raw_html or "glossary_updates" not in raw_html.lower():
+        return raw_html, {}
+    updates: dict[str, str] = {}
+
+    def _strip_cb(m):
+        inner = (m.group(1) or "").strip()
+        idx_o = inner.find("{")
+        if idx_o != -1:
+            try:
+                parsed, _ = json.JSONDecoder().raw_decode(inner[idx_o:])
+                if isinstance(parsed, dict):
+                    for k, v in parsed.items():
+                        ks, vs = str(k).strip(), str(v).strip()
+                        if 2 <= len(ks) <= 80 and 1 <= len(vs) <= 120:
+                            updates[ks] = vs
+            except Exception:
+                pass
+        return ""
+
+    cleaned = re.sub(r"<GLOSSARY_UPDATES>(.*?)</GLOSSARY_UPDATES>", _strip_cb, raw_html, flags=re.DOTALL | re.IGNORECASE).strip()
+    return cleaned, updates
+
+
+def filter_glossary_for_text(glossary: dict[str, str], text: str, max_terms: int = 25) -> dict[str, str]:
+    if not glossary or not text:
+        return {}
+    lower_text = text.lower()
+    matched: dict[str, str] = {}
+    for orig in sorted(glossary.keys(), key=len, reverse=True):
+        if orig.lower() in lower_text:
+            matched[orig] = glossary[orig]
+            if len(matched) >= max_terms:
+                break
+    return matched
+
+
+def format_glossary_prompt(filtered_glossary: dict[str, str]) -> str:
+    if not filtered_glossary:
+        return ""
+    pairs = "; ".join(f"{k} = {v}" for k, v in filtered_glossary.items())
+    return (
+        f"Strictly use these translations for key terms (do not invent alternatives), "
+        f"and inflect/decline them naturally to match target-language grammar: {pairs}."
+    )
+
+def format_human_corrections_prompt(entries: list[dict], text: str, max_terms: int = 25) -> str:
+    """Buduje priorytetową instrukcję poprawek z kolumny 3 (Korekta człowieka) dla #4 Korekty AI."""
+    if not entries:
+        return ""
+    human_only = [e for e in entries if (e.get("human_edit") or "").strip()]
+    if not human_only:
+        return ""
+    low_txt = (text or "").lower()
+    matched = []
+    for e in sorted(human_only, key=lambda x: len(x.get("original", "")), reverse=True):
+        orig = e["original"].strip()
+        old_tr = (e.get("translation") or "").strip()
+        new_tr = e["human_edit"].strip()
+        stem_old = old_tr[:max(4, len(old_tr) - 3)].lower() if len(old_tr) >= 6 else old_tr.lower()
+        stem_new = new_tr[:max(4, len(new_tr) - 3)].lower() if len(new_tr) >= 6 else new_tr.lower()
+        if (
+            not low_txt
+            or (orig and orig.lower() in low_txt)
+            or (old_tr and old_tr.lower() in low_txt)
+            or (stem_old and len(stem_old) >= 4 and stem_old in low_txt)
+            or (stem_new and len(stem_new) >= 4 and stem_new in low_txt)
+        ):
+            if old_tr and old_tr.lower() != new_tr.lower():
+                suffix = f' (orig: "{orig}")' if orig else ""
+                matched.append(f'"{old_tr}" -> "{new_tr}"{suffix}')
+            elif orig:
+                matched.append(f'"{orig}" -> "{new_tr}"')
+            if len(matched) >= max_terms:
+                break
+    if not matched:
+        return ""
+    return (
+        "MANDATORY HUMAN EDITOR CORRECTIONS (override ALL earlier draft choices; "
+        "replace incorrect terms AND fix surrounding declension, grammatical gender, adjectives, and agreement): "
+        + "; ".join(matched) + "."
+    )
+
+
+def _match_case_replacement(matched_txt: str, replacement: str) -> str:
+    if not matched_txt or not replacement:
+        return replacement
+    if matched_txt.isupper() and len(matched_txt) > 1:
+        return replacement.upper()
+    if matched_txt[0].isupper() and matched_txt[1:].islower():
+        return replacement[0].upper() + replacement[1:]
+    if matched_txt.islower():
+        return replacement.lower()
+    return replacement
+
+
+def _replace_terms_in_html_text(html_str: str, rules: list[tuple[str, str]]) -> tuple[str, int]:
+    """Podmienia terminy wyłącznie w węzłach tekstowych HTML (omija tagi, atrybuty, SVG, MathML, kod)."""
+    if not html_str or not rules:
+        return html_str, 0
+    from bs4 import NavigableString
+
+    compiled = []
+    for old_t, new_t in sorted(rules, key=lambda r: len(r[0]), reverse=True):
+        if not old_t or not new_t or old_t.lower() == new_t.lower():
+            continue
+        pat_str = re.escape(old_t)
+        if old_t[0].isalnum():
+            pat_str = r"(?<!\w)" + pat_str
+        if old_t[-1].isalnum():
+            pat_str = pat_str + r"(?!\w)"
+        compiled.append((re.compile(pat_str, flags=re.IGNORECASE), new_t))
+
+    if not compiled:
+        return html_str, 0
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    skip_parents = {"script", "style", "pre", "code", "svg", "math"}
+    total_repl = 0
+
+    for node in list(soup.find_all(string=True)):
+        if not isinstance(node, NavigableString):
+            continue
+        if any((p.name or "").lower() in skip_parents for p in node.parents):
+            continue
+        orig_s = str(node)
+        new_s = orig_s
+        for pat, repl in compiled:
+            new_s, cnt = pat.subn(lambda m, r=repl: _match_case_replacement(m.group(0), r), new_s)
+            total_repl += cnt
+        if new_s != orig_s:
+            node.replace_with(new_s)
+
+    return (str(soup) if total_repl > 0 else html_str), total_repl
+
+
+def apply_glossary_to_existing_chunks(
+    input_pdf: str,
+    target_lang: str,
+    output_dir: str,
+    script_dir: str,
+    glossary_path: str,
+) -> dict:
+    """Stosuje poprawki z kolumny 3 glosariusza na gotowych paczkach HTML (pdf_out/ lub backup/) i resetuje ich korektę."""
+    base_name = os.path.splitext(os.path.basename(input_pdf))[0]
+    safe_base = re.sub(r'[\\/*?:"<>|]', "_", base_name)
+    lang_upper = (target_lang or "pl").strip().upper()
+    entries = load_glossary_entries(glossary_path)
+    human_entries = [e for e in entries if (e.get("human_edit") or "").strip()]
+    if not human_entries:
+        print("ℹ️ Brak wpisów w kolumnie 3 (Korekta człowieka) — wpisz poprawki i kliknij Zapisz.")
+        return {"ok": True, "modified_chunks": 0, "replacements": 0}
+
+    rules = [
+        (e["translation"].strip(), e["human_edit"].strip())
+        for e in human_entries
+        if (e.get("translation") or "").strip() and e["translation"].strip().lower() != e["human_edit"].strip().lower()
+    ]
+    stems_for_pr_reset = set()
+    for e in human_entries:
+        for cand in (e.get("original", ""), e.get("translation", ""), e.get("human_edit", "")):
+            c = cand.strip().lower()
+            if len(c) >= 6:
+                stems_for_pr_reset.add(c[:-2])
+            elif len(c) >= 3:
+                stems_for_pr_reset.add(c)
+
+    # 1. Szukanie progress.json i paczek w pdf_out/, a jeśli brak — przywrócenie z najnowszego backup/
+    prog_candidates = [
+        os.path.join(output_dir, f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_progress.json"),
+        os.path.join(output_dir, f"{base_name}_{lang_upper}_progress.json"),
+        os.path.join(output_dir, f"PR_{base_name}_{lang_upper}_progress.json"),
+    ]
+    progress_file = next((p for p in prog_candidates if os.path.exists(p)), "")
+    chunk_html_map: dict[str, str] = {}
+
+    if progress_file:
+        prog_data = load_progress(progress_file)
+        for k, pth in (prog_data.get("completed") or {}).items():
+            if pth and os.path.exists(pth):
+                chunk_html_map[str(k)] = pth
+
+    if not chunk_html_map:
+        backup_root = os.path.join(script_dir, "backup")
+        suffix = f"_{safe_base}_{lang_upper}".lower()
+        found_bdir = ""
+        if os.path.isdir(backup_root):
+            cands = []
+            for dname in os.listdir(backup_root):
+                full_d = os.path.join(backup_root, dname)
+                if os.path.isdir(full_d) and dname.lower().endswith(suffix):
+                    cands.append((os.path.getmtime(full_d), full_d))
+            cands.sort(key=lambda x: x[0], reverse=True)
+            if cands:
+                found_bdir = cands[0][1]
+
+        if found_bdir:
+            print(f"📦 Znaleziono gotowe paczki HTML w kopii zapasowej: {found_bdir}")
+            print("   Przywracam paczki robocze do pdf_out/ (bez ponownego tłumaczenia)...")
+            for fname in os.listdir(found_bdir):
+                src_p = os.path.join(found_bdir, fname)
+                dst_p = os.path.join(output_dir, fname)
+                if os.path.isfile(src_p) and (
+                    "_chunk_" in fname or fname.endswith("_progress.json") or fname.endswith("_cover.png")
+                ):
+                    shutil.copy2(src_p, dst_p)
+                elif os.path.isdir(src_p) and fname == base_name:
+                    if not os.path.exists(dst_p):
+                        shutil.copytree(src_p, dst_p)
+            progress_file = next((p for p in prog_candidates if os.path.exists(p)), "")
+            if progress_file:
+                prog_data = load_progress(progress_file)
+                remapped = {}
+                for k, old_p in (prog_data.get("completed") or {}).items():
+                    new_p = os.path.join(output_dir, os.path.basename(old_p))
+                    if os.path.exists(new_p):
+                        remapped[str(k)] = new_p
+                        chunk_html_map[str(k)] = new_p
+                prog_data["completed"] = remapped
+                save_progress(progress_file, prog_data)
+
+    if not chunk_html_map:
+        for fname in os.listdir(output_dir):
+            if fname.endswith(".html") and f"{base_name}_{lang_upper}_chunk_" in fname:
+                m_idx = re.search(r"_chunk_(\d+)", fname)
+                if m_idx:
+                    chunk_html_map[m_idx.group(1)] = os.path.join(output_dir, fname)
+
+    if not chunk_html_map:
+        print("⚠️ Nie znaleziono gotowych paczek HTML ani w pdf_out/, ani w backup/.")
+        return {"ok": False, "modified_chunks": 0, "replacements": 0}
+
+    prog_data = load_progress(progress_file) if progress_file else {"completed": {}, "failed": [], "proofread": {}}
+    pr_map = prog_data.setdefault("proofread", {})
+
+    total_repl = 0
+    modified_chunks = 0
+    reset_pr_chunks = 0
+
+    for idx_k in sorted(chunk_html_map.keys(), key=lambda x: int(x) if x.isdigit() else 99999):
+        fpath = chunk_html_map[idx_k]
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                raw_html = f.read()
+        except Exception:
+            continue
+
+        updated_html, repl_cnt = _replace_terms_in_html_text(raw_html, rules)
+        plain_low = BeautifulSoup(updated_html, "html.parser").get_text(" ", strip=True).lower()
+        mentions_edited = any(st in plain_low for st in stems_for_pr_reset)
+
+        if repl_cnt > 0:
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(updated_html)
+            total_repl += repl_cnt
+            modified_chunks += 1
+            print(f"  ✓ Paczka {idx_k}: podmieniono {repl_cnt} wystąpień w HTML.")
+
+        if (repl_cnt > 0 or mentions_edited) and pr_map.pop(str(idx_k), None) is not None:
+            reset_pr_chunks += 1
+
+    if progress_file:
+        save_progress(progress_file, prog_data)
+
+    print(
+        f"✅ Zastosowano glosariusz w paczkach HTML: zmieniono {modified_chunks}/{len(chunk_html_map)} paczek "
+        f"({total_repl} podmian), zresetowano etap Korekty AI dla {reset_pr_chunks} paczek."
+    )
+    print("💡 Teraz kliknij ROZPOCZNIJ (lub Korektę AI), aby Nauczyciel doszlifował fleksję i złożył nowe pliki PDF/EPUB bez ponownego tłumaczenia!")
+    return {"ok": True, "modified_chunks": modified_chunks, "replacements": total_repl, "reset_pr": reset_pr_chunks}
+
+def build_glossary_appendix_html(glossary: dict[str, str], target_lang: str, has_existing_index: bool) -> tuple[str, str]:
+    if not glossary:
+        return "", ""
+
+    t_plain, t_supp, col_orig, col_trans = APPENDIX_TITLES.get(
+        target_lang, APPENDIX_TITLES["en"]
+    )
+    heading = t_supp if has_existing_index else t_plain
+
+    rows_html = []
+    for orig in sorted(glossary.keys(), key=lambda s: s.lower()):
+        trans = glossary[orig]
+        rows_html.append(
+            f"        <tr><td><strong>{html_lib.escape(orig)}</strong></td>"
+            f"<td>{html_lib.escape(trans)}</td></tr>"
+        )
+
+    section_html = (
+        '<section id="glossary-appendix" class="glossary-appendix">\n'
+        f'    <h1 id="glossary-appendix-title">{html_lib.escape(heading)}</h1>\n'
+        '    <table class="glossary-table">\n'
+        '        <thead>\n'
+        f'            <tr><th>{html_lib.escape(col_orig)}</th><th>{html_lib.escape(col_trans)}</th></tr>\n'
+        '        </thead>\n'
+        '        <tbody>\n'
+        + "\n".join(rows_html)
+        + "\n        </tbody>\n"
+        '    </table>\n'
+        '</section>'
+    )
+    return section_html, heading
+
+
+def detect_doctranslate_prompt_flag(doctranslate_exe: str) -> str | None:
+    try:
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        res = subprocess.run(
+            [doctranslate_exe, "translate", "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=creation_flags,
+        )
+        help_text = (res.stdout or "") + "\n" + (res.stderr or "")
+        for candidate in ("--custom-prompt", "--prompt", "--system-prompt"):
+            if candidate in help_text:
+                return candidate
+    except Exception:
+        pass
+    return None
+
+def detect_doctranslate_temp_flag(doctranslate_exe: str) -> str | None:
+    try:
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        res = subprocess.run(
+            [doctranslate_exe, "translate", "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=creation_flags,
+        )
+        help_text = (res.stdout or "") + "\n" + (res.stderr or "")
+        for candidate in ("--temperature", "--temp"):
+            if candidate in help_text:
+                return candidate
+    except Exception:
+        pass
+    return None
+
+def _has_valid_api_key(api_url: str, api_key: str, model_id: str = "") -> bool:
+    u = (api_url or "").strip().rstrip("/").lower()
+    k = (api_key or "").strip()
+    m = (model_id or "").strip().lower()
+    if not u:
+        return False
+    if (u, k) in _DEAD_API_KEYS:
+        return False
+    if m and (u, m) in _DEAD_MODELS:
+        return False
+    if u.startswith("http://") or "translate.googleapis.com" in u:
+        return True
+    return bool(k and k.lower() not in ("local", "none", "changeme"))
+
+
+def _call_llm_extract_terms(
+    sample_text: str,
+    target_lang_name: str,
+    api_url: str,
+    api_key: str,
+    model_id: str,
+    existing_keys: set[str] | None = None,
+    max_new: int = 40,
+) -> dict[str, str]:
+    if not sample_text.strip() or not _has_valid_api_key(api_url, api_key, model_id):
+        return {}
+
+    existing_note = ""
+    if existing_keys:
+        sample_existing = ", ".join(sorted(list(existing_keys))[:60])
+        existing_note = f"Skip terms already in this list: {sample_existing}.\n"
+
+    sci_note = SCIENTIFIC_GLOSSARY_NOTE if SCIENTIFIC_MODE else ""
+    prompt = (
+        f"Extract up to {max_new} most important proper nouns, character names, place names, "
+        f"and key domain-specific terms from the book excerpt below, and provide their consistent "
+        f"translation into {target_lang_name}.\n"
+        f"{sci_note}"
+        f"{existing_note}"
+        "STRICTLY SKIP chapter titles, section headings, book series titles, common everyday words (e.g. Mother, Nature, Greeks), chapter numbers, and page numbers. "
+        "Include ONLY proper names (people, places, institutions) and specialized domain terms, verifying exact spelling in the target language.\n"
+        'Return ONLY a valid JSON object mapping "Original Term": "Translated Term", with no extra text.\n\n'
+        + sample_text[:10000]
+    )
+
+    payload = {
+        "model": model_id,
+        "messages": [
+            {"role": "system", "content": "You are a literary terminology extractor. Return only valid JSON."},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+    }
+
+    extracted: dict[str, str] = {}
+    forbidden_keys = {"id", "output", "input", "original", "translation", "text"}
+    try:
+        is_local_api = api_url.lower().startswith("http://")
+        content = safe_chat_completion(
+            api_url,
+            api_key,
+            payload,
+            idle_timeout=180 if is_local_api else CLOUD_STREAM_IDLE_TIMEOUT,
+            total_timeout=420 if is_local_api else 150,
+            max_retries=2,
+            retry_delays=[5, 12],
+            apply_controls=True,
+            apply_temperature=False,
+        ).strip()
+        if True:
+
+            idx_list = content.find("[")
+            idx_dict = content.find("{")
+            candidates = [i for i in (idx_list, idx_dict) if i != -1]
+
+            if candidates:
+                start_idx = min(candidates)
+                parsed, _ = json.JSONDecoder().raw_decode(content[start_idx:])
+
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict):
+                            orig = str(item.get("id") or item.get("original") or "").strip()
+                            trans = str(item.get("output") or item.get("translation") or "").strip()
+                            if len(orig) >= 2 and trans and len(orig) <= 80:
+                                extracted[orig] = trans
+
+                elif isinstance(parsed, dict) and "id" in parsed and "output" in parsed:
+                    orig = str(parsed["id"]).strip()
+                    trans = str(parsed["output"]).strip()
+                    if len(orig) >= 2 and trans and len(orig) <= 80:
+                        extracted[orig] = trans
+
+                elif isinstance(parsed, dict):
+                    for k, v in parsed.items():
+                        k_str = str(k).strip()
+                        v_str = str(v).strip()
+                        if k_str.lower() in forbidden_keys:
+                            continue
+                        if len(k_str) >= 2 and v_str and len(k_str) <= 80:
+                            extracted[k_str] = v_str
+    except Exception as e:
+        print(f"[!] Ostrzeżenie ekstraktora glosariusza: {e}")
+
+    return extracted
+
+
+def scan_book_for_glossary(
+    pdf_path: str,
+    glossary_path: str,
+    target_lang_name: str,
+    api_url: str,
+    api_key: str,
+    model_id: str,
+    fallback_api_url: str = "",
+    fallback_api_key: str = "",
+    fallback_model_id: str = "",
+    expert_chain: list[dict] | None = None,
+) -> dict[str, str]:
+    existing = load_glossary_dict(glossary_path)
+    parts = []
+
+    if pdf_path.lower().endswith(".epub"):
+        front_txt, back_txt = extract_epub_sample_text(pdf_path)
+        if front_txt:
+            parts.append("=== FRONT MATTER / TOC ===\n" + front_txt[:6000])
+        if back_txt:
+            parts.append("=== BOOK END / INDEX ===\n" + back_txt[:6000])
+    else:
+        try:
+            reader = PdfReader(pdf_path)
+        except Exception as e:
+            print(f"[!] Błąd otwierania PDF do skanu glosariusza: {e}")
+            return existing
+
+        total = len(reader.pages)
+        front_pages = []
+        for p_idx in range(min(20, total)):
+            txt = (reader.pages[p_idx].extract_text() or "").strip()
+            if txt:
+                front_pages.append(txt)
+
+        back_index_pages = []
+        if total > 20:
+            for p_idx in range(max(20, total - 20), total):
+                txt = (reader.pages[p_idx].extract_text() or "").strip()
+                if txt and is_index_text(txt):
+                    back_index_pages.append(txt)
+
+        if front_pages:
+            parts.append("=== FRONT MATTER / TOC ===\n" + "\n\n".join(front_pages)[:6000])
+        if back_index_pages:
+            print(f"📖 Wykryto strony Indeksu ({len(back_index_pages)} str.) — używam ich do budowy glosariusza.")
+            parts.append("=== BOOK INDEX ===\n" + "\n\n".join(back_index_pages)[:6000])
+
+    sample = "\n\n".join(parts)
+    if not sample.strip():
+        print("[!] Brak tekstu do przeskanowania.")
+        return existing
+
+    candidates = list(expert_chain) if expert_chain else []
+    if not candidates:
+        candidates.append({"model_id": model_id, "api_url": api_url, "api_key": api_key})
+        if fallback_api_url and fallback_model_id:
+            candidates.append({"model_id": fallback_model_id, "api_url": fallback_api_url, "api_key": fallback_api_key or "local"})
+
+    new_terms: dict[str, str] = {}
+    for eng in candidates:
+        if _is_google_translate_engine(eng) or not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", "")):
+            continue
+        print(f"🔍 Analiza pojęć przez {eng['model_id']}...")
+        new_terms = _call_llm_extract_terms(
+            sample, target_lang_name, eng["api_url"], eng["api_key"], eng["model_id"],
+            existing_keys=set(existing.keys()), max_new=45,
+        )
+        if new_terms:
+            break
+
+    added = 0
+    existing_lower = {k.lower() for k in existing.keys()}
+    for k, v in new_terms.items():
+        if k.lower() not in existing_lower:
+            existing[k] = v
+            existing_lower.add(k.lower())
+            added += 1
+
+    if existing:
+        save_glossary_dict(glossary_path, existing)
+        print(f"✅ Glosariusz zaktualizowany: dodano {added} nowych pojęć (łącznie: {len(existing)}).")
+        print(f"   Plik: {glossary_path}")
+    else:
+        print("⚠️ Nie udało się wykryć pojęć (serwer AI nie odpowiedział lub tekst nie zawiera nazw własnych). Pusty plik nie został zapisany.")
+    return existing
+
+
+def auto_update_glossary_from_text(
+    accumulated_text: str,
+    glossary_path: str,
+    target_lang_name: str,
+    expert_chain: list[dict],
+):
+    existing = load_glossary_dict(glossary_path)
+    new_terms: dict[str, str] = {}
+    for eng in expert_chain:
+        if _is_google_translate_engine(eng) or not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", "")):
+            continue
+        new_terms = _call_llm_extract_terms(
+            accumulated_text, target_lang_name, eng["api_url"], eng["api_key"], eng["model_id"],
+            existing_keys=set(existing.keys()), max_new=15,
+        )
+        if new_terms:
+            break
+    if not new_terms:
+        return
+
+    added = 0
+    existing_lower = {k.lower() for k in existing.keys()}
+    for k, v in new_terms.items():
+        if k.lower() not in existing_lower:
+            existing[k] = v
+            existing_lower.add(k.lower())
+            added += 1
+
+    if added > 0:
+        save_glossary_dict(glossary_path, existing)
+        print(f"📖 Auto-aktualizacja glosariusza: dopisano {added} nowych pojęć (łącznie: {len(existing)}).")
+
+
+# ============================================================
+# FUNKCJE POWIADOMIEŃ E-MAIL (SMTP_SSL 465 + FALLBACK BEZ ZAŁĄCZNIKÓW)
+# ============================================================
+def _send_via_smtp(smtp_server: str, sender_email: str, sender_password: str, msg: EmailMessage) -> tuple[bool, str]:
+    context = ssl.create_default_context()
+    try:
+        with smtplib.SMTP_SSL(smtp_server, 465, local_hostname="localhost", context=context, timeout=120) as server:
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+        return True, ""
+    except Exception as e_ssl:
+        print(f"[!] Port 465 (SSL) nie powiódł się ({e_ssl}). Próbuję port 587 (STARTTLS)...")
+
+    try:
+        with smtplib.SMTP(smtp_server, 587, local_hostname="localhost", timeout=120) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+        return True, ""
+    except Exception as e_tls:
+        return False, str(e_tls)
+
+
+def send_email_notification(subject: str, body: str, attachments: list[str] | None = None):
+    sender_email = os.environ.get("EMAIL_USER", "").strip()
+    sender_password = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
+
+    if not sender_email or not sender_password:
+        print("[!] Ostrzeżenie: Brak EMAIL_USER lub EMAIL_PASS w zmiennych środowiskowych. Pomijam wysyłkę e-mail.")
+        return
+
+    smtp_server = "smtp.gmail.com"
+    max_total_bytes = 18 * 1024 * 1024
+
+    attached_files = []
+    skipped_files = []
+    total_attached_bytes = 0
+    files_to_attach = []
+
+    if attachments:
+        for file_path in attachments:
+            if not file_path or not os.path.exists(file_path):
+                continue
+            file_size = os.path.getsize(file_path)
+            size_mb = file_size / (1024 * 1024)
+            file_name = os.path.basename(file_path)
+
+            if total_attached_bytes + file_size <= max_total_bytes:
+                files_to_attach.append((file_path, file_name, size_mb))
+                attached_files.append(f"{file_name} ({size_mb:.2f} MB)")
+                total_attached_bytes += file_size
+            else:
+                skipped_files.append(f"{file_name} ({size_mb:.2f} MB — przekracza limit załączników Gmaila)")
+
+    final_body = body
+    if attached_files:
+        final_body += "\n\n📎 Załączone pliki (kopia zapasowa):\n- " + "\n- ".join(attached_files)
+    if skipped_files:
+        final_body += "\n\n⚠️ Pominięte załączniki (zbyt duży rozmiar):\n- " + "\n- ".join(skipped_files)
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender_email
+    msg["To"] = sender_email
+    msg.set_content(final_body, subtype="plain", charset="utf-8")
+
+    for file_path, file_name, _ in files_to_attach:
+        mime_type, _ = mimetypes.guess_type(file_path)
+        if mime_type:
+            maintype, subtype = mime_type.split("/", 1)
+        elif file_name.lower().endswith(".epub"):
+            maintype, subtype = "application", "epub+zip"
+        else:
+            maintype, subtype = "application", "octet-stream"
+
+        try:
+            with open(file_path, "rb") as f:
+                msg.add_attachment(f.read(), maintype=maintype, subtype=subtype, filename=file_name)
+        except Exception as e:
+            print(f"[!] Nie udało się dodać załącznika {file_name}: {e}")
+
+    ok, err = _send_via_smtp(smtp_server, sender_email, sender_password, msg)
+    if ok:
+        if attached_files:
+            print(f"✅ Powiadomienie e-mail wysłane (załączniki: {len(attached_files)}).")
+        else:
+            print("✅ Powiadomienie e-mail wysłane.")
+        return
+
+    if files_to_attach:
+        print(f"[!] Wysyłka z załącznikami nie powiodła się ({err}). Próbuję wysłać samo powiadomienie tekstowe...")
+        msg_plain = EmailMessage()
+        msg_plain["Subject"] = subject
+        msg_plain["From"] = sender_email
+        msg_plain["To"] = sender_email
+        msg_plain.set_content(
+            body + "\n\n⚠️ Uwaga: Połączenie z załącznikami zostało zerwane (sprawdź VPN lub osłonę poczty w antywirusie). Pliki czekają lokalnie na dysku.",
+            subtype="plain",
+            charset="utf-8",
+        )
+        ok_plain, err_plain = _send_via_smtp(smtp_server, sender_email, sender_password, msg_plain)
+        if ok_plain:
+            print("✅ Powiadomienie e-mail wysłane (bez załączników).")
+            return
+        err = err_plain
+
+    print(f"[!] BŁĄD: Nie udało się wysłać e-maila. Powód: {err}")
+    print("    💡 Wskazówka: Jeśli używasz VPN (np. Surfshark) lub antywirusa z osłoną poczty, sprawdź czy nie blokuje portów 465/587.")
+
+
+def custom_excepthook(exc_type, exc_value, exc_traceback):
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_traceback)
+        return
+
+    error_message = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+    print(f"\n[!] KRYTYCZNY BŁĄD: {exc_type.__name__}")
+    print(error_message)
+
+    send_email_notification(
+        subject=f"❌ AWARIA skryptu: {exc_type.__name__}",
+        body=f"Skrypt tłumaczący zatrzymał się z powodu błędu.\n\nSzczegóły:\n{error_message}",
+    )
+    sys.__excepthook__(exc_type, exc_value, exc_traceback)
+
+
+sys.excepthook = custom_excepthook
+
+
+# ============================================================
+# FUNKCJE PRZETWARZANIA PDF, PLAN B (FALLBACK) I INDEKS
+# ============================================================
+def is_index_text(text: str) -> bool:
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 5:
+        return False
+
+    has_index_header = any(
+        re.fullmatch(r"(index|indeks|skorowidz|register|indice|индекс|указатель)", ln.lower())
+        for ln in lines[:10]
+    )
+    lines_with_page_refs = sum(
+        1 for ln in lines
+        if re.search(r",\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?:,\s*\d{1,4})*\s*$", ln)
+    )
+    ratio = lines_with_page_refs / len(lines)
+    return has_index_header or ratio >= 0.35
+
+
+_TOC_HEADER_RE = re.compile(
+    r"\b(table of contents|contents|spis treści|spis rozdziałów|inhalt|inhaltsverzeichnis|sommaire|"
+    r"table des matières|sumário|índice|indice|содержание|оглавление|obsah|cuprins|"
+    r"tartalomjegyzék|içindekiler|зміст|目录|目次|목차)\b",
+    flags=re.IGNORECASE,
+)
+_INDEX_TOC_ALIAS_RE = re.compile(
+    r"^(?:indeks|index|indice|índice|indeks\s+treści|spis\s+rozdziałów)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _strip_running_header_digits(line: str) -> str:
+    s = re.sub(r"^\s*\d{1,4}\s*[-–—|]?\s*", "", (line or "").strip())
+    s = re.sub(r"\s*[-–—|]?\s*\d{1,4}\s*$", "", s).strip()
+    return s
+
+
+def detect_running_headers(pdf_path: str) -> set[str]:
+    """Wykrywa powtarzające się żywe paginy (np. '2 - Autor', '5- TYTUŁ') z górnych/dolnych linii PDF."""
+    try:
+        reader = PdfReader(pdf_path)
+    except Exception:
+        return set()
+    total = len(reader.pages)
+    if total < 3:
+        return set()
+    max_scan = min(40, total)
+    counts: Counter = Counter()
+    for p_idx in range(1, max_scan):
+        lines = [ln.strip() for ln in (reader.pages[p_idx].extract_text() or "").splitlines() if ln.strip()]
+        if not lines:
+            continue
+        edge_lines = [lines[0]] if len(lines) == 1 else [lines[0], lines[-1]]
+        seen_on_page: set[str] = set()
+        for ln in edge_lines:
+            if len(ln) > 120:
+                continue
+            rem = _strip_running_header_digits(ln)
+            norm = _normalize_text(rem)
+            if 4 <= len(norm) <= 90 and norm not in seen_on_page:
+                seen_on_page.add(norm)
+                counts[norm] += 1
+    min_occ = 2 if max_scan <= 15 else 3
+    return {norm for norm, c in counts.items() if c >= min_occ}
+
+
+def _is_toc_entry_line(line: str, max_page: int = 2500, allow_single_space: bool = False) -> bool:
+    """Rozpoznaje wiersz Spisu treści kończący się numerem strony (kropki, wielokrotne spacje lub pojedyncza spacja)."""
+    ln = (line or "").strip()
+    if len(ln) < 4 or len(ln) > 150:
+        return False
+    low = ln.lower()
+    if low.startswith(("copyright", "prawa autorskie", "©")):
+        return False
+    if re.search(r"(?:[\.\s\-–—]{2,}|(?:pag|str|p|s)\.\s*)(\d{1,4})\s*$", ln, flags=re.IGNORECASE):
+        m_num = re.search(r"(\d{1,4})\s*$", ln)
+        if m_num:
+            num = int(m_num.group(1))
+            if 1 <= num <= max(max_page + 50, 999) and not (1900 <= num <= 2099 and max_page < 1500):
+                return True
+    if allow_single_space:
+        m_sp = re.match(r"^(.+?\S)\s+(\d{1,4})\s*$", ln)
+        if m_sp:
+            head, num_s = m_sp.group(1).strip(), m_sp.group(2)
+            if len(head) >= 3 and re.search(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\u0400-\u04FF\u4e00-\u9fff]", head):
+                if not re.search(r"[.!?]\s*$", head):
+                    num = int(num_s)
+                    if 1 <= num <= max(max_page + 50, 999) and not (1900 <= num <= 2099 and max_page < 1500):
+                        return True
+    return False
+
+
+def detect_printed_toc_pages(
+    pdf_path: str,
+    running_headers: set[str] | None = None,
+    toc_titles: list[str] | None = None,
+) -> set[int]:
+    """Zwraca zbiór 1-bazowych numerów stron będących czystym drukowanym Spisem treści (początek i koniec książki)."""
+    try:
+        reader = PdfReader(pdf_path)
+    except Exception:
+        return set()
+    total = len(reader.pages)
+    if total < 2:
+        return set()
+    rh = running_headers or set()
+    norm_titles = [_normalize_text(t) for t in (toc_titles or []) if len(_normalize_text(t)) >= 4]
+    pure_toc_pages: set[int] = set()
+
+    def _scan_range(indices: list[int]):
+        toc_active = False
+        for p_idx in indices:
+            lines = [ln.strip() for ln in (reader.pages[p_idx].extract_text() or "").splitlines() if ln.strip()]
+            if not lines:
+                continue
+            full_txt = "\n".join(lines)
+            page_ref_cnt = 0
+            title_match_cnt = 0
+            numbered_cnt = 0
+            non_toc_prose_chars = 0
+            has_toc_kw = bool(_TOC_HEADER_RE.search(full_txt)) or any(
+                _INDEX_TOC_ALIAS_RE.fullmatch(ln.strip(" .:;-–—")) for ln in lines[:5]
+            )
+
+            for ln in lines:
+                rem_norm = _normalize_text(_strip_running_header_digits(ln))
+                if rem_norm in rh or ln.isdigit():
+                    continue
+                if _TOC_HEADER_RE.fullmatch(ln.strip(" .:;-–—")):
+                    continue
+                if _is_toc_entry_line(ln, max_page=total, allow_single_space=(has_toc_kw or toc_active)):
+                    page_ref_cnt += 1
+                elif norm_titles and len(ln) <= 120 and any(_heading_match_score(rem_norm, nt, nt) >= 0.72 for nt in norm_titles):
+                    title_match_cnt += 1
+                elif re.match(r"^\d{1,3}\s*[-–—.]\s+\S+", ln) and len(ln) <= 95:
+                    numbered_cnt += 1
+                elif len(ln) > 25:
+                    non_toc_prose_chars += len(ln)
+
+            strong_toc_cnt = page_ref_cnt + title_match_cnt
+            total_toc_cnt = strong_toc_cnt + (numbered_cnt if (has_toc_kw or toc_active) else 0)
+
+            alpha_idx_lines = sum(1 for ln in lines if re.search(r",\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?:,\s*\d{1,4})+\s*$", ln))
+            is_real_alpha_index = alpha_idx_lines >= 4 and title_match_cnt < 3
+            is_toc_candidate = (not is_real_alpha_index) and (
+                (has_toc_kw and total_toc_cnt >= 3)
+                or (toc_active and total_toc_cnt >= 3)
+                or (not toc_active and strong_toc_cnt >= 5)
+            )
+            if is_toc_candidate:
+                toc_active = True
+                if non_toc_prose_chars < 220:
+                    pure_toc_pages.add(p_idx + 1)
+            elif toc_active:
+                break
+
+    front_indices = list(range(min(30, total)))
+    _scan_range(front_indices)
+    if total > 30:
+        back_start = max(30, total - 15)
+        _scan_range(list(range(back_start, total)))
+
+    return pure_toc_pages
+
+
+def extract_pages_raw_text(
+    pdf_path: str,
+    start_page_1based: int,
+    end_page_1based: int,
+    skip_pages: set[int] | None = None,
+    running_headers: set[str] | None = None,
+) -> str:
+    try:
+        reader = PdfReader(pdf_path)
+        pages_text = []
+        skip_s = skip_pages or set()
+        rh = running_headers or set()
+        for p_num in range(start_page_1based, end_page_1based + 1):
+            if p_num in skip_s:
+                continue
+            p_idx = p_num - 1
+            if 0 <= p_idx < len(reader.pages):
+                raw_p = reader.pages[p_idx].extract_text() or ""
+                if rh and raw_p:
+                    p_lines = raw_p.splitlines()
+                    if p_lines and _normalize_text(_strip_running_header_digits(p_lines[0])) in rh:
+                        p_lines = p_lines[1:]
+                    if p_lines and _normalize_text(_strip_running_header_digits(p_lines[-1])) in rh:
+                        p_lines = p_lines[:-1]
+                    raw_p = "\n".join(p_lines)
+                pages_text.append(raw_p)
+        return "\n\n".join(pages_text).strip()
+    except Exception:
+        return ""
+
+
+def extract_pdf_markdown_docling(
+    chunk_pdf_path: str,
+    doctranslate_exe: str,
+    running_headers: set[str] | None = None,
+) -> str:
+    """Konwertuje paczkę PDF do czystego Markdownu przez Doclinga z cache na dysku."""
+    if not chunk_pdf_path or not os.path.exists(chunk_pdf_path):
+        return ""
+
+    cache_md = chunk_pdf_path + (".docling_sci_cache.md" if SCIENTIFIC_MODE else ".docling_cache.md")
+    md_out = ""
+
+    if os.path.exists(cache_md) and os.path.getsize(cache_md) > 0:
+        try:
+            with open(cache_md, "r", encoding="utf-8") as f:
+                md_out = f.read().strip()
+            if md_out:
+                print("  ⚡ Docling cache: wczytano gotowy Markdown bez ponownego skanowania.")
+        except Exception:
+            md_out = ""
+
+    if not md_out:
+        env_python = os.path.join(os.path.dirname(doctranslate_exe), "python.exe")
+        py_exe = env_python if os.path.exists(env_python) else sys.executable
+        out_md = chunk_pdf_path + ".docling_tmp.md"
+        if SCIENTIFIC_MODE:
+            code = (
+                "import sys; from docling.document_converter import DocumentConverter; "
+                "conv = None\n"
+                "try:\n"
+                "    from docling.document_converter import PdfFormatOption\n"
+                "    from docling.datamodel.base_models import InputFormat\n"
+                "    from docling.datamodel.pipeline_options import PdfPipelineOptions\n"
+                "    opts = PdfPipelineOptions()\n"
+                "    opts.do_formula_enrichment = True\n"
+                "    conv = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})\n"
+                "except Exception:\n"
+                "    conv = DocumentConverter()\n"
+                "res = conv.convert(sys.argv[1])\n"
+                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())"
+            )
+        else:
+            code = (
+                "import sys; from docling.document_converter import DocumentConverter; "
+                "res = DocumentConverter().convert(sys.argv[1]); "
+                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())"
+            )
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        try:
+            subprocess.run(
+                [py_exe, "-c", code, chunk_pdf_path, out_md],
+                check=True,
+                timeout=600,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation_flags,
+            )
+            if os.path.exists(out_md):
+                with open(out_md, "r", encoding="utf-8") as f:
+                    md_out = f.read().strip()
+                if md_out:
+                    try:
+                        with open(cache_md, "w", encoding="utf-8") as fc:
+                            fc.write(md_out)
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"  [!] Docling (Markdown) nie powiódł się ({e}) — wracam do pypdf.")
+        finally:
+            if os.path.exists(out_md):
+                try:
+                    os.remove(out_md)
+                except Exception:
+                    pass
+
+    if running_headers and md_out:
+        kept_lines = []
+        for ln in md_out.splitlines():
+            stripped = re.sub(r"^#+\s*", "", ln).strip()
+            if stripped and len(stripped) <= 120:
+                rem_norm = _normalize_text(_strip_running_header_digits(stripped))
+                if rem_norm in running_headers and re.match(r"^\d{1,4}\s*[-–—]|[-–—]\s*\d{1,4}$", stripped):
+                    continue
+            kept_lines.append(ln)
+        md_out = "\n".join(kept_lines).strip()
+    return md_out
+
+def _escape_standalone_ordinals(md_text: str) -> str:
+    """Chroni pojedyncze liczebniki (np. '4. Książka...') przed zamianą na listę <ol> startującą od '1.'."""
+    if not md_text:
+        return md_text
+    lines = md_text.splitlines()
+    out_lines: list[str] = []
+    prev_list_num: int | None = None
+    for line in lines:
+        m = re.match(r"^(\s*)(\d+)\.(\s+.*)$", line)
+        if m:
+            indent, num_str, rest = m.group(1), m.group(2), m.group(3)
+            num = int(num_str)
+            if num == 1 or (prev_list_num is not None and num == prev_list_num + 1):
+                out_lines.append(line)
+                prev_list_num = num
+            else:
+                out_lines.append(f"{indent}{num_str}\\.{rest}")
+                prev_list_num = None
+        else:
+            out_lines.append(line)
+            if line.strip():
+                prev_list_num = None
+    return "\n".join(out_lines)
+
+def translate_chunk_fallback_llm(
+    pdf_path: str,
+    start_page_1based: int,
+    end_page_1based: int,
+    target_lang: str,
+    target_lang_name: str,
+    api_url: str,
+    api_key: str,
+    model_id: str,
+    out_html_path: str,
+    extra_prompt: str = "",
+    last_error_out: list[str] | None = None,
+    use_google_free: bool = False,
+    chunk_pdf_path: str = "",
+    doctranslate_exe: str = "",
+    skip_pages: set[int] | None = None,
+    running_headers: set[str] | None = None,
+) -> bool:
+    raw_text = ""
+    if use_google_free and chunk_pdf_path:
+        print("  📄 Docling: analiza układu i nagłówków przed Google Translate...")
+        raw_text = extract_pdf_markdown_docling(chunk_pdf_path, doctranslate_exe, running_headers=running_headers)
+    if not raw_text:
+        raw_text = extract_pages_raw_text(
+            pdf_path, start_page_1based, end_page_1based,
+            skip_pages=skip_pages, running_headers=running_headers,
+        )
+    if not raw_text:
+        if last_error_out is not None:
+            last_error_out.append("empty raw text")
+        return False
+
+    is_index = is_index_text(raw_text)
+    translated_text = ""
+
+    if use_google_free:
+        print("  🌐 Tłumaczenie paczki PDF przez Google Translate...")
+        try:
+            # Ochrona znaczników obrazów Doclinga przed translatorem
+            protected_md = re.sub(r"<!--\s*image\s*-->", "[[IMG:DOCLING_SLOT]]", raw_text, flags=re.IGNORECASE)
+            translated_text = translate_text_google_free(protected_md, target_lang)
+            translated_text = translated_text.replace("[[IMG:DOCLING_SLOT]]", "\n\n<!-- image -->\n\n")
+        except Exception as e:
+            print(f"  ✗ Błąd Google Translate: {e}")
+            if last_error_out is not None:
+                last_error_out.append(str(e))
+            return False
+    else:
+        extra_suffix = f" {extra_prompt}" if extra_prompt else ""
+
+        if is_index:
+            print("  ℹ️ Plan B wykrył Indeks — tłumaczenie pojęć jako osobne akapity do wyszukiwania w czytniku...")
+            system_msg = (
+                f"You are a professional book translator into {target_lang_name}. "
+                "You are translating a book Index (list of terms with page numbers). "
+                "Translate every term naturally into the target language, keep the original page numbers next to each term, "
+                f"and put EVERY SINGLE index entry on its own separate line. Do not merge entries. Return only the translated list.{extra_suffix}"
+            )
+            user_msg = f"Translate this book index into {target_lang_name} (one entry per line):\n\n{raw_text}"
+        else:
+            print("  ℹ️ Plan B — tłumaczenie trudnego układu (kolumny/ćwiczenia) bezpośrednio przez LLM...")
+            sci_suffix = f" {SCIENTIFIC_DRAFT_PROMPT}" if SCIENTIFIC_MODE else ""
+            system_msg = (
+                f"You are a professional book translator into {target_lang_name}. "
+                "Translate the following text accurately, preserving headings, lists, and exercises in clean Markdown. "
+                f"Return ONLY the translated text, with no extra commentary.{sci_suffix}{extra_suffix}"
+            )
+            user_msg = f"Translate the following book pages into {target_lang_name}:\n\n{raw_text}"
+
+        payload = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": user_msg},
+            ],
+            "temperature": 0.3,
+        }
+
+        try:
+            is_local_fb = api_url.lower().startswith("http://")
+            translated_text = safe_chat_completion(
+                api_url,
+                api_key,
+                payload,
+                idle_timeout=300 if is_local_fb else max(75, CLOUD_STREAM_IDLE_TIMEOUT),
+                total_timeout=900 if is_local_fb else 480,
+                max_retries=3,
+                retry_delays=[8, 18, 35],
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+        except Exception as e:
+            print(f"  ✗ Plan B — błąd API LLM: {e}")
+            if last_error_out is not None:
+                last_error_out.append(str(e))
+            return False
+
+    if translated_text and '"output"' in translated_text:
+        translated_text = _unwrap_llm_json_response(translated_text)
+    if not translated_text:
+        if last_error_out is not None:
+            last_error_out.append("empty response")
+        return False
+
+    if is_index:
+        note_html = (
+            '<div class="index-note">'
+            "ℹ️ <strong>Indeks — numery stron tylko w oryginale.</strong> "
+            "Każde pojęcie zostało umieszczone w osobnym akapicie, aby ułatwić kliknięcie i wyszukanie słowa kluczowego w czytniku."
+            "</div>\n"
+        )
+        entry_paragraphs = []
+        for line in translated_text.splitlines():
+            clean_ln = line.strip().lstrip("-•* ")
+            if not clean_ln:
+                continue
+            entry_paragraphs.append(f'<p class="index-entry">{html_lib.escape(clean_ln)}</p>')
+        body_html = note_html + "\n".join(entry_paragraphs)
+    else:
+        body_html = _normalize_dialogue_lists_html(_markdown_to_html(translated_text))
+
+    full_chunk_html = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>"
+    try:
+        with open(out_html_path, "w", encoding="utf-8") as f:
+            f.write(full_chunk_html)
+        return True
+    except Exception as e:
+        print(f"  ✗ Plan B — błąd zapisu pliku HTML: {e}")
+        if last_error_out is not None:
+            last_error_out.append(str(e))
+        return False
+
+
+def extract_chunk_scene_break_ratios(
+    pdf_path: str,
+    start_page_1based: int,
+    end_page_1based: int,
+    pdf_reader: PdfReader | None = None,
+) -> list[float]:
+    if not PRESERVE_SCENE_BREAKS:
+        return []
+
+    try:
+        reader = pdf_reader if pdf_reader is not None else PdfReader(pdf_path)
+    except Exception:
+        return []
+
+    all_gaps = []
+    gap_positions = []
+    total_lines = 0
+
+    for p_num in range(start_page_1based, end_page_1based + 1):
+        p_idx = p_num - 1
+        if p_idx < 0 or p_idx >= len(reader.pages):
+            continue
+        page = reader.pages[p_idx]
+        page_height = float(page.mediabox.height)
+        line_ys: list[float] = []
+
+        def visitor(text, cm, tm, font_dict, font_size):
+            if text and len(text.strip()) >= 3:
+                y = float(tm[5])
+                if not line_ys or abs(line_ys[-1] - y) > 3.0:
+                    line_ys.append(y)
+
+        try:
+            page.extract_text(visitor_text=visitor)
+        except Exception:
+            continue
+
+        line_ys.sort(reverse=True)
+        for i in range(len(line_ys) - 1):
+            gap = line_ys[i] - line_ys[i + 1]
+            if 2.0 < gap < page_height * 0.35:
+                all_gaps.append(gap)
+                gap_positions.append((total_lines + i, gap))
+        total_lines += len(line_ys)
+
+    if not all_gaps or total_lines < 3:
+        return []
+
+    sorted_gaps = sorted(all_gaps)
+    median_gap = sorted_gaps[len(sorted_gaps) // 2]
+    threshold = max(18.0, median_gap * 2.2)
+
+    ratios = []
+    for idx_pos, gap in gap_positions:
+        if gap >= threshold:
+            ratios.append((idx_pos + 1) / total_lines)
+    return ratios
+
+
+def inject_scene_breaks(html_str: str, break_ratios: list[float]) -> str:
+    if not PRESERVE_SCENE_BREAKS or not break_ratios:
+        return html_str
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    if soup.find("div", class_="index-note"):
+        return html_str
+
+    paragraphs = [p for p in soup.find_all("p") if len(p.get_text(strip=True)) > 0]
+    if len(paragraphs) < 3:
+        return html_str
+
+    inserted_indices = set()
+    for ratio in break_ratios:
+        target_idx = int(round(ratio * len(paragraphs))) - 1
+        target_idx = max(0, min(target_idx, len(paragraphs) - 2))
+        if target_idx in inserted_indices:
+            continue
+        inserted_indices.add(target_idx)
+
+        spacer = soup.new_tag("div", attrs={"class": "scene-break"})
+        spacer.string = "\u00a0"
+        paragraphs[target_idx].insert_after(spacer)
+
+    return str(soup)
+
+
+def has_repetition_loop(html_path: str) -> tuple[bool, str]:
+    try:
+        with open(html_path, "r", encoding="utf-8", errors="ignore") as f:
+            text = BeautifulSoup(f.read(), "html.parser").get_text(" ", strip=True)
+    except Exception:
+        return False, ""
+
+    cleaned_for_loop = re.sub(r"[._\-=*~•·]{3,}", " ", text)
+
+    if re.search(r"([a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ\u0400-\u04FF\u4e00-\u9fff]{2,12})\1{4,}", cleaned_for_loop):
+        return True, "zacięcie na powtarzającym się fragmencie wyrazu"
+
+    sentences = [s.strip() for s in re.split(r"[.!?。！？]\s*", cleaned_for_loop) if len(s.strip()) > 30]
+    counts = Counter(sentences)
+    if counts and counts.most_common(1)[0][1] >= 3:
+        return True, "zapętlenie tego samego zdania/akapitu"
+
+    return False, ""
+
+
+_COPYRIGHT_LINE_RE = re.compile(
+    r"^(?:copyright|prawa\s+autorskie|©)\s*(?:©|\(c\)|[\x00\uf6d9])?\s*[^\n]{2,60}?(?:\b(?:19|20)\d{2}\b)?\s*\d{0,4}\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_running_header_element(
+    text: str,
+    page_range: tuple[int, int],
+    header_refs: list[str],
+    protected_headings: list[str],
+) -> bool:
+    t = re.sub(r"[\x00\uf6d9]+", " ", (text or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t or len(t) > 110:
+        return False
+    p_start, p_end = page_range
+    if p_start <= 0:
+        return False
+    if re.search(r"(?:str|pag|p|s)\.\s*\d{1,4}\s*$", t, flags=re.IGNORECASE):
+        return False
+    norm_t = _normalize_text(t)
+    for ph in protected_headings:
+        if ph and _heading_match_score(norm_t, ph, ph) >= 0.65:
+            return False
+
+    # 1. Samodzielna żywa stopka/pagina (np. "Copyright © Scott Baker 2000", "Prawa autorskie © Scott Baker 2000 96")
+    norm_no_pg = _normalize_text(re.sub(r"(?:^\s*\d{1,4}\s+|\s+\d{1,4}\s*$)", "", t))
+    if _COPYRIGHT_LINE_RE.fullmatch(t) and len(t) <= 85:
+        for ref in header_refs:
+            if not ref:
+                continue
+            ref_toks = {w for w in ref.split() if len(w) >= 3 and w not in ("copyright", "prawa", "autorskie")}
+            t_toks = set(norm_no_pg.split())
+            if ref_toks and len(ref_toks & t_toks) >= min(2, len(ref_toks)):
+                return True
+    for ref in header_refs:
+        if not ref or len(ref) < 6:
+            continue
+        if norm_t == ref or norm_no_pg == ref or difflib.SequenceMatcher(None, norm_no_pg, ref).ratio() >= 0.82:
+            return True
+
+    # 2. Pagina z numerem strony (z myślnikiem LUB ze spacją)
+    m_lead = re.match(r"^(\d{1,4})\s*[-–—]\s*(.+)$", t)
+    m_trail = re.match(r"^(.+?)\s*[-–—]\s*(\d{1,4})$", t) if not m_lead else None
+    if not m_lead and not m_trail:
+        m_trail = re.match(r"^(.+?)\s+(\d{1,4})$", t)
+    if m_lead:
+        num_str, tail = m_lead.group(1), m_lead.group(2).strip()
+    elif m_trail:
+        tail, num_str = m_trail.group(1).strip(), m_trail.group(2)
+    else:
+        return False
+
+    if num_str.startswith("0"):
+        return False
+    pg_num = int(num_str)
+    if not (max(1, p_start - 1) <= pg_num <= p_end + 1):
+        return False
+    if len(tail) < 3 or len(tail) > 95:
+        return False
+
+    norm_tail = _normalize_text(tail)
+    tail_tokens = set(norm_tail.split())
+    for ref in header_refs:
+        if not ref:
+            continue
+        if difflib.SequenceMatcher(None, norm_tail, ref).ratio() >= 0.48:
+            return True
+        ref_tokens = set(ref.split())
+        if tail_tokens and ref_tokens and (len(tail_tokens & ref_tokens) / max(1, min(len(tail_tokens), len(ref_tokens)))) >= 0.50:
+            return True
+    return False
+
+
+def _strip_inline_running_headers_from_soup(soup: BeautifulSoup, header_refs: list[str]) -> None:
+    """Usuwa sklejone z tekstem prefiksy/sufiksy żywych pagin typu 'Copyright © Scott Baker 200086Często...'."""
+    if not soup or not header_refs:
+        return
+    from bs4 import NavigableString
+
+    inline_pats: list[re.Pattern] = []
+    for ref in header_refs:
+        toks = [w for w in (ref or "").split() if len(w) >= 2]
+        if len(toks) < 2:
+            continue
+        if toks[0].lower() == "copyright":
+            rest = r"[\s©\(c\)\x00\uf6d9\.,-]*".join(re.escape(w) for w in toks[1:])
+            pat = re.compile(
+                rf"(?:copyright|prawa\s+autorskie)\s*(?:©|\(c\)|[\x00\uf6d9])?\s*{rest}(?:\s*\d{{1,4}})?\s*",
+                flags=re.IGNORECASE,
+            )
+            inline_pats.append(pat)
+
+    if not inline_pats:
+        return
+
+    skip_parents = {"script", "style", "pre", "code", "svg", "math"}
+    for node in list(soup.find_all(string=True)):
+        if not isinstance(node, NavigableString):
+            continue
+        if any((p.name or "").lower() in skip_parents for p in node.parents):
+            continue
+        raw = str(node)
+        if not raw or ("copyright" not in raw.lower() and "prawa autorskie" not in raw.lower()):
+            continue
+        fixed = raw
+        for pat in inline_pats:
+            fixed = pat.sub(" ", fixed)
+        fixed = re.sub(r"[\x00\uf6d9]+", "", fixed)
+        if fixed != raw:
+            node.replace_with(re.sub(r" {2,}", " ", fixed))
+_ACX_WM_INLINE_RE = re.compile(
+    r"(?:^|\n|\s)\s*(?:jogin\w*\s+)?AQUARIUS\s+CODEX\s+PRO(?:\s+H[YI][GB]R[I1]D[\sA-Z]{0,30}TRANSLATOR)?\b",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_aquarius_artifacts_html(html_str: str) -> str:
+    """Usuwa z paczek ślady poprzedniego eksportu Aquarius Codex Pro (stary kolofon, OCR znaku wodnego)."""
+    if not html_str:
+        return html_str
+    low_all = html_str.lower()
+    if not any(k in low_all for k in ("aquarius", "jogin", "colophon-box", "non-commercial source-available")):
+        return html_str
+
+    from bs4 import NavigableString
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    changed = False
+
+    for aside in list(soup.find_all("aside", class_="colophon-box")):
+        aside.decompose()
+        changed = True
+
+    for tag in list(soup.find_all(["p", "div", "h1", "h2", "h3", "h4", "li"])):
+        if tag.parent is None or tag.find("img"):
+            continue
+        txt = re.sub(r"\s+", " ", tag.get_text(" ", strip=True)).strip()
+        if not txt:
+            continue
+        low = txt.lower()
+        is_colophon = (
+            "non-commercial source-available license" in low
+            or "contact@aquariuscodex.com" in low
+            or "dev.jogin87@gmail.com" in low
+            or ("aquariuscodex.com" in low and "ko-fi.com/jogin87" in low)
+            or ("aquarius codex pro" in low and "hybrid" in low and "translator" in low)
+        )
+        is_wm_line = (
+            len(txt) <= 130
+            and (
+                re.fullmatch(r"jogin\w*", low)
+                or ("aquarius" in low and ("codex" in low or "translator" in low))
+                or ("codex pro" in low and "translator" in low)
+            )
+        )
+        if is_colophon or is_wm_line:
+            tag.decompose()
+            changed = True
+
+    for node in list(soup.find_all(string=True)):
+        if not isinstance(node, NavigableString):
+            continue
+        raw = str(node)
+        if "aquarius" not in raw.lower():
+            continue
+        fixed = _ACX_WM_INLINE_RE.sub(" ", raw)
+        if fixed != raw:
+            node.replace_with(fixed)
+            changed = True
+
+    return str(soup) if changed else html_str
+
+
+def _normalize_dialogue_lists_html(html_str: str) -> str:
+    """Zamienia dialogi zamienione przez Docling/Markdown na listy <ul><li> w czyste akapity <p>— ...</p>."""
+    if not html_str or "<ul" not in html_str.lower():
+        return html_str
+    soup = BeautifulSoup(html_str, "html.parser")
+    changed = False
+    for ul in list(soup.find_all("ul")):
+        lis = ul.find_all("li", recursive=False)
+        if not lis or ul.find("a"):
+            continue
+        dialogue_like = 0
+        for li in lis:
+            txt_li = li.get_text(" ", strip=True)
+            if not txt_li:
+                continue
+            ends_sent = bool(re.search(r'[.!?…"”»:]\s*$', txt_li))
+            has_dash = bool(re.match(r"^[—–\-]", txt_li)) or (" — " in txt_li) or (" – " in txt_li)
+            if (len(txt_li) >= 18 and ends_sent) or (len(txt_li) >= 12 and has_dash):
+                dialogue_like += 1
+        if dialogue_like / len(lis) >= 0.65:
+            for li in lis:
+                txt_li = li.get_text(" ", strip=True).lstrip("-–—• ")
+                if not txt_li:
+                    continue
+                p_new = soup.new_tag("p")
+                p_new.string = f"— {txt_li}"
+                ul.insert_before(p_new)
+            ul.decompose()
+            changed = True
+    return str(soup) if changed else html_str
+
+
+def _normalize_dialogue_lists_file(html_path: str) -> bool:
+    """Normalizuje listy dialogowe <ul><li> w pliku HTML paczki (np. po DocuTranslate) przed Korektą AI."""
+    if not html_path or not os.path.exists(html_path):
+        return False
+    try:
+        with open(html_path, "r", encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+        fixed = _normalize_dialogue_lists_html(raw)
+        if fixed != raw:
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(fixed)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _extract_json_outputs_robust(block: str) -> list[str]:
+    """
+    Pancerny ekstraktor pól "output" z wycieków JSON DocuTranslate.
+    Obsługuje poprawne tablice/obiekty JSON ORAZ uszkodzony JSON z niezescapowanymi cudzysłowami
+    wewnątrz treści (np. "output": "On powiedział "cześć"") i surowymi nowymi liniami — bez utraty ani znaku.
+    """
+    if not block or '"output"' not in block:
+        return []
+
+    def _unescape_val(raw_s: str) -> str:
+        try:
+            return json.loads(f'"{raw_s}"')
+        except Exception:
+            s = raw_s.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
+            s = s.replace('\\"', '"').replace("\\\\", "\\")
+            return s
+
+    out_items: list[str] = []
+    safe_block = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', block)
+
+    # 1. Próba sekwencyjnego raw_decode na blokach JSON [...] i {...}
+    pos = 0
+    all_decoded_ok = True
+    while pos < len(safe_block):
+        m_next = re.search(r'\[\s*\{|\{\s*"(?:id|output|input|index|text)"', safe_block[pos:])
+        if not m_next:
+            break
+        st = pos + m_next.start()
+        try:
+            obj, end_rel = json.JSONDecoder().raw_decode(safe_block[st:])
+            items_seq = obj if isinstance(obj, list) else ([obj] if isinstance(obj, dict) else [])
+            for item in items_seq:
+                if isinstance(item, dict) and "output" in item:
+                    out_items.append(str(item["output"]))
+            pos = st + max(1, end_rel)
+        except Exception:
+            all_decoded_ok = False
+            break
+
+    # 2. Jeśli któryś blok był uszkodzony (np. niezescapowany cudzysłów w środku), użyj boundary-aware parsera
+    if not all_decoded_ok or not out_items:
+        boundary_matches = re.findall(
+            r'"output"\s*:\s*"(.*?)"(?=\s*(?:,\s*"(?:id|input|text|index|chunk|key|source|original)"\s*:|\}\s*(?:,|\]|\s*$)|$))',
+            safe_block,
+            flags=re.DOTALL,
+        )
+        recovered = [_unescape_val(m) for m in boundary_matches if m is not None]
+        if not recovered:
+            strict_matches = re.findall(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', safe_block, flags=re.DOTALL)
+            recovered = [_unescape_val(m) for m in strict_matches]
+        if sum(len(x) for x in recovered) > sum(len(x) for x in out_items):
+            out_items = recovered
+
+    return out_items
+
+
+def _unwrap_llm_json_response(text: str) -> str:
+    """Rozpakowuje odpowiedź LLM, jeśli model mimo zakazu owinął tekst/HTML w JSON typu {"output": "..."} lub [{"output": "..."}]."""
+    if not text or '"output"' not in text:
+        return text
+    s = text.strip()
+    if s.startswith("{") or s.startswith("["):
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
+                return parsed["output"].strip()
+            if isinstance(parsed, list):
+                parts = [str(it["output"]) for it in parsed if isinstance(it, dict) and isinstance(it.get("output"), str)]
+                if parts:
+                    return "\n\n".join(parts).strip()
+        except Exception:
+            pass
+    parts = _extract_json_outputs_robust(s)
+    if parts:
+        # Podmień tylko jeśli odpowiedź jest faktycznie zdominowana przez opakowanie JSON
+        non_json_prefix = re.split(r'\[\s*\{|\{\s*"(?:id|output)', s, maxsplit=1)[0].strip()
+        if len(non_json_prefix) < 40:
+            return "\n\n".join(parts).strip()
+    return text
+
+
+def _replace_image_placeholders_with_slots(soup: BeautifulSoup) -> None:
+    """Zamienia pozostałości tekstu 'image' / 'image image' (w <p>, <div>, po <br> oraz gołe węzły) na sloty zdjęć."""
+    from bs4 import NavigableString
+
+    if not soup.body:
+        return
+
+    # 1. Samodzielne bloki <p>/<div>/<span> zawierające wyłącznie słowo 'image' (1 lub więcej razy)
+    for tag in list(soup.body.find_all(["p", "div", "span"])):
+        if tag.parent is None or tag.find(["img", "svg", "math"]) or str(tag.get("id") or "").startswith("toc-anchor-"):
+            continue
+        cls = tag.get("class") or []
+        if "docling-image-slot" in cls:
+            continue
+        txt = tag.get_text(" ", strip=True)
+        if txt and re.fullmatch(r"(?:image\s*)+", txt, flags=re.IGNORECASE):
+            cnt = len(re.findall(r"\bimage\b", txt, flags=re.IGNORECASE))
+            for _ in range(max(1, cnt)):
+                tag.insert_before(soup.new_tag("div", attrs={"class": "docling-image-slot"}))
+            tag.decompose()
+
+    # 2. Gołe węzły tekstowe w <body> lub wewnątrz tagów z linią 'image' (np. po <br> lub obok podpisu)
+    for node in list(soup.body.find_all(string=True)):
+        if not isinstance(node, NavigableString) or node.parent is None:
+            continue
+        if (node.parent.name or "").lower() in ("script", "style", "pre", "code", "svg", "math"):
+            continue
+        raw = str(node)
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if re.fullmatch(r"(?:image\s*)+", stripped, flags=re.IGNORECASE):
+            cnt = len(re.findall(r"\bimage\b", stripped, flags=re.IGNORECASE))
+            parent = node.parent
+            if parent.name in ("body", "section", "article", "main"):
+                for _ in range(max(1, cnt)):
+                    node.insert_before(soup.new_tag("div", attrs={"class": "docling-image-slot"}))
+                node.extract()
+            else:
+                node.extract()
+                for _ in range(max(1, cnt)):
+                    parent.insert_after(soup.new_tag("div", attrs={"class": "docling-image-slot"}))
+        elif re.search(r"(?:^|\n)\s*(?:image\s*)+(?:\n|$)", raw, flags=re.IGNORECASE):
+            lines = raw.splitlines()
+            kept = [ln for ln in lines if not re.fullmatch(r"\s*(?:image\s*)+\s*", ln, flags=re.IGNORECASE)]
+            removed_slots = len(lines) - len(kept)
+            if removed_slots > 0:
+                new_txt = "\n".join(kept).strip()
+                parent = node.parent
+                if new_txt:
+                    node.replace_with(new_txt)
+                else:
+                    node.extract()
+                target_anchor = parent if parent.name not in ("body", "section", "article", "main") else None
+                if target_anchor is not None:
+                    for _ in range(removed_slots):
+                        target_anchor.insert_after(soup.new_tag("div", attrs={"class": "docling-image-slot"}))
+
+
+def clean_and_convert_chunk(
+    raw_html_text: str,
+    page_range: tuple[int, int] = (0, 0),
+    header_refs: list[str] | None = None,
+    protected_headings: list[str] | None = None,
+) -> str:
+    soup = BeautifulSoup(raw_html_text, "html.parser")
+    body_text = soup.body.get_text() if soup.body else raw_html_text
+
+    if '"output":' in body_text:
+        preserved_imgs = [str(img) for img in soup.find_all("img")]
+
+        # 1. Tryb in-place dla pojedynczych tagów z JSON (zachowuje prefix ORAZ suffix spoza JSON!)
+        if soup.body:
+            replaced_any = False
+            for tag in list(soup.body.find_all(["p", "pre", "div", "code"])):
+                if tag.parent is None:
+                    continue
+                t_txt = tag.get_text()
+                if '"output":' not in t_txt:
+                    continue
+                if tag.name == "div" and any(
+                    ch.name in ("p", "h1", "h2", "h3", "h4", "li") and '"output":' not in ch.get_text()
+                    for ch in tag.find_all(["p", "h1", "h2", "h3", "h4", "li"])
+                ):
+                    continue
+                parts_in = _extract_json_outputs_robust(t_txt)
+                if parts_in:
+                    m_first = re.search(r'\[\s*\{|\{\s*"(?:id|output|input|index|text)"', t_txt)
+                    prefix_plain = t_txt[:m_first.start()].strip() if m_first else ""
+                    last_arr = t_txt.rfind("}]")
+                    last_obj = t_txt.rfind("}")
+                    if last_arr != -1 and last_arr + 1 >= last_obj:
+                        suffix_plain = t_txt[last_arr + 2:].strip()
+                    elif last_obj != -1:
+                        suffix_plain = t_txt[last_obj + 1:].strip()
+                    else:
+                        suffix_plain = ""
+                    md_seg_parts = (
+                        ([prefix_plain] if len(prefix_plain) >= 3 else [])
+                        + parts_in
+                        + ([suffix_plain] if len(suffix_plain) >= 3 and '"output":' not in suffix_plain else [])
+                    )
+                    md_seg = "\n\n".join(md_seg_parts).replace("```", "")
+                    md_seg = re.sub(
+                        r"<!--\s*image\s*-->",
+                        '\n\n<div class="docling-image-slot"></div>\n\n',
+                        md_seg,
+                        flags=re.IGNORECASE,
+                    )
+                    md_seg = re.sub(r"\n{3,}", "\n\n", md_seg).strip()
+                    frag = BeautifulSoup(_markdown_to_html(md_seg), "html.parser")
+                    tag.replace_with(frag)
+                    replaced_any = True
+            if replaced_any:
+                body_text = soup.body.get_text()
+
+        # 2. Bezpieczny fallback dla JSON-a rozbitego na sąsiednie tagi — NIE kasuje zwykłych akapitów!
+        if '"output":' in body_text and soup.body:
+            children = list(soup.body.children)
+            new_body_parts: list[str] = []
+            json_buf: list[str] = []
+            in_json_run = False
+
+            def _flush_json_buf():
+                if not json_buf:
+                    return
+                joined = "\n".join(json_buf)
+                extracted = _extract_json_outputs_robust(joined)
+                if extracted:
+                    md_j = "\n\n".join(extracted).replace("```", "")
+                    md_j = re.sub(
+                        r"<!--\s*image\s*-->",
+                        '\n\n<div class="docling-image-slot"></div>\n\n',
+                        md_j,
+                        flags=re.IGNORECASE,
+                    )
+                    new_body_parts.append(_markdown_to_html(re.sub(r"\n{3,}", "\n\n", md_j).strip()))
+                else:
+                    new_body_parts.append(f"<p>{html_lib.escape(joined)}</p>")
+                json_buf.clear()
+
+            for ch in children:
+                ch_str = str(ch)
+                ch_txt = ch.get_text(" ", strip=True) if hasattr(ch, "get_text") else str(ch).strip()
+                if not ch_txt:
+                    if not in_json_run:
+                        new_body_parts.append(ch_str)
+                    continue
+                looks_json = (
+                    '"output":' in ch_txt
+                    or '"input":' in ch_txt
+                    or bool(re.match(r'^\s*(?:\[\s*\{|\{\s*"|"\s*:\s*"|\}\s*,?\s*\]?$)', ch_txt))
+                )
+                if looks_json:
+                    in_json_run = True
+                    json_buf.append(ch_txt)
+                    if ch_txt.rstrip().endswith(("}]", "}")):
+                        _flush_json_buf()
+                        in_json_run = False
+                elif in_json_run:
+                    json_buf.append(ch_txt)
+                    if ch_txt.rstrip().endswith(("}]", "}")):
+                        _flush_json_buf()
+                        in_json_run = False
+                else:
+                    new_body_parts.append(ch_str)
+            _flush_json_buf()
+
+            rebuilt = "\n".join(new_body_parts)
+            if preserved_imgs and "docling-image-slot" in rebuilt:
+                for p_img in preserved_imgs:
+                    rebuilt = rebuilt.replace('<div class="docling-image-slot"></div>', p_img, 1)
+            soup = BeautifulSoup(f"<html><body>{rebuilt}</body></html>", "html.parser")
+
+    if soup.body:
+        _replace_image_placeholders_with_slots(soup)
+        for p_tag in list(soup.body.find_all("p")):
+            if p_tag.parent is None:
+                continue
+            txt_p = p_tag.get_text(strip=True)
+            if (
+                txt_p.isdigit()
+                or re.fullmatch(r"[\[\(]?\s*strona_\d+_(?:img_\d+|schemat)\.png[^\]\)]*[\]\)]?", txt_p, flags=re.IGNORECASE)
+            ):
+                p_tag.decompose()
+        if header_refs and page_range[0] > 0:
+            prot = protected_headings or []
+            for tag in list(soup.body.find_all(["p", "h1", "h2", "h3", "h4"])):
+                if tag.find("img"):
+                    continue
+                if _is_running_header_element(tag.get_text(" ", strip=True), page_range, header_refs, prot):
+                    tag.decompose()
+            _strip_inline_running_headers_from_soup(soup.body, header_refs)
+        for ul in list(soup.body.find_all("ul")):
+            lis = ul.find_all("li", recursive=False)
+            if not lis or ul.find("a"):
+                continue
+            dialogue_like = sum(
+                1 for li in lis
+                if len(li.get_text(" ", strip=True)) >= 25
+                and re.search(r'[.!?…"”»]\s*$', li.get_text(" ", strip=True))
+            )
+            if dialogue_like / len(lis) >= 0.70:
+                for li in lis:
+                    p_new = soup.new_tag("p")
+                    txt_li = li.get_text(" ", strip=True).lstrip("-–—• ")
+                    p_new.string = f"— {txt_li}"
+                    ul.insert_before(p_new)
+                ul.decompose()
+        body_html = soup.body.decode_contents()
+        body_html = re.sub(
+            r"<!--\s*image\s*-->",
+            '<div class="docling-image-slot"></div>',
+            body_html,
+            flags=re.IGNORECASE,
+        )
+        return clean_spurious_latex_quotes(strip_aquarius_artifacts_html(body_html))
+
+    return clean_spurious_latex_quotes(strip_aquarius_artifacts_html(raw_html_text))
+
+
+def extract_pdf_images(pdf_path, target_dir, min_size=45) -> tuple[int, dict[int, list[str]]]:
+    import hashlib
+    from PIL import Image
+
+    os.makedirs(target_dir, exist_ok=True)
+    reader = PdfReader(pdf_path)
+    pdf_doc = pdfium.PdfDocument(pdf_path)
+    saved_count = 0
+    page_images_map: dict[int, list[str]] = {}
+    img_hash_occurrences: dict[str, list[tuple[int, str, int, int]]] = {}
+
+    meta = reader.metadata or {}
+    is_acx_pdf = (
+        bool(meta.get("/ACX_ID"))
+        or "aquarius codex" in str(meta.get("/Creator") or "").lower()
+        or "aquarius codex" in str(meta.get("/Producer") or "").lower()
+    )
+
+    for page_idx, page in enumerate(reader.pages):
+        page_num = page_idx + 1
+        img_counter = 0
+
+        try:
+            images = list(page.images)
+        except Exception:
+            images = []
+
+        for img_file in images:
+            try:
+                pil_img = img_file.image
+                if pil_img is None:
+                    continue
+                w, h = pil_img.size
+                if w < min_size and h < min_size:
+                    continue
+                if w / max(1, h) > 15 or h / max(1, w) > 15:
+                    continue
+
+                if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+                    rgba = pil_img.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    rgb_img = bg
+                else:
+                    rgb_img = pil_img.convert("RGB")
+
+                sig_bytes = rgb_img.convert("L").resize((32, 32)).tobytes() + f"|{w}x{h}".encode("ascii")
+                img_sig = hashlib.md5(sig_bytes).hexdigest()
+
+                img_counter += 1
+                filename = f"strona_{page_num:03d}_img_{img_counter}.png"
+                out_path = os.path.join(target_dir, filename)
+                rgb_img.save(out_path, format="PNG")
+                saved_count += 1
+                page_images_map.setdefault(page_num, []).append(filename)
+                img_hash_occurrences.setdefault(img_sig, []).append((page_num, filename, w, h))
+            except Exception:
+                continue
+
+        if img_counter == 0:
+            txt_len = len((page.extract_text() or "").strip())
+            try:
+                contents = page.get_contents()
+                stream_len = len(contents.get_data()) if contents else 0
+            except Exception:
+                stream_len = 0
+
+            if txt_len < 150 and stream_len > 2500:
+                try:
+                    schemat_name = f"strona_{page_num:03d}_schemat.png"
+                    bitmap = pdf_doc[page_idx].render(scale=200 / 72)
+                    bitmap.to_pil().save(os.path.join(target_dir, schemat_name), format="PNG")
+                    saved_count += 1
+                    page_images_map.setdefault(page_num, []).append(schemat_name)
+                except Exception:
+                    pass
+
+    pdf_doc.close()
+
+    # Odfiltruj powtarzające się duże znaki wodne / logotypy (np. logo Aquarius na co 10. stronie)
+    min_repeat = 2 if is_acx_pdf else 3
+    removed_wm = 0
+    for occs in img_hash_occurrences.values():
+        distinct_pages = {p for p, _, _, _ in occs}
+        max_dim = max(occs[0][2], occs[0][3])
+        if len(distinct_pages) >= min_repeat and max_dim >= 220:
+            for p_num, fname, _, _ in occs:
+                if p_num in page_images_map and fname in page_images_map[p_num]:
+                    page_images_map[p_num].remove(fname)
+                    if not page_images_map[p_num]:
+                        del page_images_map[p_num]
+                f_full = os.path.join(target_dir, fname)
+                if os.path.exists(f_full):
+                    try:
+                        os.remove(f_full)
+                    except OSError:
+                        pass
+                saved_count = max(0, saved_count - 1)
+                removed_wm += 1
+
+    if removed_wm:
+        print(f"🛡️ Odfiltrowano powtarzający się znak wodny / logo ({removed_wm} szt.) — nie trafi jako grafika do treści.")
+
+    return saved_count, page_images_map
+
+
+def _compute_image_sig(img_path: str) -> tuple[int, int, tuple[float, ...], float] | None:
+    """Oblicza podpis wizualny: full dHash + center dHash + siatka jasności 16x16 (do korelacji z przesunięciem ±1 px) + proporcje."""
+    if not img_path or not os.path.isfile(img_path):
+        return None
+    try:
+        from PIL import Image
+
+        def _dh(pil_g):
+            px = pil_g.resize((9, 8), Image.Resampling.BILINEAR).tobytes()
+            bits = 0
+            for row in range(8):
+                off = row * 9
+                for col in range(8):
+                    bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+            return bits
+
+        with Image.open(img_path) as im:
+            w, h = im.size
+            aspect = w / max(1.0, float(h))
+            gray = im.convert("L")
+            full_h = _dh(gray)
+            mx, my = int(w * 0.10), int(h * 0.10)
+            cropped = gray.crop((mx, my, max(mx + 4, w - mx), max(my + 4, h - my)))
+            center_h = _dh(cropped)
+            grid16 = tuple(float(v) for v in cropped.resize((16, 16), Image.Resampling.BILINEAR).tobytes())
+            return (full_h, center_h, grid16, aspect)
+    except Exception:
+        return None
+
+
+def _shift_tolerant_corr16(g1: tuple[float, ...], g2: tuple[float, ...]) -> float:
+    """Korelacja Pearsona na oknie 14x14 z tolerancją przesunięcia ±1 px (wyłapuje lekko przycięte kopie tej samej fotki)."""
+    if len(g1) != 256 or len(g2) != 256:
+        return 0.0
+    a_vals = [g1[r * 16 + c] for r in range(1, 15) for c in range(1, 15)]
+    am = sum(a_vals) / len(a_vals)
+    a0 = [v - am for v in a_vals]
+    an = math.sqrt(sum(v * v for v in a0))
+    if an < 1e-6:
+        return 0.0
+
+    best_corr = -1.0
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            b_vals = [g2[(r + dy) * 16 + (c + dx)] for r in range(1, 15) for c in range(1, 15)]
+            bm = sum(b_vals) / len(b_vals)
+            b0 = [v - bm for v in b_vals]
+            bn = math.sqrt(sum(v * v for v in b0))
+            if bn < 1e-6:
+                continue
+            corr = sum(x * y for x, y in zip(a0, b0)) / (an * bn)
+            if corr > best_corr:
+                best_corr = corr
+    return best_corr
+
+
+def _is_duplicate_visual_sig(
+    sig: tuple[int, int, tuple[float, ...], float] | None,
+    seen_sigs: list[tuple[int, int, tuple[float, ...], float]],
+    max_dist: int = 12,
+) -> bool:
+    """Wykrywa identyczne oraz lekko przycięte/przesunięte kopie tego samego zdjęcia (bez usuwania różnych klatek ruchu)."""
+    if sig is None:
+        return False
+    fh, ch, g16, asp = sig
+    for pfh, pch, pg16, pasp in seen_sigs:
+        if (fh ^ pfh).bit_count() <= max_dist:
+            return True
+        asp_ratio = min(asp, pasp) / max(asp, pasp, 0.01)
+        if (ch ^ pch).bit_count() <= 10 and asp_ratio >= 0.72:
+            return True
+        if asp_ratio >= 0.72:
+            corr = _shift_tolerant_corr16(g16, pg16)
+            if corr >= 0.935 or (corr >= 0.905 and (ch ^ pch).bit_count() <= 18):
+                return True
+    return False
+
+
+_OCR_BANNER_LINE_RE = re.compile(r"^[A-Z0-9]{1,8}(?:\s+[A-Z0-9]{1,8}){0,2}$")
+_OCR_BANNER_KNOWN_FRAGMENTS = (
+    "WING CHUN", "VING CHUN", "ING CHUN", "WING CN", "WING CEN", "WING CIN",
+    "KUNG FU", "KUNG CLI", "NG FU", "GFU", "NGHU", "NGCHU", "AWFU", "WII", "HU",
+)
+_OCR_BANNER_KEEP_WORDS = {
+    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+    "KU", "CHI", "YIN", "YANG", "BLOKOWANIE", "PŁYNIĘCIE", "CZYTANIE", "KONTROLOWANIE", "PODSUMOWANIE",
+}
+
+
+def _clean_photo_ocr_noise(soup: BeautifulSoup) -> None:
+    """Usuwa jedno- i wieloliniowe śmieci OCR wyczytane z banerów na ścianach w tle zdjęć (np. 'WING CHUN / KUNG FU', 'WII / CHUN / AWFU / WING CEN')."""
+    for tag in list(soup.find_all("p")):
+        if tag.parent is None or tag.find(["img", "svg", "math"]) or str(tag.get("id") or "").startswith("toc-anchor-"):
+            continue
+        raw_txt = tag.get_text("\n", strip=True)
+        if not raw_txt or len(raw_txt) > 55:
+            continue
+        flat = re.sub(r"\s+", " ", raw_txt).strip()
+        flat_up = flat.upper()
+        if flat_up in _OCR_BANNER_KEEP_WORDS:
+            continue
+
+        lines = [ln.strip() for ln in raw_txt.splitlines() if ln.strip()]
+        all_upper_short = bool(lines) and len(lines) <= 5 and all(_OCR_BANNER_LINE_RE.fullmatch(ln) for ln in lines)
+        if not all_upper_short:
+            continue
+
+        has_known_junk = any(frag in flat_up for frag in _OCR_BANNER_KNOWN_FRAGMENTS) or flat_up in ("CHUN ANGEL", "CHUN", "ANGEL")
+        if has_known_junk:
+            tag.decompose()
+            continue
+
+        prev_el = tag.find_previous_sibling()
+        next_el = tag.find_next_sibling()
+        near_img = any(
+            el is not None and (el.name in ("figure", "img") or (hasattr(el, "find") and el.find("img")))
+            for el in (prev_el, next_el)
+        )
+        if near_img and len(flat) <= 28:
+            tag.decompose()
+
+
+def relocate_html_images(
+    html_str,
+    html_file_path,
+    images_dir,
+    rel_folder_name,
+    chunk_idx,
+    chunk_fallback_imgs,
+    pages_range_str,
+    page_range: tuple[int, int] = (0, 0),
+    global_seen_sigs: list | None = None,
+) -> str:
+    soup = BeautifulSoup(html_str, "html.parser")
+    html_dir = os.path.dirname(html_file_path)
+    fallback_queue = list(chunk_fallback_imgs)
+    used_files = set()
+    seen_sigs = global_seen_sigs if global_seen_sigs is not None else []
+
+    for slot in soup.find_all("div", class_="docling-image-slot"):
+        if fallback_queue:
+            matched_file = fallback_queue.pop(0)
+            used_files.add(matched_file)
+            new_img = soup.new_tag("img", src=f"{rel_folder_name}/{matched_file}")
+            slot.replace_with(new_img)
+        else:
+            slot.decompose()
+
+    for img_idx, img in enumerate(list(soup.find_all("img")), start=1):
+        src = img.get("src", "")
+        if not src:
+            continue
+
+        new_name = ""
+        if src.startswith(f"{rel_folder_name}/"):
+            new_name = src.split("/", 1)[1]
+            if new_name in fallback_queue:
+                fallback_queue.remove(new_name)
+        elif src.startswith("data:image/"):
+            if fallback_queue:
+                new_name = fallback_queue.pop(0)
+            else:
+                try:
+                    header, b64_data = src.split(",", 1)
+                    ext = header.split("/")[1].split(";")[0]
+                    image_bytes = base64.b64decode(b64_data)
+                    new_name = f"img_paczka_{chunk_idx:02d}_nr_{img_idx:02d}.{ext}"
+                    with open(os.path.join(images_dir, new_name), "wb") as f:
+                        f.write(image_bytes)
+                except Exception:
+                    pass
+        elif not src.startswith(("http://", "https://")):
+            if fallback_queue:
+                new_name = fallback_queue.pop(0)
+            else:
+                abs_src = os.path.normpath(os.path.join(html_dir, src))
+                if os.path.exists(abs_src):
+                    ext = os.path.splitext(abs_src)[1] or ".png"
+                    new_name = f"img_paczka_{chunk_idx:02d}_nr_{img_idx:02d}{ext}"
+                    shutil.copy2(abs_src, os.path.join(images_dir, new_name))
+
+        if new_name:
+            img_full = os.path.join(images_dir, new_name)
+            img_sig = _compute_image_sig(img_full) if FIX_DEDUPE else None
+            if FIX_DEDUPE and _is_duplicate_visual_sig(img_sig, seen_sigs):
+                parent_fig = img.find_parent("figure")
+                if parent_fig and len(parent_fig.find_all("img")) <= 1:
+                    parent_fig.decompose()
+                else:
+                    img.decompose()
+                continue
+            if img_sig is not None:
+                seen_sigs.append(img_sig)
+
+            used_files.add(new_name)
+            img["src"] = f"{rel_folder_name}/{new_name}"
+            img["class"] = "scaled-img"
+            for attr in ["width", "height", "style"]:
+                if attr in img.attrs:
+                    del img.attrs[attr]
+
+            parent_figure = img.find_parent("figure")
+            if not parent_figure:
+                parent_figure = soup.new_tag("figure")
+                img.wrap(parent_figure)
+
+            parent_figure["class"] = "image-zone"
+            for old_cap in parent_figure.find_all("figcaption"):
+                old_cap.decompose()
+
+            if SHOW_IMAGE_DEBUG_CAPTIONS:
+                m_page = re.search(r"strona_(\d+)", new_name)
+                p_info = f"p. {int(m_page.group(1))}" if m_page else f"pp. {pages_range_str}"
+                caption = soup.new_tag("figcaption")
+                caption.string = f"🖼️ [{new_name} | {p_info}]"
+                parent_figure.append(caption)
+
+    # Rozmieszczenie pozostałych zdjęć proporcjonalnie wg numeru strony (zamiast zrzutu na sam koniec paczki)
+    p_start, p_end = page_range
+    body_paras = [p for p in soup.find_all("p") if p.parent is not None and not p.find_parent("figure") and len(p.get_text(strip=True)) > 0]
+    for leftover_file in fallback_queue:
+        if leftover_file in used_files:
+            continue
+        left_full = os.path.join(images_dir, leftover_file)
+        left_sig = _compute_image_sig(left_full) if FIX_DEDUPE else None
+        if FIX_DEDUPE and _is_duplicate_visual_sig(left_sig, seen_sigs):
+            continue
+        if left_sig is not None:
+            seen_sigs.append(left_sig)
+
+        zone = soup.new_tag("figure", attrs={"class": "image-zone"})
+        new_img = soup.new_tag("img", src=f"{rel_folder_name}/{leftover_file}", attrs={"class": "scaled-img"})
+        zone.append(new_img)
+
+        m_page = re.search(r"strona_(\d+)", leftover_file)
+        if SHOW_IMAGE_DEBUG_CAPTIONS:
+            p_info = f"p. {int(m_page.group(1))}" if m_page else f"chunk {chunk_idx:02d}"
+            cap = soup.new_tag("figcaption")
+            cap.string = f"🖼️ [{leftover_file} | {p_info}]"
+            zone.append(cap)
+
+        inserted = False
+        if m_page and p_start > 0 and p_end >= p_start and len(body_paras) >= 3:
+            img_pg = int(m_page.group(1))
+            if p_start <= img_pg <= p_end:
+                ratio = (img_pg - p_start + 0.85) / max(1.0, float(p_end - p_start + 1))
+                t_idx = max(0, min(len(body_paras) - 1, int(round(ratio * (len(body_paras) - 1)))))
+                # Jeśli w pobliżu jest krótki akapit podpisu (np. 'Si-Fu Baker...', 'Mistrz Yang...'), przypnij zdjęcie tuż przed nim
+                for cand_i in range(max(0, t_idx - 2), min(len(body_paras), t_idx + 3)):
+                    ct = body_paras[cand_i].get_text(" ", strip=True)
+                    if 12 <= len(ct) <= 115 and not ct.endswith("?") and re.match(
+                        r"^(?:Si-?Fu|Sifu|Mistrz|Master|Grandmaster|Rys\.|Fig\.|Diagram|Schemat|Meridian|Punkty|\d+\)\s+)",
+                        ct,
+                        flags=re.IGNORECASE,
+                    ):
+                        body_paras[cand_i].insert_before(zone)
+                        inserted = True
+                        break
+                if not inserted:
+                    body_paras[t_idx].insert_after(zone)
+                    inserted = True
+        if not inserted:
+            soup.append(zone)
+
+    _clean_photo_ocr_noise(soup)
+    return str(soup)
+
+
+_NON_VISION_ENGINES: set[tuple[str, str]] = set()
+_TEXT_ONLY_MODEL_HINTS = (
+    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3",
+    "command-a", "command-r", "gpt-oss", "qwen3-coder", "codestral",
+)
+_CAPTION_PREFIX_RE = re.compile(
+    r"^(?:si-?fu|sifu|mistrz|master|grandmaster|rys\.?|ryc\.?|fig\.?|figure|fot\.?|foto|"
+    r"zdj[ęe]cie|ilustracja|obraz|diagram|schemat|tabela|table|meridian|punkty|mapa|"
+    r"abb\.?|bild|photo|image|pic\.?|\d+\s*[\.\)]\s+)",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_likely_vision_engine(eng: dict) -> bool:
+    if not eng or _is_google_translate_engine(eng):
+        return False
+    u = (eng.get("api_url") or "").strip().rstrip("/").lower()
+    m = (eng.get("model_id") or "").strip().lower()
+    k = (eng.get("api_key") or "").strip()
+    if not u or not m or not _has_valid_api_key(u, k, m):
+        return False
+    if (u, m) in _NON_VISION_ENGINES:
+        return False
+    if any(h in m for h in _TEXT_ONLY_MODEL_HINTS):
+        return False
+    return True
+
+
+def build_vision_engine_chain(
+    ai_mode: str,
+    local_engine: dict | None,
+    expert_chain: list[dict],
+    cloud_slots: list[dict],
+    proofread_chain: list[dict],
+) -> list[dict]:
+    """
+    Dobiera łańcuch Vision AI zależnie od trybu:
+      • Local:  tylko lokalny model Vision (np. Gemma 4 w LM Studio)
+      • Hybrid: najpierw lokalny Vision (Gemma 4 — 0 kosztów), zapasowo chmura Vision (Gemini/Mistral/OpenRouter...)
+      • Cloud:  chmurowe silniki Vision z kaskady (pomija Google Translate i modele czysto tekstowe jak DeepSeek)
+    """
+    raw: list[dict] = []
+    if ai_mode == "local":
+        if local_engine:
+            raw.append(local_engine)
+        for e in proofread_chain or []:
+            if (e.get("api_url") or "").lower().startswith("http://"):
+                raw.append(e)
+    elif ai_mode == "hybrid":
+        if local_engine:
+            raw.append(local_engine)
+        for chain in (proofread_chain, expert_chain, cloud_slots):
+            for e in chain or []:
+                if (e.get("api_url") or "").lower().startswith("http://"):
+                    raw.append(e)
+        for chain in (expert_chain, cloud_slots, proofread_chain):
+            for e in chain or []:
+                if not (e.get("api_url") or "").lower().startswith("http://"):
+                    raw.append(e)
+    else:
+        for chain in (cloud_slots, expert_chain, proofread_chain):
+            for e in chain or []:
+                if not (e.get("api_url") or "").lower().startswith("http://"):
+                    raw.append(e)
+
+    return [e for e in _dedupe_engines(raw) if _is_likely_vision_engine(e)]
+
+
+def _figure_has_original_caption(fig_tag) -> bool:
+    """Wykrywa, czy ilustracja ma już oryginalny podpis autora (wewnątrz <figcaption> lub w sąsiednim krótkim <p>)."""
+    from bs4 import Tag
+
+    existing_fc = fig_tag.find("figcaption")
+    if existing_fc and existing_fc.get_text(" ", strip=True):
+        return True
+
+    def _next_meaningful(node, backward: bool = False):
+        cur = node.previous_sibling if backward else node.next_sibling
+        steps = 0
+        while cur is not None and steps < 5:
+            steps += 1
+            if isinstance(cur, Tag):
+                if cur.name in ("figure", "img", "h1", "h2", "h3", "h4"):
+                    return None
+                txt = cur.get_text(" ", strip=True)
+                if txt:
+                    return cur
+            cur = cur.previous_sibling if backward else cur.next_sibling
+        return None
+
+    for neigh in (_next_meaningful(fig_tag, backward=False), _next_meaningful(fig_tag, backward=True)):
+        if neigh is None or neigh.name != "p":
+            continue
+        txt = re.sub(r"\s+", " ", neigh.get_text(" ", strip=True)).strip()
+        if not txt or len(txt) < 6 or len(txt) > 145:
+            continue
+        if _CAPTION_PREFIX_RE.match(txt):
+            return True
+        words = txt.split()
+        # Krótki pojedynczy wiersz opisu tuż przy zdjęciu (bez dialogu i bez rozbudowanego akapitu narracji)
+        if len(txt) <= 88 and 2 <= len(words) <= 13 and not txt.startswith(("—", "–", "-", "„", '"')) and not txt.endswith("?"):
+            if txt.count(".") <= 1:
+                return True
+    return False
+
+
+def _extract_surrounding_context(fig_tag, max_chars: int = 260) -> str:
+    from bs4 import Tag
+
+    parts: list[str] = []
+    for backward in (True, False):
+        cur = fig_tag.previous_sibling if backward else fig_tag.next_sibling
+        steps = 0
+        while cur is not None and steps < 6:
+            steps += 1
+            if isinstance(cur, Tag):
+                txt = re.sub(r"\s+", " ", cur.get_text(" ", strip=True)).strip()
+                if len(txt) >= 25:
+                    parts.append(txt[: max_chars // 2])
+                    break
+            cur = cur.previous_sibling if backward else cur.next_sibling
+    return " | ".join(parts)[:max_chars]
+
+
+def _encode_image_for_vision(img_path: str, max_side: int = 768) -> tuple[str, int, int] | None:
+    """Skaluje obrazek do max 768 px JPEG (mały payload dla Vision AI) i zwraca (data_uri, orig_w, orig_h)."""
+    if not img_path or not os.path.isfile(img_path):
+        return None
+    try:
+        import io
+        from PIL import Image
+
+        with Image.open(img_path) as im:
+            ow, oh = im.size
+            if ow < 120 or oh < 120:
+                return ("", ow, oh)
+            rgb = im.convert("RGB")
+            rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=78)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            return (f"data:image/jpeg;base64,{b64}", ow, oh)
+    except Exception:
+        return None
+
+
+def _call_vision_caption_one(
+    data_uri: str,
+    book_title: str,
+    context_text: str,
+    target_lang_name: str,
+    vision_chain: list[dict],
+) -> tuple[str | None, str]:
+    """
+    Odpytuje kaskadę Vision AI o krótki podpis (lub NONE, jeśli na obrazku jest już tekst/schemat/dekoracja).
+    Zwraca (caption_or_empty_if_NONE_or_None_if_failed, used_model_name).
+    """
+    prompt = (
+        f"You are adding an optional short caption in {target_lang_name} for a book illustration.\n"
+        f"Book title: {book_title}\n"
+        + (f"Nearby book text (for context): {context_text}\n" if context_text else "")
+        + "STRICT RULES:\n"
+        "1. First inspect the image: if it ALREADY contains readable labels/captions/titles explaining it, "
+        "or is a text-heavy diagram/chart/table, decorative ornament, page border, or logo — reply EXACTLY: NONE\n"
+        "2. Otherwise, write ONE concise, natural caption (4 to 10 words max) in "
+        f"{target_lang_name}, with NO quotes, NO leading 'Figure 1:'/'Rys. 1:' numbering, and NO trailing explanation.\n"
+        "3. Do NOT guess specialized martial-arts stances, anatomical names, or proper names unless clearly supported by the nearby context — describe visually and neutrally."
+    )
+
+    for eng in vision_chain:
+        if not _is_likely_vision_engine(eng):
+            continue
+        u = eng["api_url"]
+        k = eng["api_key"]
+        m = eng["model_id"]
+        is_local = u.lower().startswith("http://")
+        payload = {
+            "model": m,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": data_uri}},
+                    ],
+                }
+            ],
+            "max_tokens": 60,
+            "temperature": 0.15,
+        }
+        try:
+            raw = safe_chat_completion(
+                u, k, payload,
+                idle_timeout=90 if is_local else 45,
+                total_timeout=180 if is_local else 90,
+                max_retries=1,
+                use_stream=False,
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+            raw = re.sub(r"<(?:think|thought)>.*?</(?:think|thought)>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
+            first_ln = raw.splitlines()[0].strip().strip('"\'«»„”*# ') if raw else ""
+            if not first_ln or first_ln.upper() == "NONE" or first_ln.upper().startswith("NONE "):
+                return "", m
+            if 3 <= len(first_ln) <= 130:
+                return first_ln, m
+            return "", m
+        except Exception as e:
+            low_e = str(e).lower()
+            if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "400", "422", "unsupported")):
+                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
+                print(f"  ℹ️ [Vision] Model '{m}' nie obsługuje obrazów — pomijam go w opisywaniu zdjęć.", flush=True)
+            elif is_local and ("refused" in low_e or "10061" in low_e or "failed to establish" in low_e):
+                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
+                print(f"  ℹ️ [Vision] Lokalny serwer ({m}) niedostępny — sprawdzam zapas Vision.", flush=True)
+            else:
+                print(f"  [!] [Vision] Błąd ({m}): {str(e)[:120]}", flush=True)
+            continue
+    return None, ""
+
+
+def generate_ai_image_captions_for_sections(
+    chunk_sections: list[str],
+    images_dir: str,
+    rel_folder_name: str,
+    book_title: str,
+    target_lang_name: str,
+    vision_chain: list[dict],
+    progress: dict,
+    progress_file: str,
+    allow_ai: bool = True,
+) -> tuple[list[str], int, int]:
+    """
+    Dodaje krótkie podpisy AI (<figcaption>) WYŁĄCZNIE pod ilustracjami bez oryginalnego podpisu
+    i bez napisów na samym obrazku. Oryginalne podpisy zostają nietknięte 1:1.
+    Wyniki są zapisywane w progress.json ('image_captions_cache').
+    """
+    if not AI_IMAGE_CAPTIONING or SHOW_IMAGE_DEBUG_CAPTIONS:
+        return chunk_sections, 0, 0
+
+    cap_cache: dict[str, str] = dict(progress.get("image_captions_cache") or {})
+    if not allow_ai and not cap_cache:
+        return chunk_sections, 0, 0
+    if allow_ai and not vision_chain and not cap_cache:
+        print("ℹ️ [AI Image Captioning] Brak aktywnego modelu Vision — pomijam generowanie podpisów.")
+        return chunk_sections, 0, 0
+
+    updated_sections: list[str] = []
+    added_cnt = 0
+    kept_orig_cnt = 0
+    cache_dirty = False
+    ai_calls = 0
+
+    if allow_ai and vision_chain:
+        v_desc = " → ".join(f"{e['name']}:{e['model_id']}" for e in vision_chain[:3])
+        print(f"🖼️ AI Image Captioning (Vision): aktywny [{v_desc}] (tylko zdjęcia bez oryginalnego podpisu)...")
+
+    for sec in chunk_sections:
+        if 'id="glossary-appendix"' in sec or 'class="colophon-box' in sec or "<figure" not in sec:
+            updated_sections.append(sec)
+            continue
+
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for fig in soup.find_all("figure", class_="image-zone"):
+            img = fig.find("img")
+            if not img:
+                continue
+            src = img.get("src", "")
+            if not src.startswith(f"{rel_folder_name}/"):
+                continue
+            img_name = src.split("/", 1)[1]
+
+            # 1. Ochrona oryginału 1:1: jeśli w sąsiedztwie jest już oryginalny podpis autora -> nie dopisujemy nic!
+            if _figure_has_original_caption(fig):
+                kept_orig_cnt += 1
+                continue
+
+            caption_txt = None
+            if img_name in cap_cache:
+                caption_txt = cap_cache[img_name]
+            elif allow_ai and vision_chain:
+                img_full = os.path.join(images_dir, img_name)
+                enc = _encode_image_for_vision(img_full)
+                if enc is None or not enc[0]:
+                    cap_cache[img_name] = ""
+                    cache_dirty = True
+                    continue
+                ctx = _extract_surrounding_context(fig)
+                res_cap, used_m = _call_vision_caption_one(enc[0], book_title, ctx, target_lang_name, vision_chain)
+                if res_cap is None:
+                    # Wszystkie silniki Vision odpadły — przerwij dalsze odpytywanie dla pozostałych grafik
+                    vision_chain = []
+                    continue
+                ai_calls += 1
+                cap_cache[img_name] = res_cap
+                cache_dirty = True
+                caption_txt = res_cap
+                if res_cap:
+                    print(f"  🖼️ [{used_m}] {img_name} → „{res_cap}”", flush=True)
+
+            if caption_txt:
+                cap_tag = soup.new_tag("figcaption", attrs={"class": "ai-caption"})
+                cap_tag.string = caption_txt
+                fig.append(cap_tag)
+                added_cnt += 1
+                changed = True
+
+        updated_sections.append(str(soup) if changed else sec)
+
+    if cache_dirty:
+        with _PROGRESS_LOCK:
+            progress["image_captions_cache"] = cap_cache
+        save_progress(progress_file, progress)
+
+    if added_cnt or kept_orig_cnt:
+        print(f"🖼️ Podpisy ilustracji: dodano AI={added_cnt} (nowych wywołań Vision: {ai_calls}) | zachowano oryginalnych 1:1={kept_orig_cnt}.")
+    return updated_sections, added_cnt, kept_orig_cnt
+
+
+# ============================================================
+# OBSŁUGA ZAKŁADEK (TOC), CZYSZCZENIE I SYNCHRONIZACJA NAGŁÓWKÓW
+# ============================================================
+def _clean_toc_title(title: str) -> str:
+    t = re.sub(r"[\.\s·•…_]{3,}\d{0,4}\s*$", "", str(title).strip())
+    t = re.sub(r"^\s*[-–—•·]\s+", "", t)
+    t = re.sub(r"\s{2,}", " ", t).strip()
+    t = re.sub(r"^(\d+(?:\.\d+)*)([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 \2", t)
+    return t or str(title).strip()
+
+
+def _normalize_text(text: str) -> str:
+    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(
+        r"(?<!\w)(?:[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]\s+){2,}[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?!\w)",
+        lambda m: m.group(0).replace(" ", ""),
+        cleaned,
+    )
+    return cleaned
+
+
+def extract_text_toc_via_llm(pdf_path: str, expert_chain: list[dict]) -> list[list]:
+    try:
+        doc = PdfReader(pdf_path)
+    except Exception:
+        return []
+
+    running_hdrs = detect_running_headers(pdf_path)
+
+    def _strip_page_rh(raw_page_txt: str) -> str:
+        if not running_hdrs or not raw_page_txt:
+            return raw_page_txt
+        p_lines = raw_page_txt.splitlines()
+        while p_lines and not p_lines[0].strip():
+            p_lines.pop(0)
+        while p_lines and not p_lines[-1].strip():
+            p_lines.pop()
+        if p_lines and _normalize_text(_strip_running_header_digits(p_lines[0])) in running_hdrs:
+            p_lines.pop(0)
+        if p_lines and _normalize_text(_strip_running_header_digits(p_lines[-1])) in running_hdrs:
+            p_lines.pop()
+        return "\n".join(p_lines)
+
+    max_scan = min(30, len(doc.pages))
+    toc_pages_text = []
+    toc_page_indices: set[int] = set()
+    toc_found = False
+
+    total_doc_p = len(doc.pages)
+    for p_idx in range(max_scan):
+        txt = _strip_page_rh(doc.pages[p_idx].extract_text() or "")
+        lower_txt = txt.lower()
+        has_kw_p = bool(re.search(r"\b(table of contents|contents|spis treści|inhalt|sommaire|sumário|índice|содержание)\b", lower_txt))
+        lines_with_nums = sum(
+            1 for ln in txt.splitlines()
+            if _is_toc_entry_line(ln, max_page=total_doc_p, allow_single_space=(toc_found or has_kw_p))
+        )
+        single_sp_nums = sum(
+            1 for ln in txt.splitlines()
+            if _is_toc_entry_line(ln, max_page=total_doc_p, allow_single_space=True)
+        )
+
+        if has_kw_p and (single_sp_nums >= 3 or not toc_found):
+            toc_found = True
+            toc_pages_text.append(f"--- PDF_PAGE {p_idx + 1} ---\n{txt}")
+            toc_page_indices.add(p_idx)
+        elif toc_found and lines_with_nums >= 3:
+            toc_pages_text.append(f"--- PDF_PAGE {p_idx + 1} ---\n{txt}")
+            toc_page_indices.add(p_idx)
+        elif toc_found and len(toc_pages_text) > 0:
+            break
+        elif not toc_found and (lines_with_nums >= 6 or single_sp_nums >= 10):
+            toc_found = True
+            toc_pages_text.append(f"--- PDF_PAGE {p_idx + 1} ---\n{txt}")
+            toc_page_indices.add(p_idx)
+
+    if not toc_pages_text:
+        return []
+
+    combined_toc_text = "\n\n".join(toc_pages_text)[:12000]
+    print(f"Znaleziono tekstowy spis treści ({len(toc_pages_text)} str.). Analiza przez LLM...")
+
+    prompt = (
+        "Below is the Table of Contents text extracted from a PDF book. "
+        "Extract ALL front-matter sections (such as Preface, Foreword, Introduction, Prologue, 'Rasgando véus', etc.), "
+        "chapters, and subchapters in exact sequential order as a JSON array: "
+        '[[level, "Original chapter title", page_number], ...]\n'
+        "where level is 1 (main chapter/part/preface) or 2 (subchapter), and page_number is an integer. "
+        "IMPORTANT: Include unnumbered prefaces/introductions with page numbers even if they appear ABOVE the word 'Índice'/'Contents'. "
+        "NEVER include running page headers, author credit lines, or book-title page headers (e.g. '6 - Author Name', '7 - BOOK TITLE'). "
+        "Remove trailing dots, 'pag.'/'str.', and page numbers from titles. Skip entries without a page number. "
+        "Return ONLY a valid JSON array, with no extra text.\n\n"
+        + combined_toc_text
+    )
+
+    raw_entries = []
+    for eng in expert_chain:
+        if _is_google_translate_engine(eng) or not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", ""), eng.get("model_id", "")):
+            continue
+        payload = {
+            "model": eng["model_id"],
+            "messages": [
+                {"role": "system", "content": "You are a Table of Contents parser. Return only valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+        }
+        try:
+            is_local = eng["api_url"].lower().startswith("http://")
+            content = safe_chat_completion(
+                eng["api_url"],
+                eng["api_key"],
+                payload,
+                idle_timeout=180 if is_local else CLOUD_STREAM_IDLE_TIMEOUT,
+                total_timeout=420 if is_local else 150,
+                max_retries=2,
+                retry_delays=[5, 12],
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+            if content:
+                match = re.search(r"\[.*\]", content, flags=re.DOTALL)
+                if match:
+                    parsed = json.loads(match.group(0))
+                    for item in parsed:
+                        if isinstance(item, list) and len(item) >= 3:
+                            try:
+                                lvl = max(1, min(int(item[0]), 4))
+                                title = _clean_toc_title(str(item[1]))
+                                pg = int(re.sub(r"[^\d]", "", str(item[2])))
+                                if title and pg > 0:
+                                    t_norm_rh = _normalize_text(_strip_running_header_digits(title))
+                                    if running_hdrs and t_norm_rh and any(
+                                        t_norm_rh == rh or difflib.SequenceMatcher(None, t_norm_rh, rh).ratio() >= 0.85
+                                        for rh in running_hdrs
+                                    ):
+                                        continue
+                                    raw_entries.append([lvl, title, pg])
+                            except Exception:
+                                continue
+            if raw_entries:
+                break
+        except Exception as e:
+            if "timed out" in str(e).lower() or isinstance(e, TimeoutError):
+                _supervisor_record_timeout(eng["api_url"], eng["model_id"], reason="timeout TOC")
+            print(f"[!] Nie udało się sparsować spisu treści przez {eng['model_id']} ({e}).")
+
+    if not raw_entries:
+        return []
+
+    offsets = []
+    for _, title, book_page in raw_entries[:8]:
+        norm_title = _normalize_text(title)
+        if len(norm_title) < 4:
+            continue
+        search_start = max(0, book_page - 5)
+        search_end = min(len(doc.pages), book_page + 45)
+        for p_idx in range(search_start, search_end):
+            if p_idx in toc_page_indices:
+                continue
+            page_txt = _normalize_text(doc.pages[p_idx].extract_text() or "")
+            if norm_title in page_txt:
+                offsets.append((p_idx + 1) - book_page)
+                break
+
+    page_offset = 0
+    if offsets:
+        offsets.sort()
+        page_offset = offsets[len(offsets) // 2]
+        print(f"Skalibrowano przesunięcie numeracji stron: {page_offset:+d} str.")
+
+    # Naprawa oczywistych literówek drukarskich w numerach stron (np. pag. 1144 -> 144, pag. 1147 -> 147)
+    total_doc_pages = len(doc.pages)
+    valid_pages = [
+        (bp + page_offset) if (1 <= (bp + page_offset) <= total_doc_pages) else None
+        for _, _, bp in raw_entries
+    ]
+    for e_idx, (lvl, title, book_page) in enumerate(raw_entries):
+        pdf_page = book_page + page_offset
+        if 1 <= pdf_page <= total_doc_pages:
+            continue
+        prev_pg = next((valid_pages[k] for k in range(e_idx - 1, -1, -1) if valid_pages[k] is not None), 1)
+        next_pg = next((valid_pages[k] for k in range(e_idx + 1, len(raw_entries)) if valid_pages[k] is not None), total_doc_pages)
+        bp_str = str(book_page)
+        cands: list[int] = []
+        if len(bp_str) >= 3:
+            for cut_i in range(len(bp_str)):
+                c_str = bp_str[:cut_i] + bp_str[cut_i + 1:]
+                if c_str.isdigit():
+                    c_pdf = int(c_str) + page_offset
+                    if prev_pg <= c_pdf <= next_pg and 1 <= c_pdf <= total_doc_pages:
+                        cands.append(int(c_str))
+        if cands:
+            fixed_bp = min(cands, key=lambda c: abs((c + page_offset) - ((prev_pg + next_pg) / 2.0)))
+            print(f"🔧 Naprawiono literówkę numeru strony w Spisie treści: '{title}' (str. {book_page} → {fixed_bp}).")
+            raw_entries[e_idx] = [lvl, title, fixed_bp]
+            valid_pages[e_idx] = fixed_bp + page_offset
+
+    calibrated = []
+    skipped_oob = 0
+    for lvl, title, book_page in raw_entries:
+        pdf_page = book_page + page_offset
+        if pdf_page < 1 or pdf_page > total_doc_pages:
+            skipped_oob += 1
+            continue
+        calibrated.append([lvl, title, pdf_page])
+
+    if skipped_oob:
+        print(f"ℹ️ Pominięto {skipped_oob} pozycji spisu treści wykraczających poza zakres tego pliku ({len(doc.pages)} str.).")
+    print(f"Wygenerowano {len(calibrated)} zakładek z tekstowego spisu treści.")
+    return calibrated
+
+
+def translate_toc_titles(
+    titles: list[str],
+    target_lang: str,
+    target_lang_name: str,
+    expert_chain: list[dict],
+    glossary_prompt: str = "",
+) -> list[str]:
+    if not titles:
+        return []
+
+    if len(titles) > 50:
+        batched_out: list[str] = []
+        for b_start in range(0, len(titles), 50):
+            batched_out.extend(
+                translate_toc_titles(
+                    titles[b_start:b_start + 50],
+                    target_lang,
+                    target_lang_name,
+                    expert_chain,
+                    glossary_prompt,
+                )
+            )
+        return batched_out
+
+    gloss_suffix = f" {glossary_prompt}" if glossary_prompt else ""
+    prompt = (
+        f"Translate the following list of book chapter titles into {target_lang_name}. "
+        "Keep the exact same order, clean numbering, and number of items. "
+        f"Return ONLY a valid JSON array (list of strings), with no additional text.{gloss_suffix}\n\n"
+        + json.dumps(titles, ensure_ascii=False)
+    )
+
+    for eng in (_order_engines_by_health(expert_chain) or expert_chain):
+        if _is_google_translate_engine(eng):
+            try:
+                tr_list = []
+                for t in titles:
+                    tr_t = _google_translate_segment(t, target_lang)
+                    tr_list.append(_clean_toc_title(tr_t or t))
+                return tr_list
+            except Exception:
+                continue
+
+        if not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", "")):
+            continue
+
+        payload = {
+            "model": eng["model_id"],
+            "messages": [
+                {"role": "system", "content": f"You are a professional book translator into {target_lang_name}. Return only a clean JSON array."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+        }
+        try:
+            is_local = eng["api_url"].lower().startswith("http://")
+            content = safe_chat_completion(
+                eng["api_url"],
+                eng["api_key"],
+                payload,
+                idle_timeout=180 if is_local else CLOUD_STREAM_IDLE_TIMEOUT,
+                total_timeout=420 if is_local else 150,
+                max_retries=2,
+                retry_delays=[5, 12],
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+            if content:
+                match = re.search(r"\[.*\]", content, flags=re.DOTALL)
+                if match:
+                    translated = json.loads(match.group(0))
+                    if isinstance(translated, list) and len(translated) == len(titles):
+                        cleaned = []
+                        for t in translated:
+                            if isinstance(t, dict):
+                                val = t.get("output") or t.get("translation") or t.get("text") or list(t.values())[-1]
+                                cleaned.append(_clean_toc_title(str(val)))
+                            else:
+                                cleaned.append(_clean_toc_title(str(t)))
+                        return cleaned
+        except Exception as e:
+            if "timed out" in str(e).lower() or isinstance(e, TimeoutError):
+                _supervisor_record_timeout(eng["api_url"], eng["model_id"], reason="timeout tłumaczenia TOC")
+            print(f"[!] Ostrzeżenie tłumaczenia zakładek przez {eng['model_id']} ({e}).")
+
+    return [_clean_toc_title(t) for t in titles]
+
+
+def _extract_pypdf_toc(reader: PdfReader) -> list[list]:
+    toc: list[list] = []
+
+    def _walk(items, level: int):
+        for item in items:
+            if isinstance(item, list):
+                _walk(item, level + 1)
+            else:
+                try:
+                    title = str(getattr(item, "title", "") or "").strip()
+                    page_idx = reader.get_destination_page_number(item)
+                    if title and page_idx is not None and page_idx >= 0:
+                        toc.append([level, title, page_idx + 1])
+                except Exception:
+                    continue
+
+    try:
+        if reader.outline:
+            _walk(reader.outline, 1)
+    except Exception:
+        pass
+    return toc
+
+
+def _extract_pdfium_toc(pdf_path: str) -> list[list]:
+    """Odczytuje zakładki PDF bezpośrednio przez silnik PDFium (Chrome/Edge) — odporny na złożone drzewa stron."""
+    toc: list[list] = []
+    pdf_doc = None
+    try:
+        pdf_doc = pdfium.PdfDocument(pdf_path)
+        for item in pdf_doc.get_toc():
+            title = str(getattr(item, "title", "") or "").strip()
+            page_idx = getattr(item, "page_index", None)
+            lvl_raw = getattr(item, "level", 0)
+            if title and page_idx is not None and int(page_idx) >= 0:
+                lvl = max(1, min(int(lvl_raw) + 1, 4))
+                toc.append([lvl, title, int(page_idx) + 1])
+    except Exception:
+        toc = []
+    finally:
+        if pdf_doc is not None:
+            try:
+                pdf_doc.close()
+            except Exception:
+                pass
+    return toc
+
+
+def _is_bare_roman_or_num(norm_title: str) -> bool:
+    return bool(re.fullmatch(r"(?:\d+|[ivxlcdm]{1,7})", (norm_title or "").strip()))
+
+
+def validate_pdf_toc_pages(
+    pdf_path: str,
+    toc_entries: list[list],
+    title_idx: int = 1,
+    pdf_reader: PdfReader | None = None,
+) -> tuple[bool, int, int]:
+    """Sprawdza na próbce do 24 zakładek, czy ich numery stron zgadzają się z rzeczywistym tekstem PDF."""
+    if not toc_entries:
+        return False, 0, 0
+    try:
+        reader = pdf_reader if pdf_reader is not None else PdfReader(pdf_path)
+        total_p = len(reader.pages)
+    except Exception:
+        return True, 0, 0
+
+    candidates = []
+    for item in toc_entries:
+        if not isinstance(item, list) or len(item) < 3:
+            continue
+        raw_t = str((item[title_idx] if len(item) > title_idx and item[title_idx] else item[1]) or "").strip()
+        norm_t = _normalize_text(_strip_existing_toc_number(raw_t))
+        if len(norm_t) < 5 or _is_bare_roman_or_num(norm_t):
+            continue
+        try:
+            pg = int(item[2])
+        except Exception:
+            continue
+        if 1 <= pg <= total_p:
+            candidates.append((norm_t, pg))
+
+    if len(candidates) < 3:
+        return True, 0, 0
+
+    max_samples = 24
+    if len(candidates) > max_samples:
+        step = len(candidates) / max_samples
+        sample = [candidates[int(i * step)] for i in range(max_samples)]
+    else:
+        sample = candidates
+
+    page_cache: dict[int, str] = {}
+
+    def _get_page_norm(p_idx_0: int) -> str:
+        if p_idx_0 not in page_cache:
+            try:
+                page_cache[p_idx_0] = _normalize_text(reader.pages[p_idx_0].extract_text() or "")
+            except Exception:
+                page_cache[p_idx_0] = ""
+        return page_cache[p_idx_0]
+
+    matched = 0
+    for norm_t, pg in sample:
+        words = [w for w in norm_t.split() if len(w) >= 4]
+        found = False
+        for p_idx in range(max(0, pg - 3), min(total_p, pg + 2)):
+            p_txt = _get_page_norm(p_idx)
+            if not p_txt:
+                continue
+            if norm_t in p_txt:
+                found = True
+                break
+            if words and (sum(1 for w in words if w in p_txt) / len(words)) >= 0.65:
+                found = True
+                break
+        if found:
+            matched += 1
+
+    return ((matched / max(1, len(sample))) >= 0.35), matched, len(sample)
+
+
+def extract_and_translate_toc(
+    pdf_path: str,
+    progress: dict,
+    progress_file: str,
+    target_lang: str,
+    target_lang_name: str,
+    expert_chain: list[dict],
+    glossary_dict: dict[str, str] | None = None,
+    preextracted_toc: list[list] | None = None,
+    allow_llm: bool = True,
+) -> list[list]:
+    is_epub = pdf_path.lower().endswith(".epub")
+    old_tr_map: dict[str, str] = {}
+
+    if "toc_translated" in progress and isinstance(progress["toc_translated"], list) and progress["toc_translated"]:
+        cached = progress["toc_translated"]
+        if is_epub:
+            return cached
+        if not FIX_TOC:
+            return cached
+        ok_cached, m_c, s_c = validate_pdf_toc_pages(pdf_path, cached, title_idx=3)
+        if ok_cached:
+            return cached
+        print(f"⚠️ Zapisane zakładki w progress.json mają błędne numery stron ({m_c}/{s_c}) — odświeżam Spis treści przez PDFium...")
+        for it in cached:
+            if isinstance(it, list) and len(it) > 3 and it[3] and it[1]:
+                old_tr_map[_clean_toc_title(str(it[3])).lower()] = _clean_toc_title(str(it[1]))
+
+    raw_toc = list(preextracted_toc) if preextracted_toc else []
+    pdf_outline_corrupted = False
+
+    if not raw_toc and not is_epub:
+        pdfium_toc = _extract_pdfium_toc(pdf_path)
+        if pdfium_toc:
+            if not FIX_TOC:
+                raw_toc = pdfium_toc
+            else:
+                ok_fi, m_f, s_f = validate_pdf_toc_pages(pdf_path, pdfium_toc, title_idx=1)
+                if ok_fi:
+                    raw_toc = pdfium_toc
+                    print(f"✓ PDFium odczytał i zweryfikował {len(raw_toc)} zakładek PDF ({m_f}/{s_f} trafień na próbce).")
+                else:
+                    print(f"⚠️ Zakładki PDFium nie pasują do stron PDF ({m_f}/{s_f}). Sprawdzam zapasowy parser pypdf...")
+                    pdf_outline_corrupted = True
+
+        if not raw_toc:
+            try:
+                pypdf_toc = _extract_pypdf_toc(PdfReader(pdf_path))
+                if pypdf_toc:
+                    ok_py, m_p, s_p = validate_pdf_toc_pages(pdf_path, pypdf_toc, title_idx=1)
+                    if ok_py:
+                        raw_toc = pypdf_toc
+                        pdf_outline_corrupted = False
+                    else:
+                        print(f"⚠️ Wbudowane zakładki PDF mają uszkodzone numery stron ({m_p}/{s_p}) — pomijam je; Spis treści powstanie z rzeczywistych nagłówków książki.")
+                        pdf_outline_corrupted = True
+            except Exception:
+                pass
+
+    if raw_toc:
+        src_label = "EPUB" if is_epub else "PDF"
+        print(f"Znaleziono {len(raw_toc)} zakładek w {src_label}. Tłumaczenie na {target_lang_name}...")
+    elif not is_epub:
+        if pdf_outline_corrupted or not allow_llm:
+            progress["toc_translated"] = []
+            save_progress(progress_file, progress)
+            return []
+        print("Brak wbudowanych zakładek w PDF. Szukam tekstowego spisu treści...")
+        raw_toc = extract_text_toc_via_llm(pdf_path, expert_chain)
+        if not raw_toc:
+            print("Nie znaleziono spisu treści — zakładki zostaną wygenerowane z nagłówków po tłumaczeniu.")
+            return []
+    else:
+        print("Brak wbudowanego spisu treści w EPUB — zostanie wygenerowany z nagłówków H1/H2.")
+        return []
+
+    orig_titles = [_clean_toc_title(item[1]) for item in raw_toc]
+    toc_gloss_prompt = ""
+    if glossary_dict:
+        filtered = filter_glossary_for_text(glossary_dict, " ".join(orig_titles))
+        toc_gloss_prompt = format_glossary_prompt(filtered)
+
+    if PROOFREAD_ONLY:
+        tr_titles = list(orig_titles)
+    else:
+        tr_titles = [old_tr_map.get(t.lower(), "") for t in orig_titles]
+        missing_idx = [i for i, v in enumerate(tr_titles) if not v]
+        if missing_idx and allow_llm:
+            missing_src = [orig_titles[i] for i in missing_idx]
+            translated_missing = translate_toc_titles(
+                missing_src, target_lang, target_lang_name, expert_chain, toc_gloss_prompt
+            )
+            for pos, i_orig in enumerate(missing_idx):
+                tr_titles[i_orig] = translated_missing[pos] if pos < len(translated_missing) else orig_titles[i_orig]
+        elif missing_idx:
+            if len(missing_idx) > len(orig_titles) // 2:
+                print("ℹ️ Tryb --rebuild: brak przetłumaczonych zakładek w progress.json — Spis treści powstanie z polskich nagłówków H1/H2.")
+                return []
+            for i_orig in missing_idx:
+                tr_titles[i_orig] = orig_titles[i_orig]
+
+    toc_translated = [[item[0], tr_titles[idx], item[2], orig_titles[idx]] for idx, item in enumerate(raw_toc)]
+    progress["toc_translated"] = toc_translated
+    save_progress(progress_file, progress)
+    return toc_translated
+
+
+def _strip_leading_chapter_num(norm_text: str) -> str:
+    return re.sub(r"^(?:\d+|[ivxlcdm]{1,5})\s+", "", norm_text).strip()
+
+
+_ORDINAL_MAP = {
+    "pierwsza": 1, "pierwszy": 1, "pierwsze": 1, "first": 1, "1st": 1,
+    "druga": 2, "drugi": 2, "drugie": 2, "second": 2, "2nd": 2,
+    "trzecia": 3, "trzeci": 3, "trzecie": 3, "third": 3, "3rd": 3,
+    "czwarta": 4, "czwarty": 4, "czwarte": 4, "fourth": 4, "4th": 4,
+    "piąta": 5, "piąty": 5, "piąte": 5, "fifth": 5, "5th": 5,
+    "szósta": 6, "szósty": 6, "szóste": 6, "sixth": 6, "6th": 6,
+    "siódma": 7, "siódmy": 7, "siódme": 7, "seventh": 7, "7th": 7,
+    "ósma": 8, "ósmy": 8, "ósme": 8, "eighth": 8, "8th": 8,
+    "dziewiąta": 9, "dziewiąty": 9, "dziewiąte": 9, "ninth": 9, "9th": 9,
+    "dziesiąta": 10, "dziesiąty": 10, "dziesiąte": 10, "tenth": 10, "10th": 10,
+}
+
+
+def _extract_ordinal_num(norm_text: str) -> int | None:
+    for w in (norm_text or "").split():
+        if w in _ORDINAL_MAP:
+            return _ORDINAL_MAP[w]
+    return None
+
+
+def _heading_match_score(cand_norm: str, norm_tr: str, norm_orig: str) -> float:
+    cand_ord = _extract_ordinal_num(cand_norm)
+    ref_ords = {o for o in (_extract_ordinal_num(norm_tr), _extract_ordinal_num(norm_orig)) if o is not None}
+    if cand_ord is not None and ref_ords and cand_ord not in ref_ords:
+        return 0.0
+
+    cand_stripped = _strip_leading_chapter_num(cand_norm)
+    tr_stripped = _strip_leading_chapter_num(norm_tr)
+    orig_stripped = _strip_leading_chapter_num(norm_orig)
+    best = 0.0
+    for c in (cand_norm, cand_stripped):
+        if not c:
+            continue
+        c_words = set(c.split())
+        for ref in (norm_tr, tr_stripped, norm_orig, orig_stripped):
+            if not ref:
+                continue
+            ratio = difflib.SequenceMatcher(None, ref, c).ratio()
+            if (
+                (ref in c or c in ref)
+                and min(len(ref), len(c)) >= 4
+                and (min(len(ref), len(c)) / max(1, max(len(ref), len(c)))) >= 0.65
+            ):
+                ratio = max(ratio, 0.85)
+            # Skrócony tytuł TOC (np. 'Yin i Yang') w dłuższym nagłówku ('Korzystanie z relacji Yin i Yang')
+            ref_kw = [w for w in ref.split() if len(w) >= 3]
+            if len(ref_kw) >= 2 and all(w in c_words for w in ref_kw) and len(c) <= max(65, len(ref) * 4):
+                ratio = max(ratio, 0.80)
+            if ratio > best:
+                best = ratio
+    return best
+
+
+_FRONT_MATTER_RE = re.compile(
+    r"^(?:przedmowa|wstęp|słowo\s+wstępne|wprowadzenie|prolog|od\s+autora|od\s+wydawcy|"
+    r"preface|foreword|introduction|prologue|prefácio|introdução|prólogo|"
+    r"przed\s+nowymi\s+czasami|zaproszenie\s+do\s+dobra|o\s+książce)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _strip_existing_toc_number(title: str) -> str:
+    """Usuwa wyłącznie numerację z separatorem ('4. ', '2.1. ', '1) '), chroniąc liczby będące częścią tytułu ('12 PROGRESYWNYCH...')."""
+    s = (title or "").strip()
+    s = re.sub(r"^\s*\d+(?:\.\d+)*\s*[\.\)\-–—:]\s+", "", s)
+    return s.strip()
+
+
+def _capitalize_toc_title(title: str) -> str:
+    t = (title or "").strip()
+    return (t[0].upper() + t[1:]) if t else t
+
+
+def apply_toc_numbering(toc_translated: list[list], book_titles: list[str] | None = None) -> list[list]:
+    """Nadaje spójną hierarchiczną numerację (1., 2., 2.1.) wpisom TOC — pomija nienumerowane przedmowy i wymusza wielką literę."""
+    if not toc_translated:
+        return []
+    norm_book_titles = [
+        _strip_leading_chapter_num(_normalize_text(bt))
+        for bt in (book_titles or [])
+        if bt and len(_normalize_text(bt)) >= 3
+    ]
+    counters = [0, 0, 0, 0]
+    numbered: list[list] = []
+    for item in toc_translated:
+        lvl = max(1, min(int(item[0]), 4))
+        raw_tr = _clean_toc_title(item[1])
+        orig_page = item[2]
+        orig_title = item[3] if len(item) > 3 else raw_tr
+        clean_base = _capitalize_toc_title(_strip_existing_toc_number(raw_tr) or raw_tr)
+
+        if lvl == 1 and counters[0] == 0:
+            is_title_preface = any(
+                _heading_match_score(_normalize_text(clean_base), bt, _normalize_text(orig_title)) >= 0.78
+                or _heading_match_score(_normalize_text(orig_title), bt, bt) >= 0.78
+                for bt in norm_book_titles
+            )
+            if _FRONT_MATTER_RE.search(clean_base) or is_title_preface:
+                numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])
+                continue
+
+        counters[lvl - 1] += 1
+        for k in range(lvl, 4):
+            counters[k] = 0
+        for k in range(lvl - 1):
+            if counters[k] == 0:
+                counters[k] = 1
+        prefix = ".".join(str(counters[k]) for k in range(lvl)) + "."
+        final_title = f"{prefix} {clean_base}"
+        numbered.append([lvl, final_title, orig_page, orig_title, raw_tr])
+    return numbered
+
+
+def _add_heading_class(tag, cls_name: str = "toc-synced-heading"):
+    existing = tag.get("class") or []
+    if isinstance(existing, str):
+        existing = existing.split()
+    if cls_name not in existing:
+        existing.append(cls_name)
+    tag["class"] = existing
+
+
+def _try_split_glued_heading_p(
+    soup: BeautifulSoup,
+    p_tag,
+    tr_title: str,
+    norm_tr: str,
+    norm_orig: str,
+    anchor_id: str,
+    min_score: float = 0.74,
+    heading_tag: str = "h2",
+) -> bool:
+    """Rozcina tytuł rozdziału sklejony na POCZĄTKU lub KOŃCU akapitu <p> na wyraźny pogrubiony <h1>/<h2> + <p>."""
+    if p_tag is None or p_tag.get("id") or p_tag.find(["img", "svg", "math"]):
+        return False
+    raw_txt = p_tag.get_text(" ", strip=True)
+    if len(raw_txt) < 22:
+        return False
+
+    tokens = list(re.finditer(r"\S+", raw_txt))
+    if len(tokens) < 3:
+        return False
+
+    ref_word_counts = [
+        len(_strip_leading_chapter_num(r).split())
+        for r in (norm_tr, norm_orig)
+        if r and len(_strip_leading_chapter_num(r)) >= 4
+    ]
+    if not ref_word_counts:
+        return False
+
+    # 1. Tytuł sklejony na POCZĄTKU akapitu (np. '<p>Podsumowanie Moim celem nie było...</p>')
+    has_lead_num = bool(re.fullmatch(r"\d{1,3}(?:\.\d+)*[\.\)\-–—:]?", tokens[0].group(0)))
+    start_tok = 1 if has_lead_num else 0
+    if start_tok < len(tokens):
+        min_k = max(1, min(ref_word_counts) - 1)
+        max_k = min(len(tokens) - start_tok - 1, max(ref_word_counts) + 2)
+        best_split_end = -1
+        best_score = 0.0
+
+        for k in range(min_k, max_k + 1):
+            end_tok = start_tok + k - 1
+            if end_tok + 1 >= len(tokens):
+                continue
+            prefix_raw = raw_txt[tokens[start_tok].start():tokens[end_tok].end()]
+            rest_raw = raw_txt[tokens[end_tok + 1].start():].strip()
+            if len(rest_raw) < 15:
+                continue
+            if not re.match(r'^[A-ZĄĆĘŁŃÓŚŹŻ„"«—–\-]', rest_raw):
+                continue
+            prefix_norm = _normalize_text(prefix_raw)
+            if len(prefix_norm) < 4:
+                continue
+            score = _heading_match_score(prefix_norm, norm_tr, norm_orig)
+            if score > best_score:
+                best_score = score
+                best_split_end = tokens[end_tok + 1].start()
+
+        if best_split_end != -1 and best_score >= min_score:
+            rest_txt = raw_txt[best_split_end:].strip()
+            new_h = soup.new_tag(heading_tag, id=anchor_id)
+            _add_heading_class(new_h)
+            new_h.string = tr_title
+            p_tag.insert_before(new_h)
+            p_tag.string = rest_txt
+            return True
+
+    # 2. Tytuł sklejony na KOŃCU akapitu po kropce (np. '<p>...stary mistrz Tai Chi. Obracanie się</p>')
+    min_tk = max(1, min(ref_word_counts) - 1)
+    max_tk = min(len(tokens) - 2, max(ref_word_counts) + 1)
+    best_tail_start = -1
+    best_tail_score = 0.0
+    for k in range(min_tk, max_tk + 1):
+        st_tok = len(tokens) - k
+        if st_tok <= 1:
+            continue
+        before_raw = raw_txt[:tokens[st_tok].start()].strip()
+        tail_raw = raw_txt[tokens[st_tok].start():].strip()
+        if len(before_raw) < 25 or not before_raw.endswith((".", "!", "?", "”", '"')):
+            continue
+        if tail_raw.endswith((".", "!", "?")):
+            continue
+        if not re.match(r"^[A-ZĄĆĘŁŃÓŚŹŻ0-9]", tail_raw):
+            continue
+        tail_norm = _normalize_text(tail_raw)
+        if len(tail_norm) < 4:
+            continue
+        sc = _heading_match_score(tail_norm, norm_tr, norm_orig)
+        if sc > best_tail_score:
+            best_tail_score = sc
+            best_tail_start = tokens[st_tok].start()
+
+    if best_tail_start != -1 and best_tail_score >= max(0.76, min_score):
+        p_tag.string = raw_txt[:best_tail_start].strip()
+        new_h = soup.new_tag(heading_tag, id=anchor_id)
+        _add_heading_class(new_h)
+        new_h.string = tr_title
+        p_tag.insert_after(new_h)
+        return True
+
+    return False
+
+
+def sync_headings_with_toc(
+    html_str: str,
+    chunk_toc_entries: list[tuple],
+    page_range: tuple[int, int] = (0, 0),
+    has_real_images: bool = False,
+    allow_fallback_anchor: bool = True,
+    strict_mode: bool = False,
+) -> tuple[str, dict[int, str]]:
+    if not chunk_toc_entries:
+        return html_str, {}
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    dom_pos: dict[int, int] = {id(el): idx for idx, el in enumerate(soup.find_all(True))}
+    headings = [h for h in soup.find_all(["h1", "h2", "h3", "h4"]) if not str(h.get("id") or "").startswith("toc-anchor-")]
+    used_nodes: set[int] = set()
+    matched_anchors: dict[int, str] = {}
+    matched_dom_pos: dict[int, int] = {}
+    unmatched: list[tuple] = []
+
+    h_thresh = 0.76 if strict_mode else 0.52
+    p_thresh = 0.78 if strict_mode else 0.62
+    glued_thresh = 0.84 if strict_mode else 0.74
+
+    def _valid_window(toc_idx: int) -> tuple[int, int]:
+        lo = max((pos for k, pos in matched_dom_pos.items() if k < toc_idx), default=-1)
+        hi = min((pos for k, pos in matched_dom_pos.items() if k > toc_idx), default=10**9)
+        return lo, hi
+
+    # Krok 1: dopasowanie do istniejących nagłówków H1-H4 z wymuszeniem rosnącej kolejności w DOM
+    for entry in chunk_toc_entries:
+        toc_idx, tr_title, orig_title, orig_page = entry[0], entry[1], entry[2], entry[3]
+        match_tr = entry[4] if len(entry) > 4 else tr_title
+        norm_tr = _normalize_text(match_tr)
+        norm_orig = _normalize_text(orig_title)
+        lo_pos, hi_pos = _valid_window(toc_idx)
+        best_h = None
+        best_score = 0.0
+
+        for h in headings:
+            if id(h) in used_nodes:
+                continue
+            pos = dom_pos.get(id(h), 0)
+            if not (lo_pos < pos < hi_pos):
+                continue
+            h_text = _normalize_text(h.get_text(" ", strip=True))
+            if not h_text:
+                continue
+            score = _heading_match_score(h_text, norm_tr, norm_orig)
+            if score > best_score:
+                best_score = score
+                best_h = h
+
+        if best_h is not None and best_score >= h_thresh:
+            used_nodes.add(id(best_h))
+            matched_dom_pos[toc_idx] = dom_pos.get(id(best_h), 0)
+            anchor_id = f"toc-anchor-{toc_idx}"
+            best_h["id"] = anchor_id
+            _add_heading_class(best_h)
+            best_h.string = tr_title
+            matched_anchors[toc_idx] = anchor_id
+        else:
+            unmatched.append(entry)
+
+    # Krok 2: dopasowanie do samodzielnych krótkich akapitów <p> w oknie (lo_pos, hi_pos)
+    after_step2: list[tuple] = []
+    if unmatched:
+        short_ps = [
+            p for p in soup.find_all("p")
+            if not str(p.get("id") or "").startswith("toc-anchor-")
+            and not p.find(["img", "svg", "math"])
+            and 3 <= len(p.get_text(" ", strip=True)) <= 120
+        ]
+        for entry in unmatched:
+            toc_idx, tr_title, orig_title, orig_page = entry[0], entry[1], entry[2], entry[3]
+            match_tr = entry[4] if len(entry) > 4 else tr_title
+            norm_tr = _normalize_text(match_tr)
+            norm_orig = _normalize_text(orig_title)
+            lo_pos, hi_pos = _valid_window(toc_idx)
+            best_p = None
+            best_score = 0.0
+            for p in short_ps:
+                if id(p) in used_nodes:
+                    continue
+                pos = dom_pos.get(id(p), 0)
+                if not (lo_pos < pos < hi_pos):
+                    continue
+                raw_p = p.get_text(" ", strip=True)
+                p_text = _normalize_text(raw_p)
+                if not p_text:
+                    continue
+                score = _heading_match_score(p_text, norm_tr, norm_orig)
+                req_sc = max(0.84, p_thresh) if raw_p.endswith(".") else p_thresh
+                if score >= req_sc and score > best_score:
+                    best_score = score
+                    best_p = p
+
+            if best_p is not None:
+                used_nodes.add(id(best_p))
+                matched_dom_pos[toc_idx] = dom_pos.get(id(best_p), 0)
+                anchor_id = f"toc-anchor-{toc_idx}"
+                new_h = soup.new_tag("h2", id=anchor_id)
+                _add_heading_class(new_h)
+                new_h.string = tr_title
+                best_p.replace_with(new_h)
+                matched_anchors[toc_idx] = anchor_id
+            else:
+                after_step2.append(entry)
+
+    # Krok 2b: rozcinanie tytułów sklejonych z pierwszym zdaniem akapitu w oknie (lo_pos, hi_pos)
+    still_unmatched: list[tuple] = []
+    if after_step2:
+        all_ps = [
+            p for p in soup.find_all("p")
+            if id(p) not in used_nodes and not str(p.get("id") or "").startswith("toc-anchor-")
+        ]
+        for entry in after_step2:
+            toc_idx, tr_title, orig_title, orig_page = entry[0], entry[1], entry[2], entry[3]
+            match_tr = entry[4] if len(entry) > 4 else tr_title
+            norm_tr = _normalize_text(match_tr)
+            norm_orig = _normalize_text(orig_title)
+            lo_pos, hi_pos = _valid_window(toc_idx)
+            anchor_id = f"toc-anchor-{toc_idx}"
+            did_split = False
+            for p in all_ps:
+                if id(p) in used_nodes:
+                    continue
+                pos = dom_pos.get(id(p), 0)
+                if not (lo_pos < pos < hi_pos):
+                    continue
+                if _try_split_glued_heading_p(soup, p, tr_title, norm_tr, norm_orig, anchor_id, min_score=glued_thresh):
+                    used_nodes.add(id(p))
+                    matched_dom_pos[toc_idx] = pos
+                    matched_anchors[toc_idx] = anchor_id
+                    did_split = True
+                    break
+            if not did_split:
+                still_unmatched.append(entry)
+
+    # Krok 3: WYŁĄCZNIE cicha kotwica w oknie (lo_pos, hi_pos) — NIGDY nie wstawia obcego <h2> w środek zdań!
+    p_start, p_end = page_range
+    if allow_fallback_anchor and still_unmatched and p_start > 0:
+        paragraphs = [p for p in soup.find_all("p") if len(p.get_text(strip=True)) > 0]
+        for entry in still_unmatched:
+            toc_idx, tr_title, orig_page = entry[0], entry[1], entry[3]
+            if not (p_start <= orig_page <= p_end):
+                continue
+            lo_pos, hi_pos = _valid_window(toc_idx)
+            anchor_id = f"toc-anchor-{toc_idx}"
+            target_p = None
+            in_win = [p for p in paragraphs if lo_pos < dom_pos.get(id(p), 0) < hi_pos]
+            cand_ps = in_win if in_win else [p for p in paragraphs if dom_pos.get(id(p), 0) >= lo_pos]
+            if cand_ps:
+                ratio = (orig_page - p_start) / max(1, (p_end - p_start + 1))
+                t_idx = max(0, min(int(round(ratio * len(cand_ps))), len(cand_ps) - 1))
+                target_p = cand_ps[t_idx]
+                matched_dom_pos[toc_idx] = dom_pos.get(id(target_p), lo_pos + 1)
+            silent = soup.new_tag("span", id=anchor_id, attrs={"class": "toc-silent-anchor"})
+            silent.string = "\u200b"
+            if target_p is not None:
+                target_p.insert_before(silent)
+            else:
+                soup.append(silent)
+            matched_anchors[toc_idx] = anchor_id
+
+    return str(soup), matched_anchors
+
+
+def build_html_toc(
+    toc_translated: list[list],
+    chunk_page_ranges: dict[int, tuple[int, int]],
+    start_page: int,
+    matched_anchors: dict[int, str],
+    toc_heading: str,
+    appendix_title: str = "",
+) -> tuple[str, list[tuple[int, str, str]]]:
+    items_html = []
+    toc_meta: list[tuple[int, str, str]] = []
+    sorted_chunks = sorted(chunk_page_ranges.items())
+
+    for toc_idx, item in enumerate(toc_translated):
+        level, title, orig_page = item[0], _clean_toc_title(item[1]), item[2]
+        target_id = matched_anchors.get(toc_idx)
+
+        if not target_id:
+            if orig_page <= 1 and start_page == 1:
+                target_id = "cover-page"
+            else:
+                for idx, (p_start, p_end) in sorted_chunks:
+                    if p_start <= orig_page <= p_end:
+                        target_id = f"chunk-{idx}"
+                        break
+        if not target_id and sorted_chunks:
+            target_id = f"chunk-{sorted_chunks[-1][0]}"
+
+        if target_id:
+            lvl_clamped = max(1, min(int(level), 4))
+            safe_title = html_lib.escape(title)
+            items_html.append(f'<li class="toc-level-{lvl_clamped}"><a href="#{target_id}">{safe_title}</a></li>')
+            toc_meta.append((lvl_clamped, title, target_id))
+
+    if appendix_title:
+        safe_app = html_lib.escape(appendix_title)
+        items_html.append(f'<li class="toc-level-1"><a href="#glossary-appendix">{safe_app}</a></li>')
+        toc_meta.append((1, appendix_title, "glossary-appendix"))
+
+    if not items_html:
+        return "", []
+
+    nav_html = (
+        '<nav id="toc-page" class="toc-page">\n'
+        f'    <h1 class="toc-main-title">{html_lib.escape(toc_heading)}</h1>\n'
+        '    <ul class="toc-list">\n'
+        + "\n".join(f"        {li}" for li in items_html)
+        + "\n    </ul>\n</nav>\n"
+    )
+    return nav_html, toc_meta
+
+
+def build_fallback_toc_from_html(
+    body_parts: list[str],
+    toc_heading: str,
+    appendix_title: str = "",
+) -> tuple[list[str], str, list[tuple[int, str, str]]]:
+    updated_parts = []
+    items_html = []
+    toc_meta: list[tuple[int, str, str]] = []
+    counter = 0
+    num_c = [0, 0]
+
+    for part in body_parts:
+        soup = BeautifulSoup(part, "html.parser")
+        if soup.find("section", id="glossary-appendix"):
+            updated_parts.append(part)
+            continue
+        # Jeśli rozdział jest zapisany jako zwykły <p> (np. '<p>Rozdział 2Poznawanie swojego chi</p>'), promuj go na <h2>
+        if not soup.find(["h1", "h2"]):
+            for p_cand in list(soup.find_all("p")):
+                if p_cand.find(["img", "svg", "math"]):
+                    continue
+                raw_pt = p_cand.get_text(" ", strip=True)
+                m_chap = re.match(
+                    r"^((?:Rozdział|Chapter|Capítulo|Kapitel|Chapitre|Глава)\s+\d{1,3})(?:\s*[:\-–—.]\s*|\s+|(?=[A-ZĄĆĘŁŃÓŚŹŻ]))(.*)$",
+                    raw_pt,
+                    flags=re.IGNORECASE,
+                )
+                if not m_chap:
+                    continue
+                chap_lbl = m_chap.group(1).strip()
+                chap_rest = m_chap.group(2).strip()
+                if re.fullmatch(r"\d{1,4}", chap_rest):
+                    continue
+                if len(raw_pt) <= 115 and not raw_pt.endswith((".", "!", "?")):
+                    new_h = soup.new_tag("h2")
+                    new_h.string = f"{chap_lbl}: {chap_rest}" if chap_rest else chap_lbl
+                    p_cand.replace_with(new_h)
+        for tag in soup.find_all(["h1", "h2"]):
+            text = _clean_toc_title(tag.get_text(" ", strip=True))
+            if len(text) < 3 or len(text) > 140:
+                continue
+            if _TOC_HEADER_RE.fullmatch(text.strip(" .:;-–—")):
+                continue
+            if re.search(r"(?:str|pag|p|s)\.\s*\d{1,4}\s*$", text, flags=re.IGNORECASE):
+                continue
+            counter += 1
+            anchor_id = f"auto-toc-{counter}"
+            tag["id"] = anchor_id
+            lvl = 1 if tag.name == "h1" else 2
+            display_txt = text
+            if NUMBER_TOC:
+                clean_base = _strip_existing_toc_number(text) or text
+                if lvl == 1:
+                    num_c[0] += 1
+                    num_c[1] = 0
+                    display_txt = f"{num_c[0]}. {clean_base}"
+                else:
+                    if num_c[0] == 0:
+                        num_c[0] = 1
+                    num_c[1] += 1
+                    display_txt = f"{num_c[0]}.{num_c[1]}. {clean_base}"
+                tag.string = display_txt
+            _add_heading_class(tag)
+            safe_title = html_lib.escape(display_txt)
+            items_html.append(f'<li class="toc-level-{lvl}"><a href="#{anchor_id}">{safe_title}</a></li>')
+            toc_meta.append((lvl, display_txt, anchor_id))
+        updated_parts.append(str(soup))
+
+    if appendix_title:
+        safe_app = html_lib.escape(appendix_title)
+        items_html.append(f'<li class="toc-level-1"><a href="#glossary-appendix">{safe_app}</a></li>')
+        toc_meta.append((1, appendix_title, "glossary-appendix"))
+
+    if not items_html:
+        return body_parts, "", []
+
+    nav_html = (
+        '<nav id="toc-page" class="toc-page">\n'
+        f'    <h1 class="toc-main-title">{html_lib.escape(toc_heading)}</h1>\n'
+        '    <ul class="toc-list">\n'
+        + "\n".join(f"        {li}" for li in items_html)
+        + "\n    </ul>\n</nav>\n"
+    )
+    return updated_parts, nav_html, toc_meta
+
+
+_GLUED_TRAILING_TOC_HDR_RE = re.compile(
+    r"(\s+(?:table of contents|contents|spis treści|spis rozdziałów|inhalt|inhaltsverzeichnis|sommaire|"
+    r"table des matières|sumário|índice|indice|содержание|оглавление|obsah|cuprins|目录|目次|목차)\s*:?\s*)$",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_duplicate_toc_from_html(
+    chunk_sections: list[str],
+    toc_titles: list[str] | None = None,
+) -> tuple[list[str], int]:
+    """Usuwa z treści przetłumaczonej duplikat oryginalnego Spisu treści (w tym 'Indeks', sklejony na końcu akapitu 'Spis treści:' oraz bezgłowe bloki TOC), zachowując zdjęcia i prawdziwy Indeks alfabetyczny."""
+    from bs4 import Tag
+
+    cleaned_sections: list[str] = []
+    removed_blocks = 0
+    norm_known = [_normalize_text(_strip_existing_toc_number(t)) for t in (toc_titles or []) if len(_normalize_text(t)) >= 4]
+
+    def _matches_known_toc_title(txt: str) -> bool:
+        if not norm_known:
+            return False
+        t = re.sub(r"(?:[\.\s·•…\-–—]{2,}|(?:pag|str|p|s)\.\s*|\s+)\d{1,4}\s*$", "", (txt or "").strip(), flags=re.IGNORECASE).strip()
+        nt = _normalize_text(_strip_existing_toc_number(t))
+        if len(nt) < 4:
+            return False
+        return any(_heading_match_score(nt, kt, kt) >= 0.64 for kt in norm_known)
+
+    def _looks_like_alpha_index_line(txt: str) -> bool:
+        """Rozpoznaje wpis prawdziwego Indeksu rzeczowego (np. 'Medytacja, 12, 45-48')."""
+        return bool(re.search(r",\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?:,\s*\d{1,4})+\s*$", (txt or "").strip()))
+
+    def _looks_like_toc_line(txt: str) -> bool:
+        t = (txt or "").strip()
+        if not t or len(t) > 160:
+            return False
+        if _is_toc_entry_line(t, allow_single_space=True):
+            return True
+        if _matches_known_toc_title(t):
+            return True
+        if re.match(r"^\d{1,3}(?:\.\d+)*\s*[\.\)\-–—]\s+\S+", t) and len(t) <= 110 and not t.endswith((".", "!", "?")):
+            return True
+        return False
+
+    def _is_passthrough_media(tag) -> bool:
+        tname = (tag.name or "").lower()
+        if tname in ("figure", "img"):
+            return True
+        cls = tag.get("class") or []
+        if isinstance(cls, str):
+            cls = cls.split()
+        if "docling-image-slot" in cls or "scene-break" in cls:
+            return True
+        if tname == "div" and tag.find("img") and not tag.get_text(" ", strip=True):
+            return True
+        return False
+
+    def _collect_item_texts(el) -> list[str]:
+        tname = (el.name or "").lower()
+        if tname in ("ul", "ol"):
+            return [li.get_text(" ", strip=True) for li in el.find_all("li") if li.get_text(" ", strip=True)]
+        if tname == "table":
+            return [tr.get_text(" ", strip=True) for tr in el.find_all("tr") if tr.get_text(" ", strip=True)]
+        txt = el.get_text(" ", strip=True)
+        return [txt] if txt else []
+
+    for sec in chunk_sections:
+        if 'id="glossary-appendix"' in sec or 'class="colophon-box' in sec:
+            cleaned_sections.append(sec)
+            continue
+
+        soup = BeautifulSoup(sec, "html.parser")
+        if soup.find("div", class_="index-note") or len(soup.find_all("p", class_="index-entry")) >= 5:
+            cleaned_sections.append(sec)
+            continue
+
+        changed = False
+
+        # 1. Usuń wbudowane stare bloki <nav> ze spisem treści (poza naszym #toc-page)
+        for nav_el in list(soup.find_all("nav")):
+            if nav_el.get("id") == "toc-page":
+                continue
+            links = nav_el.find_all(["li", "a"])
+            if len(links) >= 3:
+                nav_el.decompose()
+                removed_blocks += 1
+                changed = True
+
+        # 2. Usuń bloki zaczynające się od nagłówka Spis treści / Contents / Índice / Indeks (również gdy 'Spis treści:' jest doklejone na końcu akapitu Przedmowy!)
+        for hdr in list(soup.find_all(["h1", "h2", "h3", "h4", "p"])):
+            if hdr.parent is None:
+                continue
+            if str(hdr.get("id") or "").startswith("toc-anchor-"):
+                continue
+            raw_hdr = hdr.get_text(" ", strip=True)
+            hdr_clean = raw_hdr.strip(" .:;-–—")
+            is_strict_toc_hdr = bool(_TOC_HEADER_RE.fullmatch(hdr_clean))
+            is_index_alias_hdr = (not is_strict_toc_hdr) and bool(_INDEX_TOC_ALIAS_RE.fullmatch(hdr_clean))
+            glued_match = (not is_strict_toc_hdr and not is_index_alias_hdr and hdr.name == "p") and _GLUED_TRAILING_TOC_HDR_RE.search(raw_hdr)
+            if not is_strict_toc_hdr and not is_index_alias_hdr and not glued_match:
+                continue
+
+            to_remove = []
+            entry_count = 0
+            known_title_hits = 0
+            alpha_index_hits = 0
+            sib = hdr.next_sibling
+            while sib is not None:
+                if not isinstance(sib, Tag):
+                    if not str(sib).strip():
+                        sib = sib.next_sibling
+                        continue
+                    break
+                if str(sib.get("id") or "").startswith("toc-anchor-") or sib.find(id=re.compile(r"^toc-anchor-")):
+                    break
+                if _is_passthrough_media(sib):
+                    # Przeskocz wstawione w środek zdjęcie (NIE usuwaj go!), ale kontynuuj czyszczenie linii TOC po nim
+                    sib = sib.next_sibling
+                    continue
+                tname = (sib.name or "").lower()
+                if tname in ("ul", "ol"):
+                    lis = sib.find_all("li")
+                    texts = [li.get_text(" ", strip=True) for li in lis if li.get_text(" ", strip=True)]
+                    ref_lis = sum(1 for li in lis if _looks_like_toc_line(li.get_text(" ", strip=True)) or li.find("a"))
+                    if len(lis) >= 3 and ref_lis / max(1, len(lis)) >= 0.45:
+                        to_remove.append(sib)
+                        entry_count += len(lis)
+                        known_title_hits += sum(1 for x in texts if _matches_known_toc_title(x))
+                        alpha_index_hits += sum(1 for x in texts if _looks_like_alpha_index_line(x))
+                        sib = sib.next_sibling
+                        continue
+                    break
+                if tname == "table":
+                    trs = sib.find_all("tr")
+                    texts = [tr.get_text(" ", strip=True) for tr in trs if tr.get_text(" ", strip=True)]
+                    ref_trs = sum(1 for tr in trs if _looks_like_toc_line(tr.get_text(" ", strip=True)))
+                    if len(trs) >= 3 and ref_trs / max(1, len(trs)) >= 0.45:
+                        to_remove.append(sib)
+                        entry_count += len(trs)
+                        known_title_hits += sum(1 for x in texts if _matches_known_toc_title(x))
+                        alpha_index_hits += sum(1 for x in texts if _looks_like_alpha_index_line(x))
+                        sib = sib.next_sibling
+                        continue
+                    break
+                if tname in ("p", "div", "h1", "h2", "h3", "h4"):
+                    stxt = sib.get_text(" ", strip=True)
+                    if not stxt and not sib.find("img"):
+                        to_remove.append(sib)
+                        sib = sib.next_sibling
+                        continue
+                    if stxt and len(stxt) <= 160 and (_looks_like_toc_line(stxt) or (sib.find("a") and len(stxt) <= 100)):
+                        to_remove.append(sib)
+                        entry_count += 1
+                        if _matches_known_toc_title(stxt):
+                            known_title_hits += 1
+                        if _looks_like_alpha_index_line(stxt):
+                            alpha_index_hits += 1
+                        sib = sib.next_sibling
+                        continue
+                    break
+                break
+
+            should_drop = False
+            if (is_strict_toc_hdr or glued_match) and entry_count >= 3:
+                should_drop = True
+            elif is_index_alias_hdr and entry_count >= 3:
+                if alpha_index_hits / max(1, entry_count) < 0.35 and (
+                    known_title_hits >= 3
+                    or (known_title_hits >= 2 and known_title_hits / max(1, entry_count) >= 0.35)
+                ):
+                    should_drop = True
+
+            if should_drop:
+                if glued_match:
+                    hdr.string = raw_hdr[:glued_match.start()].rstrip()
+                else:
+                    hdr.decompose()
+                for el in to_remove:
+                    el.decompose()
+                removed_blocks += 1
+                changed = True
+
+        # 3. Kontynuacja lub „bezgłowy” duplikat Spisu treści (również z przemieszanymi <p>/<h2> oraz zdjęciem po drodze)
+        if norm_known:
+            for blk in list(soup.find_all(["ul", "ol", "table"])):
+                if blk.parent is None or blk.find_parent("nav", id="toc-page"):
+                    continue
+                if blk.find(id=re.compile(r"^toc-anchor-")):
+                    continue
+                texts = _collect_item_texts(blk)
+                if len(texts) < 4:
+                    continue
+                k_hits = sum(1 for x in texts if _matches_known_toc_title(x))
+                a_hits = sum(1 for x in texts if _looks_like_alpha_index_line(x))
+                avg_len = sum(len(x) for x in texts) / max(1, len(texts))
+                if k_hits >= 4 and (k_hits / len(texts)) >= 0.55 and a_hits / len(texts) < 0.30 and avg_len <= 115:
+                    blk.decompose()
+                    removed_blocks += 1
+                    changed = True
+
+            # 3b. Zwarty ciąg krótkich <p>/<h1>/<h2>/<h3>/<h4> będących listą rozdziałów z TOC (przeskakuje media <figure>)
+            cand_nodes = [
+                el for el in soup.find_all(["p", "h1", "h2", "h3", "h4"])
+                if el.parent is not None and not el.find_parent("nav", id="toc-page") and not el.find_parent("figure")
+            ]
+            run: list = []
+
+            def _only_media_between(a, b) -> bool:
+                cur = a.next_sibling
+                while cur is not None:
+                    if cur == b:
+                        return True
+                    if isinstance(cur, Tag):
+                        if not _is_passthrough_media(cur) and cur.get_text(" ", strip=True):
+                            return False
+                    elif str(cur).strip():
+                        return False
+                    cur = cur.next_sibling
+                return False
+
+            def _flush_run(r_list: list):
+                nonlocal removed_blocks, changed
+                if len(r_list) < 4:
+                    return
+                texts = [el.get_text(" ", strip=True) for el in r_list]
+                k_hits = sum(1 for x in texts if _matches_known_toc_title(x))
+                p_hits = sum(1 for x in texts if _is_toc_entry_line(x, allow_single_space=True))
+                a_hits = sum(1 for x in texts if _looks_like_alpha_index_line(x))
+                if (k_hits >= 4 or (k_hits >= 3 and p_hits >= 2)) and ((k_hits + p_hits) / len(r_list)) >= 0.65 and a_hits / len(r_list) < 0.30:
+                    # Ochrona: jeśli OSTATNI element serii to prawdziwy tytuł rozdziału stojący tuż przed treścią akapitu (>= 160 zn.) i NIE kończy się numerem strony, zostaw go!
+                    while r_list:
+                        last_el = r_list[-1]
+                        last_txt = last_el.get_text(" ", strip=True)
+                        nxt = last_el.find_next_sibling()
+                        while nxt is not None and isinstance(nxt, Tag) and _is_passthrough_media(nxt):
+                            nxt = nxt.find_next_sibling()
+                        if (
+                            nxt is not None
+                            and nxt.name == "p"
+                            and len(nxt.get_text(" ", strip=True)) >= 160
+                            and not _is_toc_entry_line(last_txt, allow_single_space=True)
+                        ):
+                            r_list = r_list[:-1]
+                        else:
+                            break
+                    if len(r_list) >= 4:
+                        for el in r_list:
+                            el.decompose()
+                        removed_blocks += 1
+                        changed = True
+
+            for el in cand_nodes:
+                if str(el.get("id") or "").startswith("toc-anchor-") or el.find(["img", "svg", "math"]):
+                    _flush_run(run)
+                    run = []
+                    continue
+                etxt = el.get_text(" ", strip=True)
+                if etxt and len(etxt) <= 135 and _looks_like_toc_line(etxt):
+                    if run and not _only_media_between(run[-1], el):
+                        _flush_run(run)
+                        run = []
+                    run.append(el)
+                else:
+                    _flush_run(run)
+                    run = []
+            _flush_run(run)
+
+        cleaned_sections.append(str(soup) if changed else sec)
+
+    return cleaned_sections, removed_blocks
+
+
+def _resolve_annot_target_page(reader: PdfReader, annot_obj) -> int | None:
+    dest = annot_obj.get("/Dest")
+    if dest is None and "/A" in annot_obj:
+        action = annot_obj["/A"].get_object()
+        if action.get("/S") == "/GoTo":
+            dest = action.get("/D")
+    if dest is None:
+        return None
+
+    if isinstance(dest, str):
+        named = reader.named_destinations.get(dest)
+        if named is not None:
+            try:
+                return reader.get_destination_page_number(named) + 1
+            except Exception:
+                return None
+    elif isinstance(dest, list) and len(dest) > 0:
+        try:
+            target_ref = dest[0]
+            for idx, pg in enumerate(reader.pages):
+                if pg.indirect_reference == target_ref:
+                    return idx + 1
+        except Exception:
+            return None
+    return None
+
+
+def inject_pdf_bookmarks(pdf_path: str, toc_meta: list[tuple[int, str, str]], has_cover: bool) -> bool:
+    if not toc_meta or not os.path.exists(pdf_path):
+        return False
+
+    try:
+        reader = PdfReader(pdf_path)
+        start_idx = 1 if (has_cover and len(reader.pages) > 1) else 0
+        link_targets: list[int] = []
+
+        for p_idx in range(start_idx, len(reader.pages)):
+            annots = reader.pages[p_idx].get("/Annots")
+            if not annots:
+                continue
+            for annot_ref in annots:
+                annot = annot_ref.get_object()
+                if annot.get("/Subtype") == "/Link":
+                    target_pg = _resolve_annot_target_page(reader, annot)
+                    if target_pg is not None:
+                        link_targets.append(target_pg)
+                        if len(link_targets) >= len(toc_meta):
+                            break
+            if len(link_targets) >= len(toc_meta):
+                break
+
+        if not link_targets:
+            return False
+
+        writer = PdfWriter()
+        writer.append(reader)
+        writer.add_metadata({
+            "/Creator": "Aquarius Codex Pro",
+            "/Producer": "Aquarius Codex Pro | Hybrid AI Book Translator",
+        })
+
+        parent_stack: dict[int, object] = {}
+        prev_lvl = 0
+        for idx, (lvl, title, _) in enumerate(toc_meta):
+            if idx >= len(link_targets):
+                break
+            norm_lvl = max(1, lvl)
+            if prev_lvl == 0:
+                norm_lvl = 1
+            elif norm_lvl > prev_lvl + 1:
+                norm_lvl = prev_lvl + 1
+            prev_lvl = norm_lvl
+
+            parent = parent_stack.get(norm_lvl - 1) if norm_lvl > 1 else None
+            ref = writer.add_outline_item(title=title, page_number=max(0, link_targets[idx] - 1), parent=parent)
+            parent_stack[norm_lvl] = ref
+
+        temp_pdf = pdf_path + ".toc_tmp.pdf"
+        with open(temp_pdf, "wb") as f_out:
+            writer.write(f_out)
+        os.replace(temp_pdf, pdf_path)
+        return True
+    except Exception as e:
+        print(f"[!] Ostrzeżenie podczas zapisu zakładek PDF: {e}")
+        return False
+
+
+def _to_xhtml_safe(fragment: str) -> str:
+    fragment = fragment.replace("&nbsp;", "&#160;").replace("\u00a0", "&#160;")
+    fragment = re.sub(r"<(img|br|hr|meta|link)([^>]*?)(?<!/)>", r"<\1\2 />", fragment, flags=re.IGNORECASE)
+    fragment = re.sub(r"\bviewbox=", "viewBox=", fragment)
+    fragment = re.sub(r"\bpreserveaspectratio=", "preserveAspectRatio=", fragment)
+    fragment = re.sub(
+        r"<svg(?![^>]*\bxmlns=)",
+        '<svg xmlns="http://www.w3.org/2000/svg"',
+        fragment,
+        flags=re.IGNORECASE,
+    )
+    if "xlink:" in fragment:
+        fragment = re.sub(
+            r"<svg(?![^>]*\bxmlns:xlink=)",
+            '<svg xmlns:xlink="http://www.w3.org/1999/xlink"',
+            fragment,
+            flags=re.IGNORECASE,
+        )
+    fragment = re.sub(
+        r"<math(?![^>]*\bxmlns=)",
+        '<math xmlns="http://www.w3.org/1998/Math/MathML"',
+        fragment,
+        flags=re.IGNORECASE,
+    )
+    return fragment
+
+def export_html_to_epub(
+    epub_path: str,
+    book_title: str,
+    target_lang: str,
+    toc_heading: str,
+    has_cover: bool,
+    cover_png: str,
+    chunk_sections: list[str],
+    images_dir: str,
+    rel_folder_name: str,
+    toc_meta: list[tuple[int, str, str]],
+) -> bool:
+    try:
+        book_uuid = f"urn:uuid:{uuid.uuid4()}"
+        modified_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        safe_title = html_lib.escape(book_title)
+        is_rtl = target_lang in RTL_LANGUAGES
+        dir_attr = ' dir="rtl"' if is_rtl else ""
+        page_dir_attr = ' page-progression-direction="rtl"' if is_rtl else ""
+
+        _h_weight = "700" if BOOK_HEADING_BOLD else "600"
+        _h_under = "border-bottom: 1.5px solid #2b4c7e; padding-bottom: 3px;" if BOOK_HEADING_UNDERLINE else ""
+        _ep_h1_em = round(max(1.15, (BOOK_HEADING_SIZE_PT + 2.5) / max(8.5, BOOK_FONT_SIZE_PT)), 2)
+        _ep_h2_em = round(max(1.05, BOOK_HEADING_SIZE_PT / max(8.5, BOOK_FONT_SIZE_PT)), 2)
+        _ep_h3_em = round(max(1.00, (BOOK_HEADING_SIZE_PT - 1.5) / max(8.5, BOOK_FONT_SIZE_PT)), 2)
+        _ep_body_em = round(BOOK_FONT_SIZE_PT / 11.5, 2)
+        epub_css = f"""
+body {{ font-family: {BOOK_BODY_FONT_CSS}; font-size: {_ep_body_em}em; line-height: 1.55; margin: 1em; text-align: justify; }}
+h1, h2, h3, h4 {{ font-family: {BOOK_HEADING_FONT_CSS}; font-weight: {_h_weight} !important; text-align: left; page-break-after: avoid; margin-top: 1.2em; margin-bottom: 0.45em; }}
+h1 {{ font-size: {_ep_h1_em}em; {_h_under} }}
+h2 {{ font-size: {_ep_h2_em}em; {_h_under} }}
+h3, h4 {{ font-size: {_ep_h3_em}em; }}
+.toc-synced-heading {{ font-weight: {_h_weight} !important; {_h_under} }}
+p {{ margin-top: 0; margin-bottom: 0.7em; text-indent: 1.2em; }}
+div.scene-break {{ height: 1.8em; line-height: 1.8em; font-size: 1pt; color: transparent; margin: 0; padding: 0; }}
+div.index-note {{ background-color: #f4f7fb; border-left: 3px solid #0078D7; padding: 8px 12px; margin: 1em 0; font-family: sans-serif; font-size: 0.9em; text-align: left; }}
+p.index-entry {{ text-indent: 0; margin-bottom: 0.35em; text-align: left; }}
+figure.image-zone {{ text-align: center; margin: 1em auto; page-break-inside: avoid; }}
+figure.image-zone img {{ max-width: 100%; height: auto; }}
+figure.image-zone figcaption {{ font-size: 0.85em; color: #555; margin-top: 0.4em; }}
+section.glossary-appendix {{ page-break-before: always; margin-top: 1.5em; }}
+table, table.glossary-table {{ width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.9em; table-layout: fixed; }}
+table.glossary-table th, table.glossary-table td {{ width: 50%; word-break: normal; overflow-wrap: break-word; }}
+th, td {{ border: 1px solid #bbb; padding: 6px 8px; text-align: left; }}
+th {{ background-color: #eef4fa; font-family: sans-serif; }}
+ol.epub-toc {{ list-style: none; padding-left: 0; }}
+ol.epub-toc li.toc-lvl-1 {{ font-weight: bold; margin-top: 0.6em; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.2em; }}
+ol.epub-toc li.toc-lvl-2 {{ padding-left: 1.2em; font-weight: normal; margin-top: 0.25em; }}
+ol.epub-toc li.toc-lvl-3 {{ padding-left: 2.2em; font-size: 0.92em; color: #444; }}
+ol.epub-toc li.toc-lvl-4 {{ padding-left: 3.2em; font-size: 0.88em; color: #666; }}
+aside.colophon-box {{ margin: 1.2em 0; padding: 10px 14px; border: 1px solid #cbd5e1; border-left: 4px solid #2b4c7e; background-color: #f8fafc; font-family: sans-serif; font-size: 0.85em; text-align: left; page-break-inside: avoid; }}
+aside.colophon-start {{ page-break-after: always; break-after: page; }}
+aside.colophon-end {{ page-break-before: always; break-before: page; }}
+aside.colophon-box p {{ text-indent: 0; margin: 0.4em 0; text-align: left; }}
+aside.colophon-box a {{ color: #1d4ed8; text-decoration: none; }}
+aside.colophon-box .colophon-license {{ font-size: 0.85em; color: #555; border-top: 1px solid #e2e8f0; padding-top: 6px; }}
+div.math-block {{ display: block; text-align: center; margin: 0.9em auto; page-break-inside: avoid; }}
+span.math-inline {{ display: inline-block; vertical-align: middle; line-height: 1; margin: 0 0.08em; }}
+div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; vertical-align: middle; }}
+.math-fallback {{ font-family: 'Cambria Math', 'STIX Two Math', Georgia, serif; font-style: italic; }}
+"""
+
+        combined_sections = "\n".join(chunk_sections)
+        soup = BeautifulSoup(combined_sections, "html.parser")
+        embedded_images: list[tuple[str, str, str]] = []
+        seen_img_names = set()
+
+        for img in soup.find_all("img"):
+            src = img.get("src", "")
+            if src.startswith(f"{rel_folder_name}/"):
+                img_name = src.split("/", 1)[1]
+                abs_img = os.path.join(images_dir, img_name)
+                if os.path.exists(abs_img):
+                    img["src"] = f"images/{img_name}"
+                    if img_name not in seen_img_names:
+                        seen_img_names.add(img_name)
+                        mtype, _ = mimetypes.guess_type(abs_img)
+                        embedded_images.append((f"images/{img_name}", abs_img, mtype or "image/png"))
+
+        content_body = _to_xhtml_safe(str(soup))
+        content_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{target_lang}" lang="{target_lang}"{dir_attr}>
+<head>
+  <title>{safe_title}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+{content_body}
+</body>
+</html>
+"""
+
+        nav_items = []
+        if toc_meta:
+            for lvl, title, target_id in toc_meta:
+                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"content.xhtml#{target_id}"
+                lvl_c = max(1, min(int(lvl), 4))
+                prefix = "– " if lvl_c >= 2 else ""
+                nav_items.append(f'      <li class="toc-lvl-{lvl_c}"><a href="{href}">{prefix}{html_lib.escape(title)}</a></li>')
+        else:
+            nav_items.append(f'      <li class="toc-lvl-1"><a href="content.xhtml">{safe_title}</a></li>')
+
+        nav_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{target_lang}" lang="{target_lang}"{dir_attr}>
+<head>
+  <title>{html_lib.escape(toc_heading)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+  <nav epub:type="toc" id="toc">
+    <h1>{html_lib.escape(toc_heading)}</h1>
+    <ol class="epub-toc">
+{chr(10).join(nav_items)}
+    </ol>
+  </nav>
+</body>
+</html>
+"""
+
+        ncx_points = []
+        if toc_meta:
+            for p_order, (_, title, target_id) in enumerate(toc_meta, start=1):
+                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"content.xhtml#{target_id}"
+                ncx_points.append(
+                    f'    <navPoint id="navPoint-{p_order}" playOrder="{p_order}">\n'
+                    f'      <navLabel><text>{html_lib.escape(title)}</text></navLabel>\n'
+                    f'      <content src="{href}" />\n'
+                    '    </navPoint>'
+                )
+        else:
+            ncx_points.append(
+                '    <navPoint id="navPoint-1" playOrder="1">\n'
+                f'      <navLabel><text>{safe_title}</text></navLabel>\n'
+                '      <content src="content.xhtml" />\n'
+                '    </navPoint>'
+            )
+
+        toc_ncx = f"""<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="{book_uuid}" />
+    <meta name="dtb:depth" content="2" />
+    <meta name="dtb:totalPageCount" content="0" />
+    <meta name="dtb:maxPageNumber" content="0" />
+  </head>
+  <docTitle><text>{safe_title}</text></docTitle>
+  <navMap>
+{chr(10).join(ncx_points)}
+  </navMap>
+</ncx>
+"""
+
+        manifest_items = [
+            '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />',
+            '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />',
+            '    <item id="css" href="style.css" media-type="text/css" />',
+            '    <item id="content" href="content.xhtml" media-type="application/xhtml+xml" />',
+        ]
+        spine_items = []
+
+        if has_cover and os.path.exists(cover_png):
+            manifest_items.append('    <item id="cover-image" href="images/cover.png" media-type="image/png" properties="cover-image" />')
+            manifest_items.append('    <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml" />')
+            spine_items.append('    <itemref idref="cover" />')
+
+        spine_items.append('    <itemref idref="nav" />')
+        spine_items.append('    <itemref idref="content" />')
+
+        for idx_img, (zip_rel, _, mtype) in enumerate(embedded_images, start=1):
+            manifest_items.append(f'    <item id="img_{idx_img}" href="{zip_rel}" media-type="{mtype}" />')
+
+        content_opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">{book_uuid}</dc:identifier>
+    <dc:title>{safe_title}</dc:title>
+    <dc:language>{target_lang}</dc:language>
+    <dc:creator>Aquarius Codex Pro</dc:creator>
+    <meta property="dcterms:modified">{modified_iso}</meta>
+  </metadata>
+  <manifest>
+{chr(10).join(manifest_items)}
+  </manifest>
+  <spine toc="ncx"{page_dir_attr}>
+{chr(10).join(spine_items)}
+  </spine>
+</package>
+"""
+
+        container_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml" />
+  </rootfiles>
+</container>
+"""
+
+        with zipfile.ZipFile(epub_path, "w") as zf:
+            zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            zf.writestr("META-INF/container.xml", container_xml, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/content.opf", content_opf, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/style.css", epub_css, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/toc.ncx", toc_ncx, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/content.xhtml", content_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+
+            if has_cover and os.path.exists(cover_png):
+                cover_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{target_lang}" lang="{target_lang}"{dir_attr}>
+<head><title>Cover</title></head>
+<body style="margin:0;padding:0;text-align:center;">
+  <img src="images/cover.png" alt="Cover" style="max-width:100%;max-height:100%;" />
+</body>
+</html>
+"""
+                zf.writestr("OEBPS/cover.xhtml", cover_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+                zf.write(cover_png, "OEBPS/images/cover.png", compress_type=zipfile.ZIP_DEFLATED)
+
+            for zip_rel, abs_img, _ in embedded_images:
+                zf.write(abs_img, f"OEBPS/{zip_rel}", compress_type=zipfile.ZIP_DEFLATED)
+
+        return os.path.exists(epub_path)
+    except Exception as e:
+        print(f"[!] Błąd generowania EPUB: {e}")
+        return False
+
+
+def _prepare_print_clean_html(html_path: str) -> str:
+    """Tworzy tymczasową kopię HTML pod druk PDF: fizycznie usuwa pasek czytnika i naprawia łamanie tabeli Glosariusza."""
+    with open(html_path, "r", encoding="utf-8", errors="replace") as f:
+        raw = f.read()
+
+    soup = BeautifulSoup(raw, "html.parser")
+    # 1. Fizyczne usunięcie paska narzędzi czytnika (A- 11.5pt A+ H Georgia Ω) z wersji PDF
+    for el in list(soup.find_all(["div", "header", "aside", "nav"])):
+        if el.parent is None or el.get("id") == "toc-page":
+            continue
+        el_id = str(el.get("id") or "").lower()
+        el_cls = " ".join(el.get("class") or []).lower()
+        txt = el.get_text(" ", strip=True)
+        is_toolbar = (
+            any(k in el_id or k in el_cls for k in ("reader-bar", "reader-toolbar", "acx-bar", "acx-toolbar", "ui-controls", "font-toolbar"))
+            or (len(txt) <= 80 and "A-" in txt and "A+" in txt)
+        )
+        if is_toolbar:
+            el.decompose()
+
+    # 2. Usunięcie ewentualnego uszkodzonego bloku CSS z podwójnymi klamrami {{ }}
+    for st in list(soup.find_all("style")):
+        if st.string and "ACX_PRINT_FIX_V173" in st.string and "{{" in st.string:
+            st.string = re.sub(r"/\*\s*ACX_PRINT_FIX_V173\s*\*/.*", "", st.string, flags=re.DOTALL)
+
+    # 3. Czysty CSS druku z pojedynczymi klamrami (ukrywa paski UI + naprawia łamanie nagłówka tabeli Glosariusza)
+    print_style = soup.new_tag("style")
+    print_style.string = """
+@media print {
+    .acx-reader-bar, #acx-reader-bar, .reader-toolbar, .ui-controls { display: none !important; }
+    table.glossary-table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; }
+    table.glossary-table thead { display: table-row-group !important; }
+    table.glossary-table th, table.glossary-table td { width: 50% !important; word-break: normal !important; overflow-wrap: break-word !important; }
+    table.glossary-table tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+}
+"""
+    if soup.head:
+        soup.head.append(print_style)
+    elif soup.body:
+        soup.body.insert(0, print_style)
+
+    tmp_html = os.path.join(os.path.dirname(os.path.abspath(html_path)), ".acx_print_tmp.html")
+    with open(tmp_html, "w", encoding="utf-8") as f_out:
+        f_out.write(str(soup))
+    return tmp_html
+
+
+def export_html_to_pdf(html_path, pdf_path):
+    browsers = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    browser_exe = next((b for b in browsers if os.path.exists(b)), None)
+    if not browser_exe:
+        print("[!] Nie znaleziono Edge/Chrome.")
+        return False
+
+    tmp_print_html = ""
+    try:
+        tmp_print_html = _prepare_print_clean_html(html_path)
+        target_html = tmp_print_html if (tmp_print_html and os.path.exists(tmp_print_html)) else html_path
+        file_url = "file:///" + os.path.abspath(target_html).replace("\\", "/")
+        cmd = [
+            browser_exe, "--headless=new", "--disable-gpu",
+            "--no-pdf-header-footer", "--virtual-time-budget=10000",
+            f"--print-to-pdf={os.path.abspath(pdf_path)}", file_url,
+        ]
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.run(cmd, check=True, timeout=1800, creationflags=creation_flags)
+        return os.path.exists(pdf_path)
+    except Exception as e:
+        print(f"[!] Błąd generowania PDF: {e}")
+        return False
+    finally:
+        if tmp_print_html and os.path.exists(tmp_print_html):
+            try:
+                os.remove(tmp_print_html)
+            except OSError:
+                pass
+
+
+def _encode_zero_width(payload: str) -> str:
+    bits = "".join(f"{b:08b}" for b in payload.encode("utf-8"))
+    encoded = "".join("\u200c" if bit == "1" else "\u200b" for bit in bits)
+    return "\u2060" + encoded + "\u2060"
+
+
+def inject_zero_width_fingerprint(
+    chunk_sections: list[str],
+    tag: str = FINGERPRINT_TAG,
+    every_n_paragraphs: int = 12,
+) -> list[str]:
+    marker = _encode_zero_width(tag)
+    updated_sections: list[str] = []
+    p_counter = 0
+
+    for sec in chunk_sections:
+        if 'class="colophon-box' in sec or 'id="glossary-appendix"' in sec:
+            updated_sections.append(sec)
+            continue
+
+        soup = BeautifulSoup(sec, "html.parser")
+        for p_tag in soup.find_all("p"):
+            if len(p_tag.get_text(strip=True)) < 40:
+                continue
+            p_counter += 1
+            if p_counter == 3 or p_counter % every_n_paragraphs == 0:
+                p_tag.append(marker)
+        updated_sections.append(str(soup))
+
+    return updated_sections
+
+def apply_custom_cover(custom_path: str, cover_png: str) -> bool:
+    """Konwertuje i zapisuje wybraną przez użytkownika własną okładkę (PNG/JPG/WEBP) jako cover_png."""
+    if not custom_path or not os.path.isfile(custom_path):
+        return False
+    try:
+        from PIL import Image, ImageOps
+
+        os.makedirs(os.path.dirname(cover_png), exist_ok=True)
+        img = ImageOps.exif_transpose(Image.open(custom_path))
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[3])
+            bg.save(cover_png, format="PNG")
+        else:
+            img.convert("RGB").save(cover_png, format="PNG")
+        print(f"🖼️ Zastosowano własną okładkę: {os.path.basename(custom_path)}")
+        return True
+    except Exception as e:
+        print(f"[!] Ostrzeżenie własnej okładki ({e}).")
+        return False
+
+def _prepare_watermark_logo_b64(script_dir: str) -> str:
+    logo_path = os.path.join(script_dir, "logo.png")
+    if not os.path.exists(logo_path):
+        return ""
+    try:
+        import io
+        from PIL import Image
+
+        img = Image.open(logo_path).convert("RGBA")
+        pixels = img.load()
+        w, h = img.size
+        bg_r, bg_g, bg_b, _ = pixels[0, 0]
+
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = pixels[x, y]
+                diff = abs(r - bg_r) + abs(g - bg_g) + abs(b - bg_b)
+                if diff < 35:
+                    pixels[x, y] = (0, 0, 0, 0)
+                else:
+                    lum = int(0.299 * r + 0.587 * g + 0.114 * b)
+                    ink = max(0, min(140, 255 - lum))
+                    new_a = a if diff >= 75 else int(a * (diff - 35) / 40)
+                    pixels[x, y] = (ink, ink, ink, new_a)
+
+        bbox = img.getbbox()
+        if not bbox:
+            return ""
+        img = img.crop(bbox)
+        img.thumbnail((700, 700), Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception as e:
+        print(f"[!] Ostrzeżenie przygotowania znaku wodnego: {e}")
+        return ""
+
+
+def apply_pdf_logo_watermark(
+    pdf_path: str,
+    wm_b64: str,
+    every_n: int = WATERMARK_EVERY_N_PAGES,
+    opacity: float = WATERMARK_OPACITY,
+) -> int:
+    if not os.path.exists(pdf_path) or every_n < 1:
+        return 0
+
+    tmp_html = pdf_path + ".wm_tmp.html"
+    tmp_wm_pdf = pdf_path + ".wm_tmp.pdf"
+    tmp_out_pdf = pdf_path + ".wm_out.pdf"
+    stamped_count = 0
+
+    try:
+        wm_body = (
+            f'<img src="data:image/png;base64,{wm_b64}" alt="" />'
+            if wm_b64
+            else f'<div style="transform:rotate(-32deg);font-family:Segoe UI,Arial,sans-serif;font-size:34pt;font-weight:800;color:#000;opacity:{opacity};text-align:center;letter-spacing:3px;">AQUARIUS CODEX PRO<br><span style="font-size:15pt;">NON-COMMERCIAL EDITION</span></div>'
+        )
+
+        wm_html = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><style>
+@page {{ size: A4; margin: 0; }}
+html, body {{
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent !important;
+    display: flex; align-items: center; justify-content: center;
+}}
+img {{ width: 58%; height: auto; opacity: {opacity}; }}
+</style></head>
+<body>{wm_body}</body></html>"""
+
+        with open(tmp_html, "w", encoding="utf-8") as f:
+            f.write(wm_html)
+
+        if not export_html_to_pdf(tmp_html, tmp_wm_pdf):
+            return 0
+
+        wm_reader = PdfReader(tmp_wm_pdf)
+        if not wm_reader.pages:
+            return 0
+        wm_page = wm_reader.pages[0]
+
+        reader = PdfReader(pdf_path)
+        writer = PdfWriter()
+        writer.append(reader)
+
+        for idx, page in enumerate(writer.pages):
+            if (idx + 1) % every_n == 0:
+                page.merge_page(wm_page, over=False)
+                stamped_count += 1
+
+        if stamped_count > 0:
+            with open(tmp_out_pdf, "wb") as f_out:
+                writer.write(f_out)
+            os.replace(tmp_out_pdf, pdf_path)
+
+        return stamped_count
+    except Exception as e:
+        print(f"[!] Ostrzeżenie znaku wodnego PDF: {e}")
+        return 0
+    finally:
+        for tmp_f in (tmp_html, tmp_wm_pdf, tmp_out_pdf):
+            if os.path.exists(tmp_f):
+                try:
+                    os.remove(tmp_f)
+                except Exception:
+                    pass
+
+
+def inject_html_print_watermark(html_path: str, wm_b64: str, opacity: float = WATERMARK_OPACITY):
+    if not wm_b64 or not os.path.exists(html_path):
+        return
+    try:
+        with open(html_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        print_wm_css = f"""
+<style>
+.html-print-wm {{ display: none; }}
+@media print {{
+    .html-print-wm {{
+        display: block !important;
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 58%;
+        opacity: {opacity};
+        z-index: -1;
+        pointer-events: none;
+    }}
+}}
+</style>
+"""
+        print_wm_div = f'<img class="html-print-wm" src="data:image/png;base64,{wm_b64}" alt="" aria-hidden="true" />\n'
+
+        if "</head>" in content and "<body>" in content:
+            content = content.replace("</head>", print_wm_css + "</head>", 1)
+            content = content.replace("<body>", "<body>\n" + print_wm_div, 1)
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(content)
+    except Exception as e:
+        print(f"[!] Ostrzeżenie znaku wodnego HTML: {e}")
+
+
+def apply_pdf_invisible_signature(pdf_path: str, tag: str = FINGERPRINT_TAG) -> int:
+    if not os.path.exists(pdf_path):
+        return 0
+    tmp_out = pdf_path + ".sig_tmp.pdf"
+    try:
+        from pypdf.generic import NameObject, TextStringObject
+
+        sig_b64 = base64.b64encode(tag.encode("utf-8")).decode("ascii")
+        reader = PdfReader(pdf_path)
+        writer = PdfWriter()
+        writer.append(reader)
+
+        meta = {
+            k: str(v)
+            for k, v in (reader.metadata or {}).items()
+            if isinstance(k, str) and k.startswith("/")
+        }
+        meta["/ACX_ID"] = sig_b64
+        writer.add_metadata(meta)
+
+        for page in writer.pages:
+            page[NameObject("/ACX_ID")] = TextStringObject(sig_b64)
+
+        with open(tmp_out, "wb") as f_out:
+            writer.write(f_out)
+        os.replace(tmp_out, pdf_path)
+        return len(writer.pages)
+    except Exception:
+        return 0
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except Exception:
+                pass
+
+
+# ============================================================
+# TŁUMACZENIE TYTUŁÓW PLIKÓW ORAZ WEJŚCIE EPUB -> HTML/PDF/EPUB 3
+# ============================================================
+def sanitize_filename_part(text: str, max_len: int = 52) -> str:
+    if not text:
+        return ""
+    s = str(text).strip().strip('"\'«»„”')
+    s = re.sub(r'[\\/*?:"<>|!¡¿,;()\[\]{}]+', " ", s)
+    s = re.sub(r"[\s\-–—]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("._ ")
+    if len(s) > max_len:
+        cut = s[:max_len]
+        if "_" in cut and cut.rfind("_") > max_len // 2:
+            cut = cut[:cut.rfind("_")]
+        s = cut.strip("._ ")
+    return s
+
+
+def _is_meaningful_title(title: str) -> bool:
+    if not title:
+        return False
+    t = title.strip()
+    if len(t) < 2 or len(t) > 160 or t.isdigit():
+        return False
+    low = t.lower()
+    junk = ("microsoft word", "untitled", "document", "adobe", "indesign", ".pdf", ".docx", ".epub", "calibre")
+    return not any(j in low for j in junk)
+
+
+def extract_source_book_title(file_path: str, epub_meta_title: str = "") -> str:
+    if epub_meta_title and _is_meaningful_title(epub_meta_title):
+        return epub_meta_title.strip()
+
+    if file_path.lower().endswith(".pdf"):
+        try:
+            meta_t = str((PdfReader(file_path).metadata or {}).get("/Title") or "").strip()
+            if _is_meaningful_title(meta_t):
+                return meta_t
+        except Exception:
+            pass
+
+    base = os.path.splitext(os.path.basename(file_path))[0]
+    cleaned = re.sub(r"[_\-]+", " ", base).strip()
+    return cleaned or base
+
+
+def translate_book_title(
+    source_title: str,
+    target_lang: str,
+    target_lang_name: str,
+    expert_chain: list[dict],
+    glossary_prompt: str = "",
+) -> str:
+    if not source_title or not source_title.strip():
+        return ""
+    gloss_suffix = f" {glossary_prompt}" if glossary_prompt else ""
+
+    for eng in expert_chain:
+        if _is_google_translate_engine(eng):
+            try:
+                tr_g = _google_translate_segment(source_title, target_lang).strip()
+                if 1 <= len(tr_g) <= 140:
+                    return tr_g
+            except Exception:
+                continue
+
+        if not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", "")):
+            continue
+
+        payload = {
+            "model": eng["model_id"],
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are a book title translator into {target_lang_name}. "
+                        "Return ONLY the clean translated book title on a single line, "
+                        f"with no quotes, no subtitles explanation, and no extra commentary.{gloss_suffix}"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Translate this book title into {target_lang_name}: {source_title}",
+                },
+            ],
+            "temperature": 0.1,
+        }
+        try:
+            is_local = eng["api_url"].lower().startswith("http://")
+            raw = safe_chat_completion(
+                eng["api_url"],
+                eng["api_key"],
+                payload,
+                idle_timeout=120 if is_local else min(45, CLOUD_STREAM_IDLE_TIMEOUT),
+                total_timeout=240 if is_local else 90,
+                max_retries=2,
+                retry_delays=[4, 10],
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+            if raw:
+                raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+                first_line = raw.splitlines()[0].strip().strip('"\'«»„”*#[]{} ')
+                if 2 <= len(first_line) <= 140 and re.search(
+                    r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9\u0400-\u04FF\u4e00-\u9fff\u0600-\u06FF]",
+                    first_line,
+                ):
+                    return first_line
+        except Exception as e:
+            print(f"[!] Ostrzeżenie tłumaczenia tytułu przez {eng['model_id']} ({e}).")
+    return ""
+
+
+def _zip_lookup(name_map: dict[str, str], target_path: str) -> str | None:
+    norm = posixpath.normpath(unquote(target_path or "")).lstrip("./")
+    return name_map.get(norm.lower())
+
+
+def _find_epub_opf_path(zf: zipfile.ZipFile, name_map: dict[str, str]) -> str:
+    cont = _zip_lookup(name_map, "META-INF/container.xml")
+    if cont:
+        try:
+            soup = BeautifulSoup(zf.read(cont).decode("utf-8", "replace"), "html.parser")
+            rf = soup.find("rootfile")
+            if rf and rf.get("full-path"):
+                found = _zip_lookup(name_map, rf["full-path"])
+                if found:
+                    return found
+        except Exception:
+            pass
+    for n in zf.namelist():
+        if n.lower().endswith(".opf"):
+            return n
+    return ""
+
+
+def extract_epub_sample_text(epub_path: str) -> tuple[str, str]:
+    try:
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            name_map = {n.lower(): n for n in zf.namelist()}
+            opf_path = _find_epub_opf_path(zf, name_map)
+            if not opf_path:
+                return "", ""
+            opf_dir = posixpath.dirname(opf_path)
+            opf_soup = BeautifulSoup(zf.read(opf_path).decode("utf-8", "replace"), "html.parser")
+            manifest = {
+                it.get("id"): it.get("href", "")
+                for it in opf_soup.find_all("item")
+                if it.get("id")
+            }
+            spine_files = []
+            for ir in opf_soup.find_all("itemref"):
+                href = manifest.get(ir.get("idref"), "")
+                if href:
+                    zpath = _zip_lookup(name_map, posixpath.join(opf_dir, href))
+                    if zpath:
+                        spine_files.append(zpath)
+
+            def _read_txt(paths):
+                out = []
+                for p in paths:
+                    soup = BeautifulSoup(zf.read(p).decode("utf-8", "replace"), "html.parser")
+                    txt = soup.get_text("\n", strip=True)
+                    if txt:
+                        out.append(txt)
+                return "\n\n".join(out)
+
+            front = _read_txt(spine_files[:6])
+            back = _read_txt(spine_files[-4:]) if len(spine_files) > 6 else ""
+            return front, back
+    except Exception as e:
+        print(f"[!] Błąd odczytu EPUB do glosariusza: {e}")
+        return "", ""
+
+
+def _extract_epub_toc(zf: zipfile.ZipFile, name_map: dict[str, str], opf_soup: BeautifulSoup, opf_dir: str) -> list[tuple[int, str, str]]:
+    entries: list[tuple[int, str, str]] = []
+
+    nav_item = None
+    for it in opf_soup.find_all("item"):
+        props = (it.get("properties") or "").split()
+        if "nav" in props:
+            nav_item = it
+            break
+
+    if nav_item and nav_item.get("href"):
+        nav_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, nav_item["href"]))
+        if nav_zpath:
+            nav_dir = posixpath.dirname(nav_zpath)
+            nav_soup = BeautifulSoup(zf.read(nav_zpath).decode("utf-8", "replace"), "html.parser")
+            toc_nav = None
+            for n in nav_soup.find_all("nav"):
+                if "toc" in str(n.get("epub:type", "")).lower() or "toc" in str(n.get("id", "")).lower():
+                    toc_nav = n
+                    break
+            if toc_nav is None:
+                toc_nav = nav_soup.find("nav")
+
+            def _walk_ol(ol_tag, level: int):
+                for li in ol_tag.find_all("li", recursive=False):
+                    a_tag = li.find("a", recursive=False) or li.find("a")
+                    if a_tag and a_tag.get("href"):
+                        title = _clean_toc_title(a_tag.get_text(" ", strip=True))
+                        href_clean = a_tag["href"].split("#", 1)[0]
+                        target = _zip_lookup(name_map, posixpath.join(nav_dir, href_clean))
+                        if title and target:
+                            entries.append((min(level, 4), title, target.lower()))
+                    sub_ol = li.find("ol", recursive=False)
+                    if sub_ol:
+                        _walk_ol(sub_ol, level + 1)
+
+            if toc_nav:
+                top_ol = toc_nav.find("ol")
+                if top_ol:
+                    _walk_ol(top_ol, 1)
+
+    if entries:
+        return entries
+
+    ncx_item = opf_soup.find("item", attrs={"media-type": "application/x-dtbncx+xml"})
+    if ncx_item and ncx_item.get("href"):
+        ncx_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, ncx_item["href"]))
+        if ncx_zpath:
+            ncx_dir = posixpath.dirname(ncx_zpath)
+            ncx_soup = BeautifulSoup(zf.read(ncx_zpath).decode("utf-8", "replace"), "html.parser")
+            nav_map = ncx_soup.find("navmap")
+
+            def _walk_np(parent, level: int):
+                for np_tag in parent.find_all("navpoint", recursive=False):
+                    lbl = np_tag.find("text")
+                    cnt = np_tag.find("content")
+                    if lbl and cnt and cnt.get("src"):
+                        title = _clean_toc_title(lbl.get_text(" ", strip=True))
+                        href_clean = cnt["src"].split("#", 1)[0]
+                        target = _zip_lookup(name_map, posixpath.join(ncx_dir, href_clean))
+                        if title and target:
+                            entries.append((min(level, 4), title, target.lower()))
+                    _walk_np(np_tag, level + 1)
+
+            if nav_map:
+                _walk_np(nav_map, 1)
+
+    return entries
+
+
+def parse_epub_book(
+    epub_path: str,
+    images_dir: str,
+    cover_png: str,
+    chunk_size: int = 5,
+    translate_from_p1: bool = False,
+) -> dict:
+    os.makedirs(images_dir, exist_ok=True)
+    result = {
+        "title": "",
+        "chunks": [],
+        "raw_toc": [],
+        "img_count": 0,
+        "has_cover": False,
+    }
+
+    with zipfile.ZipFile(epub_path, "r") as zf:
+        name_map = {n.lower(): n for n in zf.namelist()}
+        opf_path = _find_epub_opf_path(zf, name_map)
+        if not opf_path:
+            raise ValueError("Nieprawidłowy plik EPUB: brak pliku content.opf.")
+
+        opf_dir = posixpath.dirname(opf_path)
+        opf_soup = BeautifulSoup(zf.read(opf_path).decode("utf-8", "replace"), "html.parser")
+
+        title_tag = opf_soup.find("dc:title") or opf_soup.find("title")
+        if title_tag:
+            result["title"] = title_tag.get_text(" ", strip=True)
+
+        manifest = {}
+        nav_ids = set()
+        cover_item_id = ""
+        for it in opf_soup.find_all("item"):
+            iid = it.get("id", "")
+            if not iid:
+                continue
+            props = (it.get("properties") or "").split()
+            manifest[iid] = {
+                "href": it.get("href", ""),
+                "media_type": (it.get("media-type") or "").lower(),
+                "properties": props,
+            }
+            if "nav" in props:
+                nav_ids.add(iid)
+            if "cover-image" in props:
+                cover_item_id = iid
+
+        if not cover_item_id:
+            meta_cov = opf_soup.find("meta", attrs={"name": "cover"})
+            if meta_cov and meta_cov.get("content") in manifest:
+                cover_item_id = meta_cov["content"]
+        if not cover_item_id:
+            for iid, info in manifest.items():
+                if info["media_type"].startswith("image/") and "cover" in (iid + info["href"]).lower():
+                    cover_item_id = iid
+                    break
+
+        if cover_item_id and cover_item_id in manifest:
+            cov_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, manifest[cover_item_id]["href"]))
+            if cov_zpath:
+                try:
+                    import io
+                    from PIL import Image
+                    pil_cov = Image.open(io.BytesIO(zf.read(cov_zpath)))
+                    pil_cov.convert("RGB").save(cover_png, format="PNG")
+                    result["has_cover"] = True
+                except Exception as e:
+                    print(f"[!] Ostrzeżenie okładki EPUB: {e}")
+
+        raw_toc_files = _extract_epub_toc(zf, name_map, opf_soup, opf_dir)
+
+        extracted_imgs: dict[str, str] = {}
+        img_counter = 0
+
+        def _extract_img_file(chap_dir: str, src: str) -> str:
+            nonlocal img_counter
+            if not src or src.startswith(("http://", "https://", "data:")):
+                return ""
+            img_zpath = _zip_lookup(name_map, posixpath.join(chap_dir, src.split("#", 1)[0]))
+            if not img_zpath:
+                return ""
+            key = img_zpath.lower()
+            if key in extracted_imgs:
+                return extracted_imgs[key]
+            ext = os.path.splitext(img_zpath)[1].lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+                ext = ".png"
+            img_counter += 1
+            out_name = f"epub_img_{img_counter:03d}{ext}"
+            out_path = os.path.join(images_dir, out_name)
+            try:
+                with open(out_path, "wb") as f_out:
+                    f_out.write(zf.read(img_zpath))
+                extracted_imgs[key] = out_name
+                return out_name
+            except Exception:
+                return ""
+
+        def _collect_blocks(tag, chap_dir: str, blocks: list[str]):
+            from bs4 import Tag, NavigableString
+            for child in tag.children:
+                if isinstance(child, NavigableString):
+                    txt = re.sub(r"\s+", " ", str(child)).strip()
+                    if len(txt) >= 2:
+                        blocks.append(txt)
+                    continue
+                if not isinstance(child, Tag):
+                    continue
+                name = (child.name or "").lower()
+                if name in ("script", "style", "head", "nav"):
+                    continue
+                if name in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                    lvl = min(int(name[1]), 4)
+                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
+                    if txt:
+                        blocks.append(f"{'#' * lvl} {txt}")
+                elif name == "hr":
+                    blocks.append("---")
+                elif name == "img":
+                    fname = _extract_img_file(chap_dir, child.get("src", ""))
+                    if fname:
+                        blocks.append(f"[[IMG:{fname}]]")
+                elif name == "svg":
+                    for im in child.find_all(["image", "img"]):
+                        src = im.get("xlink:href") or im.get("href") or im.get("src") or ""
+                        fname = _extract_img_file(chap_dir, src)
+                        if fname:
+                            blocks.append(f"[[IMG:{fname}]]")
+                elif name == "p":
+                    for im in child.find_all("img"):
+                        fname = _extract_img_file(chap_dir, im.get("src", ""))
+                        if fname:
+                            blocks.append(f"[[IMG:{fname}]]")
+                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
+                    if txt:
+                        blocks.append(txt)
+                elif name == "blockquote":
+                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
+                    if txt:
+                        blocks.append("> " + txt)
+                elif name in ("ul", "ol"):
+                    items = []
+                    for i_li, li in enumerate(child.find_all("li", recursive=False), start=1):
+                        t_li = re.sub(r"\s+", " ", li.get_text(" ", strip=True)).strip()
+                        if t_li:
+                            prefix = f"{i_li}. " if name == "ol" else "- "
+                            items.append(prefix + t_li)
+                    if items:
+                        blocks.append("\n".join(items))
+                elif name == "table":
+                    rows = []
+                    for tr in child.find_all("tr"):
+                        cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)).replace("|", "/") for td in tr.find_all(["th", "td"])]
+                        if cells:
+                            rows.append("| " + " | ".join(cells) + " |")
+                    if rows:
+                        if len(rows) > 1:
+                            col_cnt = rows[0].count("|") - 1
+                            rows.insert(1, "| " + " | ".join(["---"] * max(1, col_cnt)) + " |")
+                        blocks.append("\n".join(rows))
+                else:
+                    _collect_blocks(child, chap_dir, blocks)
+
+        spine_entries = []
+        for idx_s, ir in enumerate(opf_soup.find_all("itemref")):
+            iid = ir.get("idref", "")
+            if not iid or iid in nav_ids or iid not in manifest:
+                continue
+            zpath = _zip_lookup(name_map, posixpath.join(opf_dir, manifest[iid]["href"]))
+            if not zpath:
+                continue
+            chap_dir = posixpath.dirname(zpath)
+            chap_soup = BeautifulSoup(zf.read(zpath).decode("utf-8", "replace"), "html.parser")
+            body = chap_soup.body or chap_soup
+            blocks: list[str] = []
+            _collect_blocks(body, chap_dir, blocks)
+            if not blocks:
+                continue
+
+            text_only = " ".join(b for b in blocks if not b.startswith("[[IMG:"))
+            if idx_s == 0 and result["has_cover"] and not translate_from_p1 and len(text_only.strip()) < 60:
+                continue
+
+            spine_entries.append((zpath.lower(), blocks))
+
+        target_chars = max(1500, chunk_size * 1500)
+        chunks: list[str] = []
+        file_to_chunk: dict[str, int] = {}
+        cur_blocks: list[str] = []
+        cur_len = 0
+
+        for chap_key, blocks in spine_entries:
+            if cur_blocks and cur_len >= int(target_chars * 0.65):
+                chunks.append("\n\n".join(cur_blocks))
+                cur_blocks = []
+                cur_len = 0
+
+            file_to_chunk[chap_key] = len(chunks) + 1
+
+            for blk in blocks:
+                if cur_blocks and (cur_len + len(blk) > target_chars):
+                    chunks.append("\n\n".join(cur_blocks))
+                    cur_blocks = []
+                    cur_len = 0
+                cur_blocks.append(blk)
+                cur_len += len(blk) + 2
+
+        if cur_blocks:
+            chunks.append("\n\n".join(cur_blocks))
+
+        raw_toc_mapped = []
+        for lvl, title, chap_key in raw_toc_files:
+            if chap_key in file_to_chunk:
+                raw_toc_mapped.append([lvl, title, file_to_chunk[chap_key]])
+
+        result["chunks"] = chunks
+        result["raw_toc"] = raw_toc_mapped
+        result["img_count"] = len(extracted_imgs)
+
+    return result
+
+
+def translate_epub_chunk_llm(
+    md_text: str,
+    target_lang: str,
+    target_lang_name: str,
+    api_url: str,
+    api_key: str,
+    model_id: str,
+    out_html_path: str,
+    rel_folder_name: str,
+    extra_prompt: str = "",
+    last_error_out: list[str] | None = None,
+    use_google_free: bool = False,
+) -> bool:
+    if not md_text.strip():
+        if last_error_out is not None:
+            last_error_out.append("empty chunk")
+        return False
+
+    img_markers = re.findall(r"\[\[IMG:([^\]]+)\]\]", md_text)
+    translated_md = ""
+
+    if use_google_free:
+        print("  🌐 Tłumaczenie paczki EPUB przez Google Translate...")
+        try:
+            translated_md = translate_text_google_free(md_text, target_lang)
+        except Exception as e:
+            print(f"  ✗ Błąd Google Translate (EPUB): {e}")
+            if last_error_out is not None:
+                last_error_out.append(str(e))
+            return False
+    else:
+        extra_suffix = f" {extra_prompt}" if extra_prompt else ""
+
+        sci_suffix = f" {SCIENTIFIC_DRAFT_PROMPT}" if SCIENTIFIC_MODE else ""
+        system_msg = (
+            f"You are a professional literary book translator into {target_lang_name}. "
+            "Translate the provided Markdown faithfully and naturally. "
+            "Preserve all Markdown headings (#, ##, ###), lists, blockquotes, tables, and scene breaks (---). "
+            "Keep every [[IMG:...]] placeholder EXACTLY unchanged on its own line. "
+            f"Return ONLY the translated Markdown, with no extra commentary.{sci_suffix}{extra_suffix}"
+        )
+
+        payload = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": md_text},
+            ],
+            "temperature": 0.25,
+        }
+
+        try:
+            is_local_ep = api_url.lower().startswith("http://")
+            translated_md = safe_chat_completion(
+                api_url,
+                api_key,
+                payload,
+                idle_timeout=300 if is_local_ep else max(75, CLOUD_STREAM_IDLE_TIMEOUT),
+                total_timeout=900 if is_local_ep else 480,
+                max_retries=3,
+                retry_delays=[8, 18, 35],
+                apply_controls=True,
+                apply_temperature=False,
+            ).strip()
+        except Exception as e:
+            print(f"  ✗ Błąd tłumaczenia paczki EPUB (API LLM): {e}")
+            if last_error_out is not None:
+                last_error_out.append(str(e))
+            return False
+
+    if translated_md and '"output"' in translated_md:
+        translated_md = _unwrap_llm_json_response(translated_md)
+    if not translated_md:
+        if last_error_out is not None:
+            last_error_out.append("empty response")
+        return False
+
+    if translated_md.startswith("```"):
+        translated_md = re.sub(r"^```[a-zA-Z]*\s*", "", translated_md)
+        translated_md = re.sub(r"\s*```$", "", translated_md).strip()
+
+    for fname in img_markers:
+        token = f"[[IMG:{fname}]]"
+        if token not in translated_md:
+            translated_md += f"\n\n{token}"
+
+    body_html = markdown.markdown(_escape_standalone_ordinals(translated_md), extensions=["tables", "fenced_code"])
+    body_html = re.sub(
+        r"<p>\s*\[\[IMG:([^\]]+)\]\]\s*</p>",
+        lambda m: f'<img src="{rel_folder_name}/{m.group(1).strip()}" />',
+        body_html,
+    )
+    body_html = re.sub(
+        r"\[\[IMG:([^\]]+)\]\]",
+        lambda m: f'<img src="{rel_folder_name}/{m.group(1).strip()}" />',
+        body_html,
+    )
+    body_html = _normalize_dialogue_lists_html(body_html)
+
+    full_chunk_html = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>"
+    try:
+        with open(out_html_path, "w", encoding="utf-8") as f:
+            f.write(full_chunk_html)
+        return True
+    except Exception as e:
+        print(f"  ✗ Błąd zapisu paczki EPUB HTML: {e}")
+        if last_error_out is not None:
+            last_error_out.append(str(e))
+        return False
+
+def prepare_pdf_chunk_html_no_translate(
+    pdf_path: str,
+    start_page_1based: int,
+    end_page_1based: int,
+    chunk_pdf_path: str,
+    doctranslate_exe: str,
+    out_html_path: str,
+    skip_pages: set[int] | None = None,
+    running_headers: set[str] | None = None,
+) -> bool:
+    """Konwertuje paczkę już przetłumaczonego PDF do czystego HTML pod Korektę AI (bez tłumaczenia)."""
+    print("  📄 Docling: analiza układu i tekstu przed korektą AI...")
+    raw_md = extract_pdf_markdown_docling(chunk_pdf_path, doctranslate_exe, running_headers=running_headers)
+    if not raw_md:
+        raw_md = extract_pages_raw_text(
+            pdf_path, start_page_1based, end_page_1based,
+            skip_pages=skip_pages, running_headers=running_headers,
+        )
+    if not raw_md:
+        return False
+
+    protected_md = re.sub(r"<!--\s*image\s*-->", "\n\n[[IMG:DOCLING_SLOT]]\n\n", raw_md, flags=re.IGNORECASE)
+    body_html = _markdown_to_html(protected_md)
+    body_html = re.sub(r"<p>\s*\[\[IMG:DOCLING_SLOT\]\]\s*</p>", "<!-- image -->", body_html)
+    body_html = body_html.replace("[[IMG:DOCLING_SLOT]]", "<!-- image -->")
+    body_html = _normalize_dialogue_lists_html(strip_aquarius_artifacts_html(body_html))
+    full_html = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>"
+    try:
+        with open(out_html_path, "w", encoding="utf-8") as f:
+            f.write(full_html)
+        return True
+    except Exception as e:
+        print(f"  ✗ Błąd zapisu paczki HTML do korekty: {e}")
+        return False
+
+
+def prepare_epub_chunk_html_no_translate(
+    md_text: str,
+    out_html_path: str,
+    rel_folder_name: str,
+) -> bool:
+    """Konwertuje paczkę już przetłumaczonego EPUB do czystego HTML pod Korektę AI (bez tłumaczenia)."""
+    if not md_text or not md_text.strip():
+        return False
+    body_html = _markdown_to_html(md_text)
+    body_html = re.sub(
+        r"<p>\s*\[\[IMG:([^\]]+)\]\]\s*</p>",
+        lambda m: f'<img src="{rel_folder_name}/{m.group(1).strip()}" />',
+        body_html,
+    )
+    body_html = re.sub(
+        r"\[\[IMG:([^\]]+)\]\]",
+        lambda m: f'<img src="{rel_folder_name}/{m.group(1).strip()}" />',
+        body_html,
+    )
+    body_html = _normalize_dialogue_lists_html(body_html)
+    full_html = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>"
+    try:
+        with open(out_html_path, "w", encoding="utf-8") as f:
+            f.write(full_html)
+        return True
+    except Exception as e:
+        print(f"  ✗ Błąd zapisu paczki EPUB HTML do korekty: {e}")
+        return False
+
+_LANG_STOPWORDS = {
+    "pl": {"nie", "się", "jest", "że", "jak", "ale", "tylko", "przez", "jego", "jej", "tym", "tego", "który", "która", "będzie", "może", "już", "gdy", "oraz", "dla"},
+    "en": {"the", "and", "that", "with", "for", "this", "from", "have", "were", "their", "which", "would", "there", "about", "into"},
+    "pt": {"que", "não", "para", "com", "uma", "por", "mais", "como", "mas", "dos", "das", "pelo", "pela", "seu", "sua", "entre", "ainda"},
+}
+
+
+def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "") -> tuple[bool, str]:
+    """Odrzuca blok, jeśli korektor przełączył się na angielski lub oddał oryginał (np. portugalski)."""
+    plain = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(plain) < 90:
+        return True, ""
+
+    words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
+    if len(words) < 15:
+        return True, ""
+
+    if src_text and len(src_text) >= 90:
+        src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_text.lower()))
+        out_words = set(w for w in words if len(w) >= 4)
+        if src_words and out_words:
+            overlap = len(src_words & out_words) / max(1, len(out_words))
+            if overlap >= 0.45:
+                return False, f"wyciek języka źródłowego (zbieżność ze źródłem: {overlap:.0%})"
+
+    if "polish" in (target_lang_name or "").lower():
+        pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
+        en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
+        pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
+        pl_diacritics = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
+
+        if (en_hits >= 4 and en_hits > pl_hits * 1.5) or (pt_hits >= 4 and pt_hits > pl_hits * 1.5):
+            return False, f"wyciek obcego języka (PL={pl_hits}, EN={en_hits}, PT={pt_hits})"
+        if len(plain) >= 300 and pl_diacritics == 0 and pl_hits < 3:
+            return False, "brak polskich znaków i słów funkcyjnych"
+
+    return True, ""
+
+
+def _trim_to_sentence_boundary(text: str, max_chars: int) -> str:
+    """Ucina tekst źródłowy wyłącznie na granicy akapitu/zdania, nigdy w pół wyrazu."""
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    for sep in ("\n\n", "\n", ". ", "! ", "? "):
+        idx = cut.rfind(sep)
+        if idx >= int(max_chars * 0.65):
+            return cut[: idx + len(sep)].strip()
+    return cut.rsplit(" ", 1)[0].strip()
+
+
+def proofread_html_chunk(
+    html_path: str,
+    target_lang_name: str,
+    proofread_chain: list[dict],
+    glossary_prompt: str = "",
+    source_text: str = "",
+    expected_headings: list[str] | None = None,
+    human_corrections_prompt: str = "",
+    local_gpu_lock=None,
+    rules_text: str = "",
+    prompt_template: str = "",
+    glossary_path: str = "",
+    used_model_out: list[str] | None = None,
+) -> bool:
+    """Dwujęzyczna korekta literacka (oryginał + szkic HTML) z automatycznym podziałem gęstych paczek na pod-bloki."""
+    if not html_path or not os.path.exists(html_path) or not proofread_chain:
+        return False
+
+    try:
+        with open(html_path, "r", encoding="utf-8") as f:
+            raw_html = f.read()
+    except Exception:
+        return False
+
+    soup = BeautifulSoup(raw_html, "html.parser")
+    body_html = soup.body.decode_contents().strip() if soup.body else raw_html.strip()
+    if '"output":' in (soup.body.get_text() if soup.body else raw_html):
+        body_html = clean_and_convert_chunk(raw_html).strip()
+        try:
+            with open(html_path, "w", encoding="utf-8") as f_clean:
+                f_clean.write(f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>")
+        except Exception:
+            pass
+    if len(body_html) < 20:
+        return False
+
+    b64_map: dict[str, str] = {}
+
+    def _mask_b64(m):
+        tok = f"ACXB64IMG{len(b64_map):04d}END"
+        b64_map[tok] = m.group(0)
+        return tok
+
+    body_html = re.sub(r"data:image/[^\"'<>\s)]+", _mask_b64, body_html)
+    slot_map: dict[str, str] = {}
+    def _mask_slot(m):
+        tok = f"ACXIMGSLOT{len(slot_map):04d}END"
+        slot_map[tok] = "<!-- image -->"
+        return f"\n<p>{tok}</p>\n"
+    body_html = re.sub(r"<!--\s*image\s*-->|<div[^>]*class=[\"']docling-image-slot[\"'][^>]*>\s*</div>", _mask_slot, body_html, flags=re.IGNORECASE)
+    body_soup = BeautifulSoup(body_html, "html.parser")
+    orig_txt_len = len(body_soup.get_text(" ", strip=True))
+    if orig_txt_len < 15:
+        return False
+
+    active_chain = [
+        eng for eng in proofread_chain
+        if not _is_google_translate_engine(eng)
+        and _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", ""), eng.get("model_id", ""))
+    ]
+    if not active_chain:
+        return False
+
+    ordered_active = _order_engines_by_health(active_chain)
+    max_block_chars = 2600
+
+    top_nodes = [c for c in body_soup.contents if str(c).strip()]
+    blocks: list[tuple[str, int]] = []
+    if orig_txt_len <= max_block_chars or len(top_nodes) < 3:
+        blocks.append((body_html, orig_txt_len))
+    else:
+        cur_nodes: list[str] = []
+        cur_txt_len = 0
+        for node in top_nodes:
+            n_html = str(node)
+            n_txt_len = len(node.get_text(" ", strip=True)) if hasattr(node, "get_text") else len(str(node).strip())
+            if cur_nodes and (cur_txt_len + n_txt_len > max_block_chars):
+                blocks.append(("\n".join(cur_nodes), max(1, cur_txt_len)))
+                cur_nodes = []
+                cur_txt_len = 0
+            cur_nodes.append(n_html)
+            cur_txt_len += n_txt_len
+        if cur_nodes:
+            blocks.append(("\n".join(cur_nodes), max(1, cur_txt_len)))
+
+    src_clean = re.sub(r"\n{3,}", "\n\n", (source_text or "")).strip()
+    has_source = len(src_clean) >= 20
+
+    gloss_rule = f"\n6. GLOSSARY ENFORCEMENT (HIGHEST PRIORITY): {glossary_prompt}" if glossary_prompt else ""
+    human_rule = f"\n6b. HUMAN EDITOR OVERRIDES (ABSOLUTE PRIORITY): {human_corrections_prompt}" if human_corrections_prompt else ""
+    sci_rule = (
+        "\n7. SCIENTIFIC/TECHNICAL INTEGRITY (CRITICAL): Keep ALL LaTeX formulas ($...$, $$...$$, \\(...\\), \\[...\\]), "
+        "chemical equations, Greek symbols, variable names, subscripts/superscripts, and SI units intact. "
+        "Fix OCR typos inside formulas ONLY if clearly broken compared to <SOURCE_TEXT>, and use rigorous academic terminology."
+        if SCIENTIFIC_MODE
+        else ""
+    )
+    headings_rule = ""
+    if expected_headings:
+        h_joined = " | ".join(expected_headings)
+        headings_rule = (
+            f"\n- CHAPTER/SECTION HEADINGS: ONLY when one of these exact chapters/sections actually appears in this excerpt, "
+            f"render its heading as a clean <h2> tag using its exact {target_lang_name} title: {h_joined}. "
+            "NEVER overwrite an unrelated heading (such as a Preface, Foreword, or Invitation) with a different title from this list."
+        )
+
+    bilingual_block = (
+        "You are given BOTH the original <SOURCE_TEXT> (detect its source language automatically — it may be any language or script) "
+        f"and the machine-translated <DRAFT_HTML> in {target_lang_name}.\n"
+        "YOUR BILINGUAL EDITING TASKS:\n"
+        "- Cross-check <DRAFT_HTML> sentence-by-sentence against <SOURCE_TEXT> to fix mistranslations, false friends, homonyms, and literal pivot-translation errors.\n"
+        "- Fix unnatural syntax, calques, declension/conjugation, idioms, and register so every sentence reads naturally in fluent, publication-grade "
+        f"{target_lang_name}.\n"
+        "- Maintain strict grammatical gender, person, and pronoun consistency for narrators and characters based on context in <SOURCE_TEXT>.\n"
+        "- Keep personal names, surnames, places, brands, and organizations faithful to <SOURCE_TEXT> (never distort or literally translate surnames).\n"
+        f"- Translate any leftover untranslated headings/subheadings into {target_lang_name} and fix awkward grammatical cases in headings.{headings_rule}\n"
+        if has_source
+        else (
+            f"Proofread and refine the following translated book excerpt in {target_lang_name}.\n"
+            "YOUR LITERARY PROOFREADING TASKS (the text is ALREADY translated — DO NOT translate it into another language):\n"
+            f"- Polish style, syntax, punctuation, declension/conjugation, and idioms so every sentence reads naturally in publication-grade {target_lang_name}.\n"
+            "- Fix unnatural machine-translation calques, broken OCR words/hyphens, gender/pronoun inconsistencies, and typos.\n"
+            f"- Translate ONLY isolated leftover untranslated foreign words or headings into {target_lang_name}.{headings_rule}\n"
+        )
+    )
+
+    rules_rule = f"\n5b. CUSTOM BOOK RULES (from rules.txt — FOLLOW STRICTLY):\n{rules_text.strip()}" if (rules_text or "").strip() else ""
+    dyn_gloss_rule = (
+        '\n8. DYNAMIC TERMINOLOGY (OPTIONAL): If you standardize a NEW specialized term not yet in the glossary, '
+        'you may append at the VERY END (after the HTML) a single tag: <GLOSSARY_UPDATES>{"Original Term": "Standardized translation"}</GLOSSARY_UPDATES>. '
+        "NEVER override Human Editor Corrections; omit the tag if no new terms were added."
+        if (DYNAMIC_GLOSSARY_AI and glossary_path)
+        else ""
+    )
+
+    if (prompt_template or "").strip():
+        system_msg = (
+            prompt_template
+            .replace("{TARGET_LANG}", target_lang_name)
+            .replace("{TASK_BLOCK}", bilingual_block)
+            .replace("{RULES}", rules_rule)
+            .replace("{GLOSSARY}", gloss_rule)
+            .replace("{HUMAN_CORRECTIONS}", human_rule)
+            .replace("{HEADINGS}", headings_rule)
+            .replace("{SCIENTIFIC_RULES}", sci_rule)
+            .replace("{DYNAMIC_GLOSSARY}", dyn_gloss_rule)
+        )
+        if rules_rule and rules_text.strip() not in system_msg:
+            system_msg += rules_rule
+        if human_rule and human_corrections_prompt not in system_msg:
+            system_msg += human_rule
+    else:
+        system_msg = (
+            f"You are an experienced bilingual literary editor and native {target_lang_name} language teacher.\n"
+            f"{bilingual_block}"
+            "STRICT RULES:\n"
+            "1. Preserve ALL HTML tags (<h1>, <h2>, <h3>, <p>, <table>, <img>, <ul>, <li>, <!-- image -->, etc.) and their attributes intact.\n"
+            "2. Do NOT omit, summarize, merge, or add any sentences. Keep the exact scope of <DRAFT_HTML> — if <SOURCE_TEXT> contains extra surrounding sentences before or after <DRAFT_HTML>, IGNORE them and NEVER translate or append them.\n"
+            "3. Do NOT convert numbers, dates, currencies, or units of measurement.\n"
+            "4. Preserve brand names, proper nouns, and terminology consistently throughout the excerpt.\n"
+            "5. Return ONLY the corrected HTML fragment for <DRAFT_HTML>, with NO <DRAFT_HTML> wrapper tags, NO JSON wrappers (NEVER return {\"output\": ...}), NO explanations, and NO markdown code fences."
+            f"{rules_rule}{gloss_rule}{human_rule}{sci_rule}{dyn_gloss_rule}"
+        )
+
+    if len(blocks) > 1:
+        print(f"  ✂️ Gęsta paczka ({orig_txt_len} zn.) — podzielono korektę na {len(blocks)} pod-bloki po max ~{max_block_chars} zn.")
+
+    final_blocks: list[str] = []
+    any_block_improved = False
+    cum_chars = 0
+
+    for b_idx, (blk_html, blk_txt_len) in enumerate(blocks, start=1):
+        start_ratio = cum_chars / max(1, orig_txt_len)
+        end_ratio = (cum_chars + blk_txt_len) / max(1, orig_txt_len)
+        cum_chars += blk_txt_len
+
+        src_excerpt = ""
+        if has_source:
+            if len(blocks) == 1:
+                src_excerpt = _trim_to_sentence_boundary(src_clean, min(14000, max(6000, int(blk_txt_len * 1.8))))
+            else:
+                s_pos = max(0, int(start_ratio * len(src_clean)))
+                e_pos = min(len(src_clean), int(end_ratio * len(src_clean)))
+                if s_pos > 0:
+                    nl_prev = src_clean.rfind("\n", 0, s_pos)
+                    if nl_prev != -1 and (s_pos - nl_prev) <= 180:
+                        s_pos = nl_prev + 1
+                if e_pos < len(src_clean):
+                    nl_next = src_clean.find("\n", e_pos)
+                    if nl_next != -1 and (nl_next - e_pos) <= 180:
+                        e_pos = nl_next
+                max_blk_src = max(1000, int(blk_txt_len * 1.45) + 250)
+                src_excerpt = _trim_to_sentence_boundary(src_clean[s_pos:e_pos].strip(), max_blk_src)
+            user_msg = f"<SOURCE_TEXT>\n{src_excerpt}\n</SOURCE_TEXT>\n\n<DRAFT_HTML>\n{blk_html}\n</DRAFT_HTML>"
+        else:
+            user_msg = blk_html
+
+        blk_result = blk_html
+        for eng in _order_engines_by_health(proofread_chain):
+            if _is_google_translate_engine(eng) or not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", ""), eng.get("model_id", "")):
+                continue
+
+            payload = {
+                "model": eng["model_id"],
+                "messages": [
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": AI_TEMPERATURE,
+            }
+            is_local = eng["api_url"].lower().startswith("http://")
+            mode_lbl = "dwujęzyczna" if has_source else "jednojęzyczna"
+            sub_lbl = f" [blok {b_idx}/{len(blocks)}]" if len(blocks) > 1 else ""
+            _supervisor_acquire(eng["api_url"], eng["model_id"])
+            t_req_start = time.monotonic()
+            try:
+                print(f"  🎓 Korekta {mode_lbl}{sub_lbl} przez [{eng['name']}] ({eng['model_id']})...")
+                if is_local and local_gpu_lock is not None:
+                    with local_gpu_lock:
+                        raw_corr = safe_chat_completion(
+                            eng["api_url"],
+                            eng["api_key"],
+                            payload,
+                            idle_timeout=300,
+                            total_timeout=900,
+                            max_retries=2,
+                            retry_delays=[8, 18],
+                            apply_controls=True,
+                            apply_temperature=True,
+                        )
+                else:
+                    raw_corr = safe_chat_completion(
+                        eng["api_url"],
+                        eng["api_key"],
+                        payload,
+                        idle_timeout=300 if is_local else CLOUD_STREAM_IDLE_TIMEOUT,
+                        total_timeout=900 if is_local else max(240, CLOUD_STREAM_IDLE_TIMEOUT * 4),
+                        max_retries=2,
+                        retry_delays=[8, 18],
+                        apply_controls=True,
+                        apply_temperature=True,
+                    )
+                if True:
+                    elapsed_req = time.monotonic() - t_req_start
+                    corrected = (raw_corr or "").strip()
+                    corrected = re.sub(
+                        r"<(?:think|thought)>.*?</(?:think|thought)>|<\|thought\|>.*?<\|thought\|>",
+                        "",
+                        corrected,
+                        flags=re.DOTALL | re.IGNORECASE,
+                    ).strip()
+                    if corrected.startswith("```"):
+                        corrected = re.sub(r"^```[a-zA-Z]*\s*", "", corrected)
+                        corrected = re.sub(r"\s*```$", "", corrected).strip()
+                    corrected = re.sub(r"<SOURCE_TEXT>.*?</SOURCE_TEXT>", "", corrected, flags=re.DOTALL | re.IGNORECASE).strip()
+                    corrected = re.sub(r"</?DRAFT_HTML>\s*", "", corrected, flags=re.IGNORECASE).strip()
+                    corrected = re.sub(r"(?<!<)\b(?:paragraph|\.p)>", "", corrected, flags=re.IGNORECASE)
+                    corrected, ai_gloss_updates = extract_ai_glossary_updates_from_response(corrected)
+                    if '"output"' in corrected:
+                        corrected = _unwrap_llm_json_response(corrected)
+
+                    corr_soup = BeautifulSoup(corrected, "html.parser")
+                    corr_plain = corr_soup.get_text(" ", strip=True)
+                    corr_txt_len = len(corr_plain)
+                    blk_soup = BeautifulSoup(blk_html, "html.parser")
+                    blk_plain = blk_soup.get_text(" ", strip=True)
+                    blk_p_count = len(blk_soup.find_all("p"))
+                    corr_p_count = len(corr_soup.find_all("p"))
+
+                    if blk_txt_len >= 250:
+                        min_len = int(blk_txt_len * 0.78)
+                        max_len = int(blk_txt_len * 1.32)
+                    elif blk_txt_len >= 80:
+                        min_len = int(blk_txt_len * 0.68)
+                        max_len = int(blk_txt_len * 1.45)
+                    else:
+                        min_len = 3
+                        max_len = max(220, int(blk_txt_len * 2.5))
+
+                    p_ratio_ok = True
+                    if blk_p_count >= 4:
+                        p_ratio_ok = (corr_p_count >= max(2, int(blk_p_count * 0.75))) and (corr_p_count <= int(blk_p_count * 1.35) + 1)
+
+                    suspicious_ellipsis = (
+                        corr_plain.endswith(("...", "…"))
+                        and not blk_plain.endswith(("...", "…"))
+                        and corr_txt_len < int(blk_txt_len * 0.90)
+                    )
+                    lang_ok, lang_reason = _passes_language_guard(corr_plain, target_lang_name, src_excerpt if has_source else "")
+
+                    m_sig = _eng_sig(eng["api_url"], eng["model_id"])
+                    if not corrected or not (min_len <= corr_txt_len <= max_len) or not p_ratio_ok or suspicious_ellipsis or not lang_ok:
+                        if not lang_ok:
+                            rej_reason = lang_reason
+                        elif suspicious_ellipsis:
+                            rej_reason = f"ucięty koniec wielokropkiem ({corr_txt_len} vs {blk_txt_len})"
+                        elif not p_ratio_ok:
+                            rej_reason = f"zgubione/nadmiarowe akapity ({corr_p_count} vs {blk_p_count})"
+                        else:
+                            rej_reason = f"podejrzana długość tekstu ({corr_txt_len} vs {blk_txt_len})"
+                        print(f"  [!] Korekta odrzucona ({eng['model_id']}{sub_lbl}): {rej_reason}.")
+                        if not is_local:
+                            with _COOLDOWN_LOCK:
+                                _MODEL_REJECT_STREAK[m_sig] = _MODEL_REJECT_STREAK.get(m_sig, 0) + 1
+                                streak = _MODEL_REJECT_STREAK[m_sig]
+                            if streak >= 2:
+                                _mark_model_cooldown(eng["api_url"], eng["model_id"], cooldown_sec=600, reason="2x pusta/odrzucona odpowiedź")
+                                with _COOLDOWN_LOCK:
+                                    _MODEL_REJECT_STREAK[m_sig] = 0
+                        continue
+
+                    _supervisor_record_success(eng["api_url"], eng["model_id"], elapsed_req)
+                    if used_model_out is not None:
+                        used_model_out.append(eng["model_id"])
+                    if ai_gloss_updates and glossary_path and DYNAMIC_GLOSSARY_AI:
+                        saved_u = merge_ai_glossary_updates(glossary_path, ai_gloss_updates, source=f"teacher:{eng['model_id']}")
+                        if saved_u:
+                            print("  ✨ [Nauczyciel AI → Glosariusz] Dopisano: " + ", ".join(f"{o} → {t}" for o, t in saved_u), flush=True)
+                    blk_result = corrected
+                    any_block_improved = True
+                    break
+            except Exception as e:
+                err_s = str(e)
+                low_e = err_s.lower()
+                if not is_local and ("timed out" in low_e or isinstance(e, TimeoutError)):
+                    _supervisor_record_timeout(eng["api_url"], eng["model_id"], reason=f"timeout ciszy {CLOUD_STREAM_IDLE_TIMEOUT}s")
+                elif is_local and ("refused" in low_e or "10061" in low_e or "failed to establish" in low_e):
+                    _mark_provider_dead(eng["api_url"], eng["api_key"], "serwer lokalny nie odpowiada")
+                print(f"  [!] Korekta przez {eng['model_id']}{sub_lbl} nie powiodła się ({err_s}) — przechodzę do kolejnego silnika.")
+            finally:
+                _supervisor_release(eng["api_url"], eng["model_id"])
+
+        final_blocks.append(blk_result)
+
+    if not any_block_improved:
+        return False
+
+    merged_corrected = "\n".join(final_blocks)
+    for tok, orig_b64 in b64_map.items():
+        merged_corrected = re.sub(re.escape(tok), lambda _, v=orig_b64: v, merged_corrected, flags=re.IGNORECASE)
+    for tok, orig_slot in slot_map.items():
+        merged_corrected = re.sub(rf"<p>\s*{re.escape(tok)}\s*</p>|{re.escape(tok)}", lambda _, v=orig_slot: v, merged_corrected, flags=re.IGNORECASE)
+
+    out_full = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{merged_corrected}\n</body></html>"
+    tmp_pr = html_path + ".pr_tmp.html"
+    try:
+        with open(tmp_pr, "w", encoding="utf-8") as f_out:
+            f_out.write(out_full)
+
+        is_loop, loop_reason = has_repetition_loop(tmp_pr)
+        if is_loop:
+            print(f"  [!] Korekta odrzucona: wykryto pętlę ({loop_reason}).")
+            os.remove(tmp_pr)
+            return False
+
+        os.replace(tmp_pr, html_path)
+        return True
+    except Exception:
+        if os.path.exists(tmp_pr):
+            try:
+                os.remove(tmp_pr)
+            except Exception:
+                pass
+        return False
+
+# ============================================================
+# BRAMKA JAKOŚCI (ETAP 4.5 — AUDYT PRZED ZŁOŻENIEM + AUTO-NAPRAWA)
+# ============================================================
+_QG_PT_UNIQUE_MARKERS = {
+    "não", "também", "entretanto", "porém", "você", "vocês", "senhora",
+    "então", "assim", "muito", "todos", "todas", "pelos", "pelas", "ainda",
+    "através", "conosco", "coração", "atenção", "emoção", "razão", "irmão",
+}
+_QG_ARTIFACT_HTML_RE = re.compile(
+    r"(?:(?<!<)\b(?:paragraph|\.p)>|</?(?:DRAFT_HTML|SOURCE_TEXT)>)",
+    flags=re.IGNORECASE,
+)
+_QG_UNTRANSLATED_LABELS_RE = re.compile(
+    r"\b(?:Psicografada|Psicografado|Ditada\s+pel[oa]|Ditado\s+pel[oa]|"
+    r"Federação\s+Espírita|Versão\s+digitalizada)\b",
+    flags=re.IGNORECASE,
+)
+_QG_GLUED_CAMEL_RE = re.compile(
+    r"(?<![A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż])[a-ząćęłńóśźż]{2,}[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}"
+)
+_QG_CAMEL_WHITELIST = {
+    "iphone", "ipad", "ipod", "icloud", "imac", "ebay", "youtube", "paypal",
+    "javascript", "typescript", "chatgpt", "openai", "github", "gitlab",
+    "macbook", "playstation", "powerpoint", "onedrive", "sharepoint",
+    "whatsapp", "tiktok", "linkedin", "wordpress", "latex", "mathml",
+    "pypdf", "docling", "libreoffice", "bricscad", "capcut", "wechat",
+    "alipay", "surfshark", "tailscale", "handbrake", "makemkv", "mcdonald",
+    "mcdonalds", "macallister", "deinkarnacja",
+}
+
+
+def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> str:
+    plain = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(plain) < 75:
+        return ""
+    words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
+    if len(words) < 12:
+        return ""
+
+    if target_lang == "pl":
+        pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
+        en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
+        pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
+        pt_unique = sum(1 for w in words if w in _QG_PT_UNIQUE_MARKERS or w.endswith(("ção", "ções", "ões")))
+        pl_diac = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
+        if en_hits >= 4 and en_hits > pl_hits * 1.4:
+            return "EN"
+        if (pt_hits >= 4 and pt_hits > pl_hits * 1.4) or (pt_unique >= 2 and pl_hits <= 1 and pl_diac == 0):
+            return "PT"
+        if len(plain) >= 280 and pl_diac == 0 and pl_hits < 3:
+            return "NO_PL"
+
+    if src_words and len(plain) >= 110:
+        out_words = {w for w in words if len(w) >= 4}
+        if len(out_words) >= 10:
+            overlap = len(src_words & out_words) / len(out_words)
+            if target_lang == "pl":
+                pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
+                if overlap >= 0.55 and pl_hits <= 1:
+                    return "ORIG"
+            elif overlap >= 0.65:
+                return "ORIG"
+    return ""
+
+
+def _qg_check_language_by_paragraphs(
+    soup: BeautifulSoup,
+    html_plain: str,
+    src_plain: str,
+    target_lang: str,
+) -> list[str]:
+    issues: list[str] = []
+    if len(html_plain) >= 90:
+        words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
+        if len(words) >= 15:
+            if target_lang == "pl":
+                pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
+                en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
+                pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
+                pl_diac = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", html_plain))
+                if en_hits >= 4 and en_hits > pl_hits * 1.4:
+                    issues.append(f"WYCIEK EN (PL={pl_hits}, EN={en_hits})")
+                if pt_hits >= 4 and pt_hits > pl_hits * 1.4:
+                    issues.append(f"WYCIEK PT (PL={pl_hits}, PT={pt_hits})")
+                if len(html_plain) >= 300 and pl_diac == 0 and pl_hits < 3:
+                    issues.append("BRAK POLSKICH ZNAKÓW")
+            if src_plain and len(src_plain) >= 90:
+                src_w = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_plain.lower()))
+                out_w = {w for w in words if len(w) >= 4}
+                if src_w and out_w:
+                    ov = len(src_w & out_w) / max(1, len(out_w))
+                    if ov >= 0.42:
+                        issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({ov:.0%} zbieżności)")
+
+    src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", (src_plain or "").lower()))
+    p_texts = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    if not p_texts:
+        return issues
+
+    counts = {"EN": 0, "PT": 0, "ORIG": 0, "NO_PL": 0}
+    flagged: set[int] = set()
+    for idx_p, txt in enumerate(p_texts):
+        hit = _qg_check_block_lang(txt, src_words, target_lang)
+        if hit:
+            counts[hit] += 1
+            flagged.add(idx_p)
+
+    for idx_p in range(len(p_texts) - 1):
+        if idx_p in flagged or (idx_p + 1) in flagged:
+            continue
+        if len(p_texts[idx_p]) < 140 or len(p_texts[idx_p + 1]) < 140:
+            hit = _qg_check_block_lang(p_texts[idx_p] + " " + p_texts[idx_p + 1], src_words, target_lang)
+            if hit in ("EN", "PT", "ORIG"):
+                counts[hit] += 1
+                flagged.add(idx_p)
+                flagged.add(idx_p + 1)
+
+    if counts["EN"] > 0 and not any("WYCIEK EN" in s for s in issues):
+        issues.append(f"WYCIEK EN ({counts['EN']} akap.)")
+    if counts["PT"] > 0 and not any("WYCIEK PT" in s for s in issues):
+        issues.append(f"WYCIEK PT ({counts['PT']} akap.)")
+    if counts["ORIG"] > 0 and not any("NIEPRZETŁUMACZONY" in s for s in issues):
+        issues.append(f"NIEPRZETŁUMACZONY FRAGMENT ({counts['ORIG']} akap.)")
+    if counts["NO_PL"] > 0 and not any("BRAK POLSKICH ZNAKÓW" in s for s in issues) and not counts["EN"] and not counts["PT"]:
+        issues.append(f"BRAK POLSKICH ZNAKÓW ({counts['NO_PL']} akap.)")
+    return issues
+
+
+def _qg_detect_duplicate_blocks(soup: BeautifulSoup) -> tuple[int, int, int]:
+    blocks: list[tuple[str, set[str], bool]] = []
+    heading_norms: list[str] = []
+
+    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
+        raw = tag.get_text(" ", strip=True)
+        norm = _normalize_text(raw)
+        if not norm:
+            continue
+        has_num = bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw))
+        is_hdr = tag.name in ("h1", "h2", "h3", "h4") or (len(raw) <= 85 and has_num)
+        if is_hdr:
+            h_clean = _strip_leading_chapter_num(norm)
+            if len(h_clean) >= 4 and (has_num or len(h_clean.split()) >= 2):
+                heading_norms.append(h_clean)
+        if len(norm) >= 45:
+            stems = {w[:5] for w in norm.split() if len(w) >= 4}
+            blocks.append((norm, stems, is_hdr))
+
+    dup_headings = 0
+    for i in range(len(heading_norms)):
+        for j in range(i + 1, min(len(heading_norms), i + 6)):
+            if _heading_match_score(heading_norms[i], heading_norms[j], heading_norms[j]) >= 0.80:
+                dup_headings += 1
+                break
+
+    n = len(blocks)
+    if n < 2:
+        return 0, 0, dup_headings
+
+    def _sim(a: int, b: int, strict: bool = False) -> bool:
+        ta, sa, _ = blocks[a]
+        tb, sb, _ = blocks[b]
+        if min(len(ta), len(tb)) / max(1, max(len(ta), len(tb))) < (0.50 if strict else 0.42):
+            return False
+        jacc = (len(sa & sb) / max(1, len(sa | sb))) if (sa and sb) else 0.0
+        if jacc < (0.30 if strict else 0.24):
+            return False
+        ratio = difflib.SequenceMatcher(None, ta[:500], tb[:500]).ratio()
+        return (ratio >= 0.54 or jacc >= 0.44) if strict else (ratio >= 0.46 or jacc >= 0.38)
+
+    dup_paras = 0
+    max_block = 0
+    skip: set[int] = set()
+    i = 0
+    while i < n - 1:
+        if i in skip:
+            i += 1
+            continue
+        found_j = -1
+        for j in range(i + 1, min(n, i + 15)):
+            if j in skip:
+                continue
+            if _sim(i, j, strict=(j - i <= 2)):
+                found_j = j
+                break
+        if found_j == -1:
+            i += 1
+            continue
+        k = 1
+        while (
+            i + k < found_j
+            and found_j + k < n
+            and (found_j + k) not in skip
+            and _sim(i + k, found_j + k, strict=False)
+        ):
+            k += 1
+        if k >= 2:
+            dup_paras += k
+            max_block = max(max_block, k)
+            for off in range(k):
+                skip.add(found_j + off)
+            i += k
+            continue
+        if found_j - i <= 4 and len(blocks[i][0]) >= 75 and _sim(i, found_j, strict=True):
+            dup_paras += 1
+            max_block = max(max_block, 1)
+            skip.add(found_j)
+        i += 1
+    return dup_paras, max_block, dup_headings
+
+
+def _qg_check_sentence_continuity(soup: BeautifulSoup) -> tuple[int, int]:
+    elems = [t for t in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]) if t.get_text(" ", strip=True)]
+    if len(elems) < 2:
+        return 0, 0
+    orph_lower = 0
+    mid_trunc = 0
+    for idx in range(1, len(elems)):
+        prev_tag, cur_tag = elems[idx - 1], elems[idx]
+        if cur_tag.name != "p":
+            continue
+        cur_txt = cur_tag.get_text(" ", strip=True)
+        prev_txt = prev_tag.get_text(" ", strip=True)
+        if len(cur_txt) < 25:
+            continue
+        if re.match(r"^[a-ząćęłńóśźż]{2,}", cur_txt):
+            if prev_tag.name in ("h1", "h2", "h3", "h4") or (
+                bool(re.search(r'[.!?…"”»]\s*$', prev_txt)) and len(prev_txt) >= 40
+            ):
+                orph_lower += 1
+        if prev_tag.name == "p" and len(prev_txt) >= 60:
+            if not re.search(r'[.!?…:;,"”»\)\]\-–—]\s*$', prev_txt):
+                if re.match(r'^[A-ZĄĆĘŁŃÓŚŹŻ„"«—–\-]', cur_txt):
+                    mid_trunc += 1
+    return orph_lower, mid_trunc
+
+
+def _qg_extract_chapter_num(title: str) -> str:
+    m = re.match(r"^\s*(\d{1,3})(?:[\.\)\-–—:]|\s+|$)", (title or "").strip())
+    return m.group(1) if m else ""
+
+
+def _qg_check_toc_missing(
+    chunk_soups: dict[int, BeautifulSoup],
+    chunk_page_ranges: dict[int, tuple[int, int]],
+    toc_translated: list[list],
+    skipped_toc_pages: set[int] | None = None,
+    running_headers: set[str] | None = None,
+) -> dict[int, list[str]]:
+    """Sprawdza z dokładnością do rzeczywistych zakresów stron, czy rozdziały z TOC występują w odpowiadających paczkach."""
+    missing_by_chunk: dict[int, list[str]] = {}
+    if not toc_translated or not chunk_soups:
+        return missing_by_chunk
+    skip_p = skipped_toc_pages or set()
+    rh_set = running_headers or set()
+    sorted_chunks = sorted(chunk_soups.keys())
+
+    chunk_headings: dict[int, list[str]] = {}
+    chunk_paras: dict[int, list[str]] = {}
+    chunk_chap_nums: dict[int, set[str]] = {}
+    for c_idx, sp in chunk_soups.items():
+        hs = []
+        ps = []
+        cnums: set[str] = set()
+        for h in sp.find_all(["h1", "h2", "h3", "h4"]):
+            raw_h = h.get_text(" ", strip=True)
+            if raw_h:
+                hs.append(_normalize_text(raw_h))
+                cn = _qg_extract_chapter_num(raw_h)
+                if cn:
+                    cnums.add(cn)
+        for p in sp.find_all("p"):
+            raw_p = p.get_text(" ", strip=True)
+            if raw_p:
+                ps.append(_normalize_text(raw_p))
+                if len(raw_p) <= 110 and not raw_p.endswith((".", "!", "?", ";", ",")):
+                    cn = _qg_extract_chapter_num(raw_p)
+                    if cn:
+                        cnums.add(cn)
+        chunk_headings[c_idx] = hs
+        chunk_paras[c_idx] = ps
+        chunk_chap_nums[c_idx] = cnums
+
+    for item in toc_translated:
+        if not isinstance(item, list) or len(item) < 3:
+            continue
+        tr_title = str(item[1] or "").strip()
+        try:
+            orig_page = int(item[2])
+        except Exception:
+            continue
+        if orig_page in skip_p:
+            continue
+        orig_title = str(item[3] if len(item) > 3 else tr_title).strip()
+        match_tr = str(item[4] if len(item) > 4 else tr_title).strip()
+
+        # Ignoruj fałszywe wpisy TOC pochodzące z żywej paginy (np. 'Francisco Cândido Xavier...')
+        if rh_set:
+            t_rh_o = _normalize_text(_strip_running_header_digits(orig_title))
+            t_rh_t = _normalize_text(_strip_running_header_digits(tr_title))
+            if any(
+                (cand and (cand == rh or difflib.SequenceMatcher(None, cand, rh).ratio() >= 0.85))
+                for cand in (t_rh_o, t_rh_t)
+                for rh in rh_set
+            ):
+                continue
+
+        norm_tr = _strip_leading_chapter_num(_normalize_text(match_tr))
+        norm_orig = _strip_leading_chapter_num(_normalize_text(orig_title))
+        if len(norm_tr) < 4:
+            continue
+
+        owner_chunk = -1
+        for c_idx in sorted_chunks:
+            ps_r, pe_r = chunk_page_ranges.get(c_idx, (0, 0))
+            if ps_r > 0 and ps_r <= orig_page <= pe_r:
+                owner_chunk = c_idx
+                break
+        if owner_chunk == -1 or owner_chunk not in chunk_soups:
+            continue
+
+        search_chunks = [c for c in sorted_chunks if abs(c - owner_chunk) <= 2]
+        found = False
+        for c_idx in search_chunks:
+            if any(_heading_match_score(h, norm_tr, norm_orig) >= 0.60 for h in chunk_headings[c_idx]):
+                found = True
+                break
+            def _qg_glued_start(p_n: str, ref: str) -> bool:
+                if not ref or len(ref) < 4:
+                    return False
+                p_nn = _strip_leading_chapter_num(p_n)
+                if p_n.startswith(ref + " ") or p_nn.startswith(ref + " ") or p_n == ref or p_nn == ref:
+                    if len(ref.split()) == 1:
+                        return len(p_n) <= 85 or p_nn != p_n
+                    return True
+                return False
+
+            for p_norm in chunk_paras[c_idx]:
+                if (
+                    (len(p_norm) <= 110 and _heading_match_score(p_norm, norm_tr, norm_orig) >= 0.72)
+                    or _qg_glued_start(p_norm, norm_tr)
+                    or _qg_glued_start(p_norm, norm_orig)
+                ):
+                    found = True
+                    break
+            if found:
+                break
+
+        # Jeśli numer rozdziału zgadza się z nagłówkiem w docelowej paczce (±1), uznaj tłumaczenie za synonim
+        if not found:
+            chap_num = _qg_extract_chapter_num(orig_title) or _qg_extract_chapter_num(match_tr) or _qg_extract_chapter_num(tr_title)
+            if chap_num:
+                near_chunks = [c for c in sorted_chunks if abs(c - owner_chunk) <= 1]
+                if any(chap_num in chunk_chap_nums[c] for c in near_chunks):
+                    found = True
+
+        if not found:
+            for c_idx in sorted_chunks:
+                if any(_heading_match_score(h, norm_tr, norm_orig) >= 0.74 for h in chunk_headings[c_idx]) or any(
+                    (len(p) <= 110 and _heading_match_score(p, norm_tr, norm_orig) >= 0.76)
+                    for p in chunk_paras[c_idx]
+                ):
+                    found = True
+                    break
+            if not found:
+                missing_by_chunk.setdefault(owner_chunk, []).append(f"{tr_title} (str. {orig_page})")
+
+    return missing_by_chunk
+
+
+def _qg_audit_single_chunk(
+    html_path: str,
+    src_plain: str,
+    target_lang: str,
+    missing_toc_titles: list[str] | None = None,
+    proofread_only: bool = False,
+) -> dict:
+    """Audyt pojedynczej paczki HTML przed złożeniem książki. Zwraca słownik z flagami krytycznymi i ostrzeżeniami."""
+    if not html_path or not os.path.exists(html_path):
+        return {
+            "crit": ["BRAK PLIKU HTML"],
+            "warn": [],
+            "ratio": 0.0,
+            "html_len": 0,
+            "src_len": len(src_plain or ""),
+            "dup_cnt": 0,
+            "max_dup_blk": 0,
+        }
+    if html_path.lower().endswith("_toc_skipped.html"):
+        return {
+            "crit": [],
+            "warn": [],
+            "ratio": None,
+            "html_len": 0,
+            "src_len": 0,
+            "dup_cnt": 0,
+            "max_dup_blk": 0,
+        }
+
+    try:
+        with open(html_path, "r", encoding="utf-8", errors="replace") as f:
+            raw_html = f.read()
+    except Exception as e:
+        return {
+            "crit": [f"BŁĄD ODCZYTU HTML: {e}"],
+            "warn": [],
+            "ratio": None,
+            "html_len": 0,
+            "src_len": len(src_plain or ""),
+            "dup_cnt": 0,
+            "max_dup_blk": 0,
+        }
+
+    soup_full = BeautifulSoup(raw_html, "html.parser")
+    for _bad in soup_full.find_all(["head", "style", "script", "noscript", "title", "meta", "link"]):
+        _bad.decompose()
+    soup = BeautifulSoup(soup_full.body.decode_contents(), "html.parser") if soup_full.body else soup_full
+    html_plain = soup.get_text(" ", strip=True)
+    if '"output":' in html_plain:
+        _j_parts = []
+        for _jm in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', html_plain, flags=re.DOTALL):
+            try:
+                _j_parts.append(json.loads(f'"{_jm.group(1)}"'))
+            except Exception:
+                _j_parts.append(_jm.group(1))
+        if _j_parts:
+            _non_j = re.sub(r"\[\s*\{.*?\}\s*\]", " ", html_plain, flags=re.DOTALL).strip()
+            html_plain = re.sub(r"\s+", " ", (_non_j + " " + " ".join(_j_parts))).strip()
+    h_len = len(html_plain)
+    s_len = len((src_plain or "").strip())
+    ratio = (h_len / s_len) if s_len >= 150 else None
+
+    crit: list[str] = []
+    warn: list[str] = []
+
+    if ratio is not None:
+        crit_thr = 0.55 if s_len < 600 else 0.72
+        warn_thr = 0.68 if s_len < 600 else 0.80
+        if ratio < crit_thr:
+            crit.append(f"UCIĘTY TEKST ({ratio:.0%} oryginału)")
+        elif ratio < warn_thr:
+            warn.append(f"krótka paczka ({ratio:.0%})")
+        elif ratio > 1.40:
+            warn.append(f"nadmiar tekstu ({ratio:.0%})")
+    elif h_len < 150 and s_len >= 250:
+        crit.append("PUSTA/UCIĘTA PACZKA")
+
+    src_stripped = (src_plain or "").strip()
+    src_ended_sentence = bool(re.search(r'[.!?…"”»]\s*$', src_stripped))
+    if (
+        html_plain.endswith(("...", "…"))
+        and src_stripped
+        and not src_stripped.endswith(("...", "…"))
+        and (src_ended_sentence or (ratio is not None and ratio < 0.88))
+    ):
+        crit.append("URWANY KONIEC (...)")
+
+    is_loop, loop_reason = has_repetition_loop(html_path)
+    if is_loop:
+        crit.append(f"ZAPĘTLENIE ({loop_reason})")
+
+    # W trybie PROOFREAD_ONLY źródło jest już w języku docelowym — nie porównuj zbieżności ze źródłem
+    lang_src = "" if proofread_only else (src_plain or "")
+    crit.extend(_qg_check_language_by_paragraphs(soup, html_plain, lang_src, target_lang))
+
+    is_low_vol = (ratio is not None and ratio < 0.88)
+    if missing_toc_titles:
+        if is_low_vol or len(missing_toc_titles) >= 2:
+            crit.append("BRAK ROZDZIAŁU Z TOC: " + ", ".join(missing_toc_titles))
+        else:
+            warn.append("niezgodny tytuł z TOC (możliwy synonim): " + ", ".join(missing_toc_titles))
+
+    dup_cnt, max_dup_blk, dup_hdrs = _qg_detect_duplicate_blocks(soup)
+    if max_dup_blk >= 3 or dup_cnt >= 4:
+        crit.append(f"DUBLE WIELOAKAPITOWE ({dup_cnt} akap., blok {max_dup_blk})")
+    elif dup_cnt > 0:
+        warn.append(f"zdublowane akapity: {dup_cnt}")
+    if dup_hdrs > 0:
+        warn.append(f"zdublowany nagłówek: {dup_hdrs}")
+
+    orph_lower, mid_trunc = _qg_check_sentence_continuity(soup)
+    total_cont = orph_lower + mid_trunc
+    if (total_cont >= 2 and is_low_vol) or total_cont >= 5:
+        crit.append(f"URWANY TEKST / BRAK CIĄGŁOŚCI (mała lit.: {orph_lower}, urwane: {mid_trunc})")
+    elif total_cont >= 1:
+        warn.append(f"drobne przerwania akapitów / OCR (mała lit.: {orph_lower}, urwane: {mid_trunc})")
+
+    if _QG_ARTIFACT_HTML_RE.findall(raw_html):
+        warn.append("wyciek tagów HTML")
+    if target_lang == "pl" and _QG_UNTRANSLATED_LABELS_RE.findall(html_plain):
+        warn.append("nieprzetłumaczone etykiety")
+    for p in soup.find_all("p"):
+        ptxt = p.get_text(" ", strip=True)
+        if len(ptxt) >= 40:
+            hits = [m.group(0) for m in _QG_GLUED_CAMEL_RE.finditer(ptxt) if m.group(0).lower() not in _QG_CAMEL_WHITELIST]
+            if len(hits) >= 2:
+                warn.append("zbita poezja")
+                break
+
+    return {
+        "crit": crit,
+        "warn": warn,
+        "ratio": ratio,
+        "html_len": h_len,
+        "src_len": s_len,
+        "dup_cnt": dup_cnt,
+        "max_dup_blk": max_dup_blk,
+    }
+
+
+def _qg_try_instant_dedupe_file(html_path: str) -> int:
+    """Poziom 1 (0 tokenów AI): usuwa zdublowane bloki w pojedynczej paczce HTML i zapisuje plik."""
+    if not html_path or not os.path.exists(html_path):
+        return 0
+    try:
+        with open(html_path, "r", encoding="utf-8", errors="replace") as f:
+            raw_html = f.read()
+        soup = BeautifulSoup(raw_html, "html.parser")
+        body_html = soup.body.decode_contents() if soup.body else raw_html
+        deduped_list, removed = deduplicate_adjacent_paragraphs([body_html])
+        if removed > 0:
+            out_full = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{deduped_list[0]}\n</body></html>"
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(out_full)
+        return removed
+    except Exception:
+        return 0
+
+
+def run_quality_gate_and_heal(
+    html_files: dict[int, str],
+    chunk_page_ranges: dict[int, tuple[int, int]],
+    input_pdf: str,
+    is_epub: bool,
+    epub_data: dict | None,
+    pdf_reader: PdfReader | None,
+    output_dir: str,
+    base_name: str,
+    target_lang: str,
+    target_lang_name: str,
+    translation_chain: list[dict],
+    proofread_chain: list[dict],
+    progress: dict,
+    progress_file: str,
+    toc_translated: list[list],
+    skipped_toc_pages: set[int],
+    running_headers: set[str],
+    use_glossary: bool,
+    glossary_file: str,
+    doctranslate_exe: str,
+    chunk_pdfs: list[str],
+    rebuild_only: bool = False,
+    proofread_only: bool = False,
+    max_heal_passes: int = 1,
+) -> dict:
+    """
+    Etap 4.5 — Bramka Jakości przed złożeniem HTML/PDF/EPUB.
+    1) Audytuje wszystkie paczki 1:1 (objętość, język akapit po akapicie, duble wieloakapitowe, ciągłość zdań, TOC).
+    2) Poziom 1 (natychmiastowy): czyści duble bez AI i weryfikuje, czy pod dublem nie kryło się ucięcie.
+    3) Poziom 2 (Auto-Naprawa AI): dla pozostałych paczek krytycznych wykonuje ponowny Draft + Korektę
+       z zabezpieczeniem przed pogorszeniem (rollback jeśli naprawa wypadła gorzej).
+    """
+    lang_upper = target_lang.upper()
+    print("\n" + "=" * 68)
+    print(f"🛡️  ETAP 4.5 — BRAMKA JAKOŚCI (audyt {len(html_files)} paczek przed złożeniem)")
+    print("=" * 68, flush=True)
+    emit_progress(83, "🛡️ Bramka Jakości (audyt)...")
+
+    # Pre-ekstrakcja tekstu źródłowego 1:1 dla każdej paczki
+    src_texts: dict[int, str] = {}
+    for idx in sorted(html_files.keys()):
+        if html_files[idx].lower().endswith("_toc_skipped.html"):
+            src_texts[idx] = ""
+            continue
+        if is_epub and epub_data and 1 <= idx <= len(epub_data["chunks"]):
+            src_texts[idx] = re.sub(r"\[\[IMG:[^\]]+\]\]", " ", epub_data["chunks"][idx - 1]).strip()
+        elif not is_epub and idx in chunk_page_ranges:
+            ps, pe = chunk_page_ranges[idx]
+            src_texts[idx] = extract_pages_raw_text(
+                input_pdf, ps, pe,
+                skip_pages=skipped_toc_pages, running_headers=running_headers,
+            )
+        else:
+            src_texts[idx] = ""
+
+    def _audit_all() -> dict[int, dict]:
+        soups_map: dict[int, BeautifulSoup] = {}
+        for c_i, hp in html_files.items():
+            if hp and os.path.exists(hp) and not hp.lower().endswith("_toc_skipped.html"):
+                try:
+                    with open(hp, "r", encoding="utf-8", errors="replace") as fh:
+                        _sp_raw = BeautifulSoup(fh.read(), "html.parser")
+                    for _b in _sp_raw.find_all(["head", "style", "script", "noscript", "title", "meta", "link"]):
+                        _b.decompose()
+                    soups_map[c_i] = BeautifulSoup(_sp_raw.body.decode_contents(), "html.parser") if _sp_raw.body else _sp_raw
+                except Exception:
+                    pass
+        missing_toc = _qg_check_toc_missing(soups_map, chunk_page_ranges, toc_translated, skipped_toc_pages, running_headers=running_headers)
+        results: dict[int, dict] = {}
+        for c_i in sorted(html_files.keys()):
+            results[c_i] = _qg_audit_single_chunk(
+                html_files[c_i],
+                src_texts.get(c_i, ""),
+                target_lang,
+                missing_toc_titles=missing_toc.get(c_i),
+                proofread_only=proofread_only,
+            )
+        return results
+
+    audit = _audit_all()
+
+    # Poziom 1 (natychmiastowa deduplikacja bez AI): obnaża ukryte ucięcia i naprawia czyste duble za darmo
+    tier1_fixed = 0
+    if FIX_DEDUPE and not rebuild_only:
+        for idx, res in sorted(audit.items()):
+            if res["dup_cnt"] >= 2 or res["max_dup_blk"] >= 2:
+                rem = _qg_try_instant_dedupe_file(html_files[idx])
+                if rem > 0:
+                    tier1_fixed += 1
+                    print(f"  🧹 [Bramka Poziom 1] Paczka #{idx}: usunięto {rem} zdublowanych akapitów przed ponowną oceną.")
+        if tier1_fixed > 0:
+            audit = _audit_all()
+
+    crit_chunks = sorted(idx for idx, r in audit.items() if r["crit"])
+    warn_chunks = sorted(idx for idx, r in audit.items() if not r["crit"] and r["warn"])
+
+    if not crit_chunks:
+        print(f"🛡️  BRAMKA JAKOŚCI: ✅ {len(html_files)}/{len(html_files)} paczek bez błędów krytycznych (ostrzeżenia: {len(warn_chunks)}).")
+        if warn_chunks:
+            for w_idx in warn_chunks[:10]:
+                print(f"    ⚠️ Paczka #{w_idx}: " + " ; ".join(audit[w_idx]["warn"]))
+        return {
+            "total": len(html_files),
+            "initial_critical": [],
+            "healed_chunks": [],
+            "remaining_critical": [],
+            "remaining_warnings": warn_chunks,
+            "summary_line": f"🛡️ Bramka Jakości: ✅ {len(html_files)}/{len(html_files)} paczek czystych (0 krytycznych, {len(warn_chunks)} ostrzeżeń).",
+        }
+
+    print(f"⚠️  [Bramka Jakości] Wykryto {len(crit_chunks)} paczek z błędami krytycznymi: {crit_chunks}")
+    for c_idx in crit_chunks:
+        r = audit[c_idx]
+        r_str = f"{r['ratio']*100:.0f}%" if r["ratio"] is not None else "n/d"
+        print(f"    ❌ Paczka #{c_idx} ({r['html_len']}/{r['src_len']} zn., {r_str}): " + " ; ".join(r["crit"]))
+
+    healed_chunks: list[int] = []
+    if rebuild_only or max_heal_passes <= 0:
+        reason_skip = "tryb --rebuild (bez AI)" if rebuild_only else "wyłączona auto-naprawa"
+        print(f"ℹ️  [Bramka Jakości] Pomijam auto-naprawę AI ({reason_skip}) — kontynuuję składanie.")
+        return {
+            "total": len(html_files),
+            "initial_critical": crit_chunks,
+            "healed_chunks": [],
+            "remaining_critical": crit_chunks,
+            "remaining_warnings": warn_chunks,
+            "summary_line": f"🛡️ Bramka Jakości (tylko audyt): ❌ {len(crit_chunks)} krytycznych {crit_chunks}, ⚠️ {len(warn_chunks)} ostrzeżeń.",
+        }
+
+    # Poziom 2: Automatyczna runda naprawcza AI (tylko dla wykrytych paczek krytycznych)
+    for pass_no in range(1, max_heal_passes + 1):
+        targets = sorted(idx for idx, r in audit.items() if r["crit"])
+        if not targets:
+            break
+        print(f"\n🔧 [Bramka Jakości — Auto-Naprawa {pass_no}/{max_heal_passes}] Ponowne przetwarzanie {len(targets)} paczek: {targets}", flush=True)
+
+        for pos_t, idx in enumerate(targets, start=1):
+            emit_progress(83, f"🔧 Bramka Jakości: naprawa #{idx} ({pos_t}/{len(targets)})")
+            old_path = html_files[idx]
+            old_audit = audit[idx]
+            old_score = (len(old_audit["crit"]), len(old_audit["warn"]))
+            prev_content = ""
+            if old_path and os.path.exists(old_path):
+                try:
+                    with open(old_path, "r", encoding="utf-8", errors="replace") as fp:
+                        prev_content = fp.read()
+                except Exception:
+                    prev_content = ""
+
+            chunk_prefix = f"{'PR_' if proofread_only else ''}{base_name}_{lang_upper}_chunk_{idx}"
+            heal_html = os.path.join(output_dir, f"{chunk_prefix}_healed.html")
+            if os.path.exists(heal_html):
+                try:
+                    os.remove(heal_html)
+                except OSError:
+                    pass
+
+            src_txt = src_texts.get(idx, "")
+            p_start, p_end = chunk_page_ranges.get(idx, (0, 0))
+            expected_headings = [it[1] for it in toc_translated if p_start <= it[2] <= p_end] if toc_translated else []
+
+            prompt_parts = []
+            if SCIENTIFIC_MODE:
+                prompt_parts.append(SCIENTIFIC_DRAFT_PROMPT)
+            g_prompt = ""
+            if use_glossary:
+                live_g = load_glossary_dict(glossary_file)
+                matched_g = filter_glossary_for_text(live_g, src_txt)
+                g_prompt = format_glossary_prompt(matched_g)
+                if g_prompt:
+                    prompt_parts.append(g_prompt)
+            if expected_headings:
+                prompt_parts.append("Use these exact chapter/section headings where they appear: " + " | ".join(expected_headings) + ".")
+            extra_prompt = " ".join(prompt_parts).strip()
+
+            print(f"\n  🔧 [Naprawa #{idx} ({pos_t}/{len(targets)})] Powód: " + " ; ".join(old_audit["crit"]), flush=True)
+            regen_ok = False
+
+            if is_epub and epub_data and 1 <= idx <= len(epub_data["chunks"]):
+                epub_md = epub_data["chunks"][idx - 1]
+                if proofread_only:
+                    regen_ok = prepare_epub_chunk_html_no_translate(epub_md, heal_html, base_name)
+                else:
+                    for eng in translation_chain:
+                        is_gt = _is_google_translate_engine(eng)
+                        if not is_gt and not _has_valid_api_key(eng["api_url"], eng["api_key"], eng.get("model_id", "")):
+                            continue
+                        if translate_epub_chunk_llm(
+                            epub_md, target_lang, target_lang_name,
+                            eng["api_url"], eng["api_key"], eng["model_id"],
+                            heal_html, base_name, extra_prompt=extra_prompt,
+                            use_google_free=is_gt,
+                        ):
+                            is_lp, _ = has_repetition_loop(heal_html)
+                            if not is_lp:
+                                regen_ok = True
+                                break
+                            try:
+                                os.remove(heal_html)
+                            except OSError:
+                                pass
+            elif not is_epub and p_start > 0:
+                chunk_pdf = os.path.join(output_dir, f"{chunk_prefix}.pdf")
+                if not os.path.exists(chunk_pdf) and pdf_reader is not None:
+                    try:
+                        w_pdf = PdfWriter()
+                        pages_to_add = [j for j in range(p_start - 1, min(p_end, len(pdf_reader.pages))) if (j + 1) not in skipped_toc_pages]
+                        for j in pages_to_add:
+                            w_pdf.add_page(pdf_reader.pages[j])
+                        with open(chunk_pdf, "wb") as f_cp:
+                            w_pdf.write(f_cp)
+                        if chunk_pdf not in chunk_pdfs:
+                            chunk_pdfs.append(chunk_pdf)
+                    except Exception:
+                        pass
+
+                if proofread_only:
+                    regen_ok = prepare_pdf_chunk_html_no_translate(
+                        input_pdf, p_start, p_end, chunk_pdf, doctranslate_exe, heal_html,
+                        skip_pages=skipped_toc_pages, running_headers=running_headers,
+                    )
+                else:
+                    for eng in translation_chain:
+                        is_gt = _is_google_translate_engine(eng)
+                        if not is_gt and not _has_valid_api_key(eng["api_url"], eng["api_key"], eng.get("model_id", "")):
+                            continue
+                        if translate_chunk_fallback_llm(
+                            input_pdf, p_start, p_end, target_lang, target_lang_name,
+                            eng["api_url"], eng["api_key"], eng["model_id"],
+                            heal_html, extra_prompt=extra_prompt,
+                            use_google_free=is_gt, chunk_pdf_path=chunk_pdf,
+                            doctranslate_exe=doctranslate_exe,
+                            skip_pages=skipped_toc_pages, running_headers=running_headers,
+                        ):
+                            is_lp, _ = has_repetition_loop(heal_html)
+                            if not is_lp:
+                                regen_ok = True
+                                break
+                            try:
+                                os.remove(heal_html)
+                            except OSError:
+                                pass
+
+            if not regen_ok or not os.path.exists(heal_html):
+                print(f"  ⚠️ [Naprawa #{idx}] Nie udało się wygenerować nowej wersji — zachowuję poprzednią paczkę.")
+                continue
+
+            # Korekta AI nowej wersji (z nowymi bezpiecznikami 2600 zn. + Language Guard)
+            if proofread_chain:
+                h_prompt = ""
+                if use_glossary:
+                    try:
+                        live_ent = load_glossary_entries(glossary_file)
+                        with open(heal_html, "r", encoding="utf-8", errors="replace") as fh_r:
+                            draft_txt = fh_r.read()
+                        h_prompt = format_human_corrections_prompt(live_ent, (src_txt or "") + "\n" + draft_txt)
+                    except Exception:
+                        pass
+                proofread_html_chunk(
+                    heal_html,
+                    target_lang_name,
+                    proofread_chain,
+                    glossary_prompt=g_prompt,
+                    source_text="" if proofread_only else src_txt,
+                    expected_headings=expected_headings,
+                    human_corrections_prompt=h_prompt,
+                )
+
+            if FIX_DEDUPE:
+                _qg_try_instant_dedupe_file(heal_html)
+
+            # Ocena porównawcza (ochrona przed pogorszeniem — akceptujemy TYLKO wyraźną poprawę)
+            new_check = _qg_audit_single_chunk(
+                heal_html, src_txt, target_lang,
+                missing_toc_titles=None,
+                proofread_only=proofread_only,
+            )
+            old_ratio_pen = round(abs(1.0 - old_audit["ratio"]), 3) if old_audit["ratio"] is not None else 0.5
+            new_ratio_pen = round(abs(1.0 - new_check["ratio"]), 3) if new_check["ratio"] is not None else 0.5
+            old_cmp_score = (len(old_audit["crit"]), len(old_audit["warn"]), old_ratio_pen)
+            new_cmp_score = (len(new_check["crit"]), len(new_check["warn"]), new_ratio_pen)
+            new_score = (len(new_check["crit"]), len(new_check["warn"]))
+
+            if new_cmp_score < old_cmp_score:
+                try:
+                    with open(heal_html, "r", encoding="utf-8", errors="replace") as f_new:
+                        healed_content = f_new.read()
+                    with open(old_path, "w", encoding="utf-8") as f_dst:
+                        f_dst.write(healed_content)
+                    os.remove(heal_html)
+                except Exception:
+                    html_files[idx] = heal_html
+
+                with _PROGRESS_LOCK:
+                    progress.setdefault("completed", {})[str(idx)] = html_files[idx]
+                    if proofread_chain:
+                        progress.setdefault("proofread", {})[str(idx)] = True
+                    if idx in progress.get("failed", []):
+                        progress["failed"].remove(idx)
+                save_progress(progress_file, progress)
+                healed_chunks.append(idx)
+                print(f"  ✅ [Naprawa #{idx}] ZAAKCEPTOWANA (krytyczne: {old_score[0]} → {new_score[0]}, ostrzeżenia: {old_score[1]} → {new_score[1]}).")
+            else:
+                print(f"  ↩️ [Naprawa #{idx}] Odrzucona (nowa wersja miała {new_score[0]} krytycznych vs {old_score[0]}) — przywracam poprzednią paczkę.")
+                try:
+                    os.remove(heal_html)
+                except OSError:
+                    pass
+                if prev_content and old_path:
+                    try:
+                        with open(old_path, "w", encoding="utf-8") as f_rest:
+                            f_rest.write(prev_content)
+                    except Exception:
+                        pass
+
+        # Ponowny pełny audyt (razem z TOC) po rundzie naprawczej
+        audit = _audit_all()
+
+    final_crit = sorted(idx for idx, r in audit.items() if r["crit"])
+    final_warn = sorted(idx for idx, r in audit.items() if not r["crit"] and r["warn"])
+
+    print("-" * 68)
+    if not final_crit:
+        summary_line = (
+            f"🛡️ Bramka Jakości: ✅ {len(html_files)}/{len(html_files)} paczek czystych "
+            f"(auto-naprawiono: {len(set(healed_chunks))}, ostrzeżeń: {len(final_warn)})."
+        )
+        print(summary_line)
+    else:
+        summary_line = (
+            f"🛡️ Bramka Jakości: ⚠️ Po auto-naprawie ({len(set(healed_chunks))} poprawionych) "
+            f"pozostało {len(final_crit)} paczek z uwagami krytycznymi: {final_crit}."
+        )
+        print(summary_line)
+        for c_idx in final_crit:
+            print(f"    ❌ Paczka #{c_idx}: " + " ; ".join(audit[c_idx]["crit"]))
+    print("=" * 68, flush=True)
+
+    return {
+        "total": len(html_files),
+        "initial_critical": crit_chunks,
+        "healed_chunks": sorted(set(healed_chunks)),
+        "remaining_critical": final_crit,
+        "remaining_warnings": final_warn,
+        "summary_line": summary_line,
+    }
+
+
+def load_progress(progress_file):
+    if os.path.exists(progress_file):
+        try:
+            with open(progress_file, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"completed": {}, "failed": []}
+
+
+_PROGRESS_LOCK = threading.Lock()
+
+
+def save_progress(progress_file, progress):
+    with _PROGRESS_LOCK:
+        tmp_path = progress_file + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(progress, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, progress_file)
+
+
+def find_chunk_html(output_dir, chunk_prefix):
+    pattern = re.compile(rf"^{re.escape(chunk_prefix)}(?:[._]|$)")
+    for root, dirs, files in os.walk(output_dir):
+        for file in files:
+            if file.endswith(".html") and pattern.match(file) and "cover" not in file:
+                return os.path.join(root, file)
+    return None
+
+
+def _parse_cloud_slots_from_env() -> list[dict]:
+    raw_json = os.environ.get("AQUARIUS_CLOUD_SLOTS_JSON", "").strip()
+    slots: list[dict] = []
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, list):
+                for idx, item in enumerate(parsed, start=1):
+                    if not isinstance(item, dict):
+                        continue
+                    m = (item.get("model_id") or "").strip()
+                    u = (item.get("api_url") or "").strip()
+                    k = (item.get("api_key") or "").strip()
+                    if not m or not u:
+                        continue
+                    is_gt = "translate.googleapis.com" in u.lower() or m.lower() in ("google-translate", "google_translate", "gtranslate")
+                    if not is_gt and not _has_valid_api_key(u, k):
+                        continue
+                    slots.append({
+                        "name": f"Cloud #{idx}" + (" (Google Translate)" if is_gt else ""),
+                        "model_id": m,
+                        "api_url": u,
+                        "api_key": k or "free",
+                    })
+        except Exception:
+            pass
+    return slots
+
+def _parse_engine_chain_env(env_var: str) -> list[dict] | None:
+    if env_var not in os.environ:
+        return None
+    raw = os.environ.get(env_var, "").strip()
+    if not raw:
+        return []
+    out: list[dict] = []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            for idx, item in enumerate(parsed, start=1):
+                if not isinstance(item, dict):
+                    continue
+                m = (item.get("model_id") or "").strip()
+                u = (item.get("api_url") or "").strip()
+                k = (item.get("api_key") or "").strip()
+                name = (item.get("name") or f"Engine #{idx}").strip()
+                if not m or not u:
+                    continue
+                is_gt = "translate.googleapis.com" in u.lower() or m.lower() in ("google-translate", "google_translate", "gtranslate")
+                if not is_gt and not _has_valid_api_key(u, k, m):
+                    continue
+                out.append({
+                    "name": name,
+                    "model_id": m,
+                    "api_url": u,
+                    "api_key": k or ("free" if is_gt else "local"),
+                })
+    except Exception:
+        return None
+    return _dedupe_engines(out)
+
+def _dedupe_engines(engines: list[dict]) -> list[dict]:
+    """Usuwa duplikaty silników (ten sam api_url + model_id), zachowując kolejność priorytetu."""
+    seen: set[tuple[str, str]] = set()
+    unique: list[dict] = []
+    for eng in engines:
+        if not eng:
+            continue
+        key = (
+            (eng.get("api_url") or "").strip().rstrip("/").lower(),
+            (eng.get("model_id") or "").strip().lower(),
+        )
+        if not key[0] or not key[1] or key in seen:
+            continue
+        seen.add(key)
+        unique.append(eng)
+    return unique
+
+# ============================================================
+# GŁÓWNY SKRYPT
+# ============================================================
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Błąd: Podaj ścieżkę do pliku PDF.")
+        sys.exit(1)
+
+    raw_path = sys.argv[1].replace('"', "").replace("'", "").strip()
+    input_pdf = os.path.abspath(raw_path)
+
+    if not os.path.exists(input_pdf):
+        print(f"Błąd: Nie znaleziono pliku: {input_pdf}")
+        sys.exit(1)
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    ui_lang = os.environ.get("AQUARIUS_UI_LANG", "pl").strip().lower()
+    init_ui_log_strings(script_dir, ui_lang)
+
+    target_lang, target_lang_name, toc_heading = select_target_language()
+    lang_upper = target_lang.upper()
+
+    output_dir = os.path.join(script_dir, "pdf_out")
+    os.makedirs(output_dir, exist_ok=True)
+
+    base_name = os.path.splitext(os.path.basename(input_pdf))[0]
+    glossary_file = os.path.join(output_dir, f"{base_name}_{lang_upper}_glossary.txt")
+    custom_gloss_env = os.environ.get("AQUARIUS_CUSTOM_GLOSSARY_FILE", "").strip()
+    if custom_gloss_env and os.path.isfile(custom_gloss_env):
+        if os.path.abspath(custom_gloss_env) != os.path.abspath(glossary_file):
+            try:
+                loaded_custom = load_glossary_entries(custom_gloss_env)
+                if loaded_custom:
+                    save_glossary_entries(glossary_file, loaded_custom)
+            except Exception:
+                pass
+
+    api_url = os.environ.get("AQUARIUS_API_URL", "http://100.64.6.15:1234/v1").strip()
+    api_key = os.environ.get("AQUARIUS_API_KEY", "local").strip()
+    model_id = os.environ.get("AQUARIUS_MODEL_ID", "google/gemma-4-12b").strip()
+
+    use_expert = os.environ.get("AQUARIUS_USE_EXPERT", "0").strip() == "1"
+    expert_api_url = os.environ.get("AQUARIUS_EXPERT_API_URL", "").strip()
+    expert_api_key = os.environ.get("AQUARIUS_EXPERT_API_KEY", "").strip()
+    expert_model_id = os.environ.get("AQUARIUS_EXPERT_MODEL_ID", "").strip()
+
+    use_expert2 = os.environ.get("AQUARIUS_USE_EXPERT2", "0").strip() == "1"
+    expert2_role = os.environ.get("AQUARIUS_EXPERT2_ROLE", "fallback").strip().lower()
+    if expert2_role not in ("fallback", "translation"):
+        expert2_role = "fallback"
+    expert2_api_url = os.environ.get("AQUARIUS_EXPERT2_API_URL", "").strip()
+    expert2_api_key = os.environ.get("AQUARIUS_EXPERT2_API_KEY", "").strip()
+    expert2_model_id = os.environ.get("AQUARIUS_EXPERT2_MODEL_ID", "").strip()
+
+    use_hybrid_gt = os.environ.get("AQUARIUS_USE_HYBRID_GT", "0").strip() == "1"
+    hybrid_gt_role = os.environ.get("AQUARIUS_HYBRID_GT_ROLE", "fallback").strip().lower()
+    if hybrid_gt_role not in ("fallback", "translation"):
+        hybrid_gt_role = "fallback"
+
+    cloud_slots = _parse_cloud_slots_from_env()
+    if not cloud_slots and expert_api_url and expert_model_id and _has_valid_api_key(expert_api_url, expert_api_key):
+        cloud_slots.append({
+            "name": "Cloud #1",
+            "model_id": expert_model_id,
+            "api_url": expert_api_url,
+            "api_key": expert_api_key or "local",
+        })
+
+    ai_mode = os.environ.get("AQUARIUS_AI_MODE", "").strip().lower()
+    if ai_mode not in ("local", "cloud", "hybrid"):
+        ai_mode = "hybrid" if use_expert else "local"
+
+    translation_chain: list[dict] = []
+    expert_chain: list[dict] = []
+
+    if ai_mode == "cloud":
+        if not cloud_slots:
+            cloud_slots.append({
+                "name": "Cloud #3 (Google Translate)",
+                "model_id": "google-translate",
+                "api_url": "https://translate.googleapis.com/translate_a/single",
+                "api_key": "free",
+            })
+        translation_chain = list(cloud_slots)
+        expert_chain = list(cloud_slots)
+        api_url = cloud_slots[0]["api_url"]
+        api_key = cloud_slots[0]["api_key"]
+        model_id = cloud_slots[0]["model_id"]
+        e_url, e_key, e_model = api_url, api_key, model_id
+    elif ai_mode == "hybrid":
+        exp1_engine = (
+            {"name": "Ext. #1", "model_id": expert_model_id, "api_url": expert_api_url, "api_key": expert_api_key or "local"}
+            if (expert_model_id and expert_api_url and _has_valid_api_key(expert_api_url, expert_api_key))
+            else None
+        )
+        exp2_engine = (
+            {"name": "Ext. #2", "model_id": expert2_model_id, "api_url": expert2_api_url, "api_key": expert2_api_key or "local"}
+            if (use_expert2 and expert2_model_id and expert2_api_url and _has_valid_api_key(expert2_api_url, expert2_api_key))
+            else None
+        )
+        gt_engine = (
+            {
+                "name": "Hybrid GT (Google Translate)",
+                "model_id": "google-translate",
+                "api_url": "https://translate.googleapis.com/translate_a/single",
+                "api_key": "free",
+            }
+            if use_hybrid_gt
+            else None
+        )
+        local_engine = {"name": "Local", "model_id": model_id, "api_url": api_url, "api_key": api_key or "local"}
+
+        extra_cloud_backups = [s for s in cloud_slots if not _is_google_translate_engine(s)]
+
+        if exp2_engine and expert2_role == "translation":
+            raw_trans = [exp2_engine, local_engine, exp1_engine] + extra_cloud_backups
+        else:
+            raw_trans = [local_engine, exp1_engine]
+            if exp2_engine and expert2_role == "fallback":
+                raw_trans.append(exp2_engine)
+            raw_trans.extend(extra_cloud_backups)
+
+        if gt_engine:
+            if hybrid_gt_role == "translation":
+                raw_trans.insert(0, gt_engine)
+            else:
+                raw_trans.append(gt_engine)
+
+        translation_chain = _dedupe_engines(raw_trans)
+        expert_chain = _dedupe_engines([exp1_engine, exp2_engine] + extra_cloud_backups + [local_engine])
+        first_exp = expert_chain[0] if expert_chain else local_engine
+        e_url, e_key, e_model = first_exp["api_url"], first_exp["api_key"], first_exp["model_id"]
+    else:
+        ai_mode = "local"
+        local_engine = {"name": "Local", "model_id": model_id, "api_url": api_url, "api_key": api_key or "local"}
+        translation_chain = [local_engine]
+        expert_chain = [local_engine]
+        e_url, e_key, e_model = api_url, api_key, model_id
+    env_analysis_chain = _parse_engine_chain_env("AQUARIUS_ANALYSIS_CHAIN_JSON")
+    env_translation_chain = _parse_engine_chain_env("AQUARIUS_TRANSLATION_CHAIN_JSON")
+    env_proofread_chain = _parse_engine_chain_env("AQUARIUS_PROOFREAD_CHAIN_JSON")
+
+    if env_analysis_chain:
+        expert_chain = env_analysis_chain
+        e_url, e_key, e_model = expert_chain[0]["api_url"], expert_chain[0]["api_key"], expert_chain[0]["model_id"]
+    if env_translation_chain:
+        translation_chain = env_translation_chain
+        api_url, api_key, model_id = translation_chain[0]["api_url"], translation_chain[0]["api_key"], translation_chain[0]["model_id"]
+    if "--scan-glossary" in sys.argv:
+        scan_book_for_glossary(
+            input_pdf, glossary_file, target_lang_name, e_url, e_key, e_model,
+            fallback_api_url=api_url, fallback_api_key=api_key, fallback_model_id=model_id,
+            expert_chain=expert_chain,
+        )
+        sys.exit(0)
+    gloss_ws = ensure_glossary_workspace(script_dir)
+    version_db_path = os.path.join(output_dir, f"{base_name}_{lang_upper}_terminology_history.sqlite")
+
+    if "--apply-glossary" in sys.argv:
+        apply_glossary_to_existing_chunks(input_pdf, target_lang, output_dir, script_dir, glossary_file)
+        sys.exit(0)
+    if "--check-outdated" in sys.argv or "--reprocess-outdated" in sys.argv:
+        tmp_rel = TerminologyHotReloader(
+            glossary_file,
+            shared_glossary_json=gloss_ws["shared_glossary_json"],
+            rules_file=gloss_ws["rules_file"],
+            prompt_template_file=gloss_ws["prompt_template_file"],
+            use_glossary=True,
+        )
+        cur_b = tmp_rel.check_and_reload(silent=True)
+        tmp_rel.stop()
+        db_cand = version_db_path
+        if not os.path.isfile(db_cand):
+            b_root = os.path.join(script_dir, "backup")
+            clean_bn = re.sub(r'[\\/*?:"<>|]', "_", base_name)
+            suf = f"_{clean_bn}_{lang_upper}".lower()
+            if os.path.isdir(b_root):
+                for dn in sorted(os.listdir(b_root), reverse=True):
+                    cand_p = os.path.join(b_root, dn, os.path.basename(version_db_path))
+                    if dn.lower().endswith(suf) and os.path.isfile(cand_p):
+                        db_cand = cand_p
+                        break
+        vstore_cli = TerminologyVersionStore(db_cand)
+        outdated = vstore_cli.find_outdated_chunks(cur_b)
+        print(f"📊 Aktualna wersja terminologii: {cur_b['bundle_version']} (pojęć: {len(cur_b['glossary_dict'])})")
+        if not outdated:
+            print("✅ Wszystkie paczki w historii SQLite są aktualne względem bieżącego glosariusza i rules.txt.")
+        else:
+            idxs = [r["chunk_idx"] for r in outdated]
+            print(f"🔄 Paczki przetworzone na starszej wersji terminologii ({len(outdated)} szt.): {idxs}")
+            for r in outdated:
+                print(f"   • Paczka #{r['chunk_idx']} [{r['stage']} | {r['engine_model']} | {r['created_at']}]: " + ", ".join(r["reasons"]))
+            if "--reprocess-outdated" in sys.argv:
+                pf_c = os.path.join(output_dir, f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_progress.json")
+                if os.path.isfile(pf_c):
+                    pd_c = load_progress(pf_c)
+                    for ci in idxs:
+                        pd_c.get("proofread", {}).pop(str(ci), None)
+                    save_progress(pf_c, pd_c)
+                    print(f"🔧 Zresetowano etap Korekty AI dla {len(idxs)} przestarzałych paczek w {os.path.basename(pf_c)}.")
+        sys.exit(0)
+
+    logs_dir = os.path.join(script_dir, "logs")
+    os.makedirs(logs_dir, exist_ok=True)
+    safe_base = re.sub(r'[\\/*?:"<>|]', "_", base_name)
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    mode_prefix = "PR" if PROOFREAD_ONLY else {"local": "LO", "hybrid": "HY", "cloud": "CL"}.get(ai_mode, "LO")
+    rebuild_only = "--rebuild" in sys.argv
+    rebuild_source_dir = ""
+    if rebuild_only:
+        manual_bdir = os.environ.get("AQUARIUS_REBUILD_BACKUP_DIR", "").strip()
+        chosen_bdir = ""
+        chosen_dname = ""
+
+        if manual_bdir and os.path.isdir(manual_bdir):
+            chosen_bdir = os.path.abspath(manual_bdir)
+            chosen_dname = os.path.basename(chosen_bdir.rstrip("\\/"))
+        else:
+            backup_root = os.path.join(script_dir, "backup")
+            stripped_base = re.sub(r"^(?:LO|HY|CL|PR)_", "", safe_base, flags=re.IGNORECASE)
+            stripped_base = re.sub(rf"_{re.escape(lang_upper)}(?:_.*)?$", "", stripped_base, flags=re.IGNORECASE)
+            exact_targets = {
+                safe_base.lower(),
+                f"{safe_base}_{lang_upper}".lower(),
+                stripped_base.lower(),
+                f"{stripped_base}_{lang_upper}".lower(),
+            }
+            suffix_targets = {
+                f"_{safe_base}_{lang_upper}".lower(),
+                f"_{stripped_base}_{lang_upper}".lower(),
+            }
+            cand_bdirs = []
+            if os.path.isdir(backup_root):
+                for dname in os.listdir(backup_root):
+                    full_d = os.path.join(backup_root, dname)
+                    if not os.path.isdir(full_d):
+                        continue
+                    dlow = dname.lower()
+                    if dlow in exact_targets or any(s and dlow.endswith(s) for s in suffix_targets):
+                        cand_bdirs.append((os.path.getmtime(full_d), dname, full_d))
+            cand_bdirs.sort(key=lambda x: x[0], reverse=True)
+            if cand_bdirs:
+                _, chosen_dname, chosen_bdir = cand_bdirs[0]
+
+        if chosen_bdir:
+            rebuild_source_dir = chosen_bdir
+            m_pref = re.match(r"^(LO|HY|CL|PR)_", chosen_dname)
+            if m_pref and not PROOFREAD_ONLY:
+                mode_prefix = m_pref.group(1)
+
+            found_prog_file = ""
+            for fn_p in os.listdir(chosen_bdir):
+                m_prog = re.match(rf"^(?:PR_)?(.+?)(?:_{re.escape(lang_upper)})?_progress\.json$", fn_p, flags=re.IGNORECASE)
+                if m_prog:
+                    found_prog_file = fn_p
+                    base_name = m_prog.group(1)
+                    safe_base = re.sub(r'[\\/*?:"<>|]', "_", base_name)
+                    glossary_file = os.path.join(output_dir, f"{base_name}_{lang_upper}_glossary.txt")
+                    break
+            if not found_prog_file:
+                for fn_p in os.listdir(chosen_bdir):
+                    m_chk = re.match(rf"^(?:PR_)?(.+?)(?:_{re.escape(lang_upper)})?_chunk_\d+", fn_p, flags=re.IGNORECASE)
+                    if m_chk and fn_p.lower().endswith(".html"):
+                        base_name = m_chk.group(1)
+                        safe_base = re.sub(r'[\\/*?:"<>|]', "_", base_name)
+                        glossary_file = os.path.join(output_dir, f"{base_name}_{lang_upper}_glossary.txt")
+                        break
+
+            img_subdir_copied = False
+            fallback_subdirs = []
+            for fname in os.listdir(chosen_bdir):
+                src_p = os.path.join(chosen_bdir, fname)
+                dst_p = os.path.join(output_dir, fname)
+                if os.path.isfile(src_p) and (
+                    "_chunk_" in fname
+                    or fname.endswith(("_progress.json", "_cover.png", "_glossary.txt", "_glossary.json", "_editor.json", "_terminology_history.sqlite"))
+                ):
+                    need_copy = not os.path.exists(dst_p)
+                    if not need_copy and fname.endswith("_progress.json"):
+                        if not load_progress(dst_p).get("completed") and load_progress(src_p).get("completed"):
+                            need_copy = True
+                    if need_copy:
+                        shutil.copy2(src_p, dst_p)
+                elif os.path.isdir(src_p):
+                    if fname.lower() == base_name.lower():
+                        dst_img = os.path.join(output_dir, base_name)
+                        if not os.path.exists(dst_img):
+                            shutil.copytree(src_p, dst_img)
+                        img_subdir_copied = True
+                    else:
+                        fallback_subdirs.append(src_p)
+
+            if not img_subdir_copied and len(fallback_subdirs) == 1:
+                dst_img = os.path.join(output_dir, base_name)
+                if not os.path.exists(dst_img):
+                    shutil.copytree(fallback_subdirs[0], dst_img)
+
+            # Obsługa bardzo starego progress.json (bez _{LANG} w nazwie)
+            expected_pf = os.path.join(output_dir, f"{base_name}_{lang_upper}_progress.json")
+            legacy_pf = os.path.join(output_dir, f"{base_name}_progress.json")
+            if os.path.exists(legacy_pf) and (
+                not os.path.exists(expected_pf) or not load_progress(expected_pf).get("completed")
+            ):
+                shutil.copy2(legacy_pf, expected_pf)
+
+            for pf_cand in (
+                expected_pf,
+                os.path.join(output_dir, f"PR_{base_name}_{lang_upper}_progress.json"),
+            ):
+                if os.path.exists(pf_cand):
+                    pd_tmp = load_progress(pf_cand)
+                    remapped = {}
+                    for k, old_p in (pd_tmp.get("completed") or {}).items():
+                        new_p = os.path.join(output_dir, os.path.basename(old_p))
+                        if os.path.exists(new_p):
+                            remapped[str(k)] = new_p
+                    if not remapped:
+                        for fn_d in sorted(os.listdir(output_dir)):
+                            if not fn_d.lower().endswith(".html") or "cover" in fn_d.lower():
+                                continue
+                            if base_name.lower() in fn_d.lower() and "_chunk_" in fn_d.lower():
+                                m_ci = re.search(r"_chunk_(\d+)", fn_d, flags=re.IGNORECASE)
+                                if m_ci:
+                                    remapped[str(int(m_ci.group(1)))] = os.path.join(output_dir, fn_d)
+                    if remapped:
+                        pd_tmp["completed"] = remapped
+                        save_progress(pf_cand, pd_tmp)
+    log_file_path = os.path.join(logs_dir, f"{timestamp}_{mode_prefix}_{safe_base}_{lang_upper}.txt")
+
+    tee_out = TeeLogger(log_file_path, sys.stdout)
+    tee_err = TeeLogger(log_file_path, sys.stderr)
+    sys.stdout = tee_out
+    sys.stderr = tee_err
+
+    try:
+        log_retention_days = int(os.environ.get("AQUARIUS_LOG_RETENTION_DAYS", "7"))
+    except ValueError:
+        log_retention_days = 7
+    if log_retention_days > 0:
+        deleted_logs = cleanup_old_logs(logs_dir, retention_days=log_retention_days, keep_min=5)
+        if deleted_logs:
+            print(f"🧹 Wyczyszczono {deleted_logs} starych plików logów (starszych niż {log_retention_days} dni).")
+
+    doctranslate_exe = r"C:\doctranslate-env\Scripts\doctranslate.exe"
+    if not os.path.exists(doctranslate_exe):
+        doctranslate_exe = "doctranslate"
+
+    try:
+        chunk_size = max(1, min(10, int(os.environ.get("AQUARIUS_CHUNK_SIZE", "5"))))
+    except ValueError:
+        chunk_size = 5
+
+    use_glossary = os.environ.get("AQUARIUS_USE_GLOSSARY", "1").strip() != "0"
+    auto_glossary = os.environ.get("AQUARIUS_AUTO_GLOSSARY", "1").strip() != "0"
+    auto_scan_glossary = os.environ.get("AQUARIUS_AUTO_SCAN_GLOSSARY", "0").strip() == "1"
+
+    doctranslate_prompt_flag = detect_doctranslate_prompt_flag(doctranslate_exe)
+    doctranslate_temp_flag = detect_doctranslate_temp_flag(doctranslate_exe)
+
+    is_epub = input_pdf.lower().endswith(".epub")
+    translate_title_enabled = os.environ.get("AQUARIUS_TRANSLATE_TITLE", "1").strip() != "0"
+
+    if PROOFREAD_ONLY or rebuild_only:
+        auto_scan_glossary = False
+        auto_glossary = False
+        translate_title_enabled = False
+
+    progress_file = os.path.join(output_dir, f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_progress.json")
+    progress = load_progress(progress_file)
+
+    if progress.get("completed") and "chunk_size" in progress:
+        saved_chunk = int(progress["chunk_size"])
+        if saved_chunk != chunk_size:
+            print(f"[!] Wznawianie sesji: zachowuję zapisany rozmiar paczki ({saved_chunk}) zamiast nowego ({chunk_size}).")
+        chunk_size = saved_chunk
+    else:
+        progress["chunk_size"] = chunk_size
+    if rebuild_only:
+        if rebuild_source_dir:
+            print(f"📦 Przywrócono paczki robocze z backupu: {rebuild_source_dir}")
+        has_disk_chunks = any(
+            f.endswith(".html") and "_chunk_" in f and base_name.lower() in f.lower()
+            for f in os.listdir(output_dir)
+        )
+        if not progress.get("completed") and not has_disk_chunks:
+            print("❌ Tryb --rebuild: nie znaleziono gotowych paczek HTML w pdf_out/ ani w backup/ dla tego pliku i języka.")
+            print("   Wskazówka: w zakładce 🎓 Korekta wskaż ręcznie folder backupu przyciskiem [📦 Folder] lub sprawdź język docelowy.")
+            sys.stdout = tee_out.terminal
+            sys.stderr = tee_err.terminal
+            tee_out.close()
+            tee_err.close()
+            sys.exit(1)
+
+    translate_from_p1 = os.environ.get("AQUARIUS_TRANSLATE_FROM_P1", "0").strip() == "1"
+    images_dir = os.path.join(output_dir, base_name)
+    cover_png = os.path.join(output_dir, f"{base_name}_cover.png")
+
+    reader = None
+    epub_data = None
+    if is_epub:
+        epub_data = parse_epub_book(input_pdf, images_dir, cover_png, chunk_size=chunk_size, translate_from_p1=translate_from_p1)
+        total_pages = len(epub_data["chunks"])
+        start_page = 0
+        total_chunks = max(1, total_pages)
+    else:
+        reader = PdfReader(input_pdf)
+        total_pages = len(reader.pages)
+        start_page = 0 if (translate_from_p1 or total_pages <= 1) else 1
+        total_chunks = math.ceil((total_pages - start_page) / chunk_size) if total_pages > start_page else 1
+        pdf_meta = reader.metadata or {}
+        if (
+            bool(pdf_meta.get("/ACX_ID"))
+            or "aquarius codex" in str(pdf_meta.get("/Creator") or "").lower()
+            or "aquarius codex" in str(pdf_meta.get("/Producer") or "").lower()
+        ):
+            print("⚠️ Wykryto PDF wygenerowany wcześniej przez Aquarius Codex Pro (zawiera znak wodny i kolofon).")
+            if PROOFREAD_ONLY:
+                print("   💡 Wskazówka: znaki wodne i stary kolofon zostaną automatycznie odfiltrowane, ale do korekty najlepiej użyć pliku .epub lub oryginału + --rebuild.")
+
+    print("=== AQUARIUS CODEX PRO | HYBRID AI BOOK TRANSLATOR (PDF / EPUB) ===")
+    print(f"Data uruchomienia: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Format wejściowy:  {'EPUB (natywny, bez Doclinga)' if is_epub else 'PDF (Docling + Plan B)'}")
+    print(f"Język docelowy:    {target_lang_name} ({target_lang})")
+    print(f"Plik logu:         {log_file_path}")
+    print(f"Plik wejściowy:    {input_pdf}")
+    print(f"Katalog roboczy:   {output_dir}")
+    print(t_log("log_mode_info", mode=ai_mode.upper(), model=model_id, url=api_url))
+    if ai_mode == "cloud":
+        chain_desc = " → ".join(f"{s['name']}:{s['model_id']}" for s in cloud_slots)
+        print(t_log("log_cloud_chain", count=len(cloud_slots), chain=chain_desc))
+    elif ai_mode == "hybrid":
+        exp2_desc = f"{expert2_model_id} ({expert2_role})" if (use_expert2 and expert2_model_id) else "OFF"
+        gt_desc = f"ON ({hybrid_gt_role})" if use_hybrid_gt else "OFF"
+        print(t_log("log_hybrid_chain", local_model=model_id, exp1_model=(expert_model_id or "OFF"), exp2_info=exp2_desc, gt_info=gt_desc))
+    print("📋 Przydział ról:")
+    print("   • #1/#2 Analiza (TOC/Glos.): " + (" → ".join(f"{e['name']}:{e['model_id']}" for e in expert_chain) or "BRAK"))
+    print("   • #3 Tłumaczenie (Draft):    " + (" → ".join(f"{e['name']}:{e['model_id']}" for e in translation_chain) or "BRAK"))
+    if env_proofread_chain is not None:
+        pr_desc = " → ".join(f"{e['name']}:{e['model_id']}" for e in env_proofread_chain if not _is_google_translate_engine(e))
+        print("   • #4 🎓 Korekta AI:          " + (pr_desc if pr_desc else "WYŁĄCZONA"))
+        if SCIENTIFIC_MODE:
+            print("🧪 Tryb naukowy:   AKTYWNY (Docling formuły + ochrona LaTeX/chemii + natywne równania SVG/MathML)")
+        if PROOFREAD_ONLY:
+            print("🎓 Tryb KOREKTY:   AKTYWNY (redakcja istniejącego pliku bez ponownego tłumaczenia | prefiks PR_)")      
+
+    if is_epub:
+        print(f"Paczki EPUB:       {total_chunks} (grafik: {epub_data['img_count']}, okładka: {'TAK' if epub_data['has_cover'] else 'NIE'})")
+    else:
+        print(f"Liczba stron:      {total_pages} (łącznie {total_chunks} paczek po {chunk_size} str.)")
+    emit_progress(2, t_log("log_stage_chunks", done=len(progress.get("completed", {})), total=total_chunks))
+
+    # Lokalny CPU (grafiki, okładka, żywe paginy) startuje w tle równolegle ze skanowaniem AI
+    def _prep_pdf_assets():
+        rh_local = detect_running_headers(input_pdf)
+        p_map: dict[int, list[str]] = {}
+        if progress.get("images_extracted") and os.path.exists(images_dir):
+            raw_map = progress.get("page_images_map", {})
+            p_map = {int(k): v for k, v in raw_map.items()}
+            img_cnt = sum(len(v) for v in p_map.values())
+            print(f"✓ Grafiki już wyodrębnione wcześniej ({img_cnt} szt.). Pomijam skanowanie PDF.")
+        else:
+            print(f"Wyodrębnianie grafik do folderu: {images_dir}...")
+            img_cnt, p_map = extract_pdf_images(input_pdf, images_dir)
+            print(f"Zapisano {img_cnt} grafik.")
+            with _PROGRESS_LOCK:
+                progress["images_extracted"] = True
+                progress["page_images_map"] = {str(k): v for k, v in p_map.items()}
+            save_progress(progress_file, progress)
+
+        if start_page == 1:
+            if os.path.exists(cover_png):
+                print("✓ Okładka już wyodrębniona wcześniej. Pomijam.")
+            else:
+                print("Wyodrębniam pierwszą stronę jako okładkę...")
+                try:
+                    pdf_doc = pdfium.PdfDocument(input_pdf)
+                    bitmap = pdf_doc[0].render(scale=300 / 72)
+                    bitmap.to_pil().save(cover_png, format="PNG")
+                    pdf_doc.close()
+                except Exception as e:
+                    print(f"[!] Ostrzeżenie okładki ({e}).")
+        return rh_local, p_map
+
+    assets_executor = ThreadPoolExecutor(max_workers=1) if not is_epub else None
+    assets_future = assets_executor.submit(_prep_pdf_assets) if assets_executor else None
+
+    if use_glossary and auto_scan_glossary and not os.path.exists(glossary_file):
+        print("🔍 Auto-skanowanie glosariusza dla nowej książki...")
+        scan_book_for_glossary(
+            input_pdf, glossary_file, target_lang_name, e_url, e_key, e_model,
+            fallback_api_url=api_url, fallback_api_key=api_key, fallback_model_id=model_id,
+            expert_chain=expert_chain,
+        )
+
+    if use_glossary:
+        g_count = len(load_glossary_dict(glossary_file))
+        flag_info = "natywny EPUB" if is_epub else (doctranslate_prompt_flag if doctranslate_prompt_flag else "Plan B + TOC")
+        print(f"Glosariusz:        ✅ Aktywny ({g_count} pojęć | auto-aktualizacja: {'TAK' if auto_glossary else 'NIE'} | tryb: {flag_info})")
+    else:
+        print("Glosariusz:        Wyłączony")
+    print(f"Ukończonych paczek z poprzednich sesji: {len(progress.get('completed', {}))}/{total_chunks}")
+    print("💡 Wskazówka: Wciśnij Ctrl+C w dowolnym momencie, aby bezpiecznie zapauzować i zapisać postęp.")
+
+    initial_glossary = load_glossary_dict(glossary_file) if use_glossary else {}
+
+    emit_progress(6, "TOC + Tytuł...")
+    translated_book_title = progress.get("translated_title", "").strip()
+    need_title_tr = translate_title_enabled and not translated_book_title
+
+    def _task_title():
+        src_title = extract_source_book_title(input_pdf, epub_data["title"] if epub_data else "")
+        title_gloss = format_glossary_prompt(filter_glossary_for_text(initial_glossary, src_title)) if initial_glossary else ""
+        tr_t = translate_book_title(src_title, target_lang, target_lang_name, expert_chain, title_gloss)
+        if tr_t:
+            with _PROGRESS_LOCK:
+                progress["translated_title"] = tr_t
+            save_progress(progress_file, progress)
+            print(f"🏷️ Przetłumaczony tytuł: {tr_t}")
+        return tr_t
+
+    def _task_toc():
+        return extract_and_translate_toc(
+            input_pdf, progress, progress_file, target_lang, target_lang_name, expert_chain, initial_glossary,
+            preextracted_toc=epub_data["raw_toc"] if epub_data else None,
+            allow_llm=(not rebuild_only) or REBUILD_TRANSLATE_TOC,
+        )
+
+    is_exp_local = bool(expert_chain) and expert_chain[0]["api_url"].lower().startswith("http://")
+    if need_title_tr and not is_exp_local:
+        with ThreadPoolExecutor(max_workers=2) as start_ex:
+            fut_title = start_ex.submit(_task_title)
+            fut_toc = start_ex.submit(_task_toc)
+            translated_book_title = fut_title.result() or ""
+            toc_translated = fut_toc.result()
+    else:
+        if need_title_tr:
+            translated_book_title = _task_title() or ""
+        toc_translated = _task_toc()
+
+    emit_progress(9, "...")
+    running_headers: set[str] = set()
+    skipped_toc_pages: set[int] = set()
+    page_images_map: dict[int, list[str]] = {}
+    print(
+        f"🎛️ Parametry AI: kreatywność (temperature)={AI_TEMPERATURE:.2f} | "
+        f"myślenie (Reasoning)={'WYŁĄCZONE ⚡' if DISABLE_REASONING else 'DOMYŚLNE 🧠'} | "
+        f"streaming SSE={'AKTYWNY 📡' if USE_STREAMING else 'OFF'} (timeout ciszy: {CLOUD_STREAM_IDLE_TIMEOUT} s)"
+    )
+    if NUMBER_TOC and toc_translated:
+        book_title_refs = [
+            translated_book_title,
+            base_name,
+            extract_source_book_title(input_pdf, epub_data["title"] if epub_data else ""),
+        ]
+        toc_translated = apply_toc_numbering(toc_translated, book_titles=book_title_refs)
+        print(f"🔢 Numerowanie spisu treści: AKTYWNE ({len(toc_translated)} pozycji — spójne w spisie i rozdziałach).")
+    if is_epub:
+        print(f"✓ EPUB przygotowany: {epub_data['img_count']} grafik w {images_dir}.")
+    else:
+        if assets_future is not None:
+            running_headers, page_images_map = assets_future.result()
+        if assets_executor is not None:
+            assets_executor.shutdown(wait=False)
+        if not FIX_STRIP_HEADERS:
+            running_headers = set()
+            skipped_toc_pages = set()
+        else:
+            if running_headers:
+                print(f"🧹 Wykryto {len(running_headers)} powtarzających się żywych pagin PDF (zostaną usunięte z treści).")
+            if toc_translated:
+                toc_title_list = [item[3] if len(item) > 3 else item[1] for item in toc_translated] + [item[1] for item in toc_translated]
+                skipped_toc_pages = detect_printed_toc_pages(input_pdf, running_headers, toc_titles=toc_title_list)
+                if skipped_toc_pages:
+                    print(f"✂️ Strony oryginalnego Spisu treści ({sorted(skipped_toc_pages)}) zostaną pominięte — zastąpi je klikalny Spis treści.")
+
+    html_files = {}
+    chunk_page_ranges = {}
+    chunk_pdfs = []
+    pages_since_glossary_update = 0
+    glossary_buffer_text = []
+    proofread_mode = os.environ.get("AQUARIUS_PROOFREAD_MODE", "off").strip().lower()
+    proofread_chain: list[dict] = []
+    if rebuild_only:
+        proofread_chain = []
+        print("🔧 Tryb --rebuild: składanie gotowych paczek HTML z cache/backup (bez ponownego tłumaczenia i korekty).")
+        print(
+            f"   Filtry naprawcze: duplikaty={'ON' if FIX_DEDUPE else 'OFF'} | "
+            f"TOC={'ON' if FIX_TOC else 'OFF'} | pseudowzory={'ON' if FIX_SPURIOUS_LATEX else 'OFF'} | "
+            f"czyste grafiki={'ON' if not SHOW_IMAGE_DEBUG_CAPTIONS else 'OFF'} | "
+            f"paginy/stary TOC={'ON' if FIX_STRIP_HEADERS else 'OFF'} | "
+            f"tłumacz TOC AI={'ON' if REBUILD_TRANSLATE_TOC else 'OFF'}"
+        )
+        pass  
+    elif env_proofread_chain is not None:
+        proofread_chain = [e for e in env_proofread_chain if not _is_google_translate_engine(e)]
+    elif proofread_mode in ("local", "cloud"):
+        if proofread_mode == "local":
+            proofread_chain = [{"name": "Local", "model_id": model_id, "api_url": api_url, "api_key": api_key or "local"}]
+        else:
+            cloud_candidates = [
+                eng for eng in (expert_chain + cloud_slots)
+                if not _is_google_translate_engine(eng) and not eng["api_url"].lower().startswith("http://")
+            ]
+            proofread_chain = _dedupe_engines(cloud_candidates)
+            if not proofread_chain:
+                proofread_chain = _dedupe_engines([eng for eng in expert_chain if not _is_google_translate_engine(eng)])
+
+    local_parallel_gpu = os.environ.get("AQUARIUS_LOCAL_PARALLEL_GPU", "0").strip() == "1"
+    include_local_worker = os.environ.get("AQUARIUS_PR_INCLUDE_LOCAL", "0").strip() == "1"
+    tr_first_url = translation_chain[0]["api_url"].strip().rstrip("/").lower() if translation_chain else ""
+
+    pr_worker_engines: list[dict] = []
+    seen_worker_hosts: set[tuple[str, str]] = set()
+    for eng_i, eng in enumerate(proofread_chain):
+        if _is_google_translate_engine(eng):
+            continue
+        if not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", ""), eng.get("model_id", "")):
+            continue
+        u_norm = eng["api_url"].strip().rstrip("/").lower()
+        is_loc_eng = u_norm.startswith("http://")
+        if is_loc_eng:
+            if not PROOFREAD_ONLY and u_norm == tr_first_url and not local_parallel_gpu:
+                continue
+            if eng_i > 0 and not include_local_worker:
+                continue
+        parsed_host = urllib.parse.urlparse(u_norm).netloc.lower() or u_norm
+        w_key = (parsed_host, (eng.get("api_key") or "").strip())
+        if w_key in seen_worker_hosts:
+            continue
+        seen_worker_hosts.add(w_key)
+        pr_worker_engines.append(eng)
+        if len(pr_worker_engines) >= 6:
+            break
+
+    only_local_pdf = (
+        len(pr_worker_engines) == 1
+        and pr_worker_engines[0]["api_url"].strip().lower().startswith("http://")
+        and PROOFREAD_ONLY
+        and not is_epub
+        and not local_parallel_gpu
+    )
+    use_parallel_proofread = bool(pr_worker_engines) and not only_local_pdf
+
+    hot_reloader = TerminologyHotReloader(
+        book_glossary_path=glossary_file,
+        shared_glossary_json=gloss_ws["shared_glossary_json"],
+        rules_file=gloss_ws["rules_file"],
+        prompt_template_file=gloss_ws["prompt_template_file"],
+        use_glossary=use_glossary,
+    )
+    version_store = TerminologyVersionStore(version_db_path)
+    guardian_engine = (
+        find_local_guardian_engine(
+            translation_chain, expert_chain, proofread_chain,
+            fallback_url=api_url, fallback_key=api_key, fallback_model=model_id,
+        )
+        if (TERM_GUARDIAN_ENABLED and use_glossary and not rebuild_only and not PROOFREAD_ONLY)
+        else None
+    )
+    init_bundle = hot_reloader.check_and_reload(silent=True)
+    print(
+        f"🔥 Hot-Reload terminologii: AKTYWNY ({init_bundle['bundle_version']} | "
+        f"watchdog={'TAK' if hot_reloader._observer else 'mtime'} | "
+        f"rules.txt={'OK' if init_bundle['rules_text'] else 'brak'} | "
+        f"prompt_template={'OK' if init_bundle['prompt_template'] else 'domyślny'})"
+    )
+    if guardian_engine:
+        print(f"🛡️  Nadzorca Terminologiczny: AKTYWNY ({guardian_engine['model_id']} @ {guardian_engine['api_url']}) — skanuje paczki przed wysłaniem do chmury.")
+    print(f"🗄️  Historia wersji (SQLite): {os.path.basename(version_db_path)}")
+
+    _PIPELINE_LOCK = threading.Lock()
+    _LOCAL_GPU_LOCK = threading.Lock()
+    pr_queue: queue.Queue = queue.Queue()
+    pr_stop_event = threading.Event()
+    pr_done_counter = [0]
+    pr_threads: list[threading.Thread] = []
+
+    def _emit_pipeline_progress(log_line: bool = True):
+        with _PIPELINE_LOCK:
+            d_cnt = len(html_files)
+            p_cnt = pr_done_counter[0]
+        if use_parallel_proofread:
+            print_progress_status(d_cnt, total_chunks, pr_done=p_cnt, log_line=log_line)
+        else:
+            print_progress_status(d_cnt, total_chunks, log_line=log_line)
+
+    def _enqueue_for_proofread(idx_c: int, h_path: str, is_stub: bool = False):
+        if not use_parallel_proofread:
+            return
+        with _PROGRESS_LOCK:
+            already_pr = bool(progress.setdefault("proofread", {}).get(str(idx_c)))
+        if already_pr or is_stub:
+            if is_stub and not already_pr:
+                with _PROGRESS_LOCK:
+                    progress.setdefault("proofread", {})[str(idx_c)] = True
+                save_progress(progress_file, progress)
+            with _PIPELINE_LOCK:
+                pr_done_counter[0] += 1
+            return
+        pr_queue.put((idx_c, h_path))
+
+    if use_parallel_proofread:
+        workers_desc = " + ".join(f"[{e['name']}:{e['model_id']}]" for e in pr_worker_engines)
+        print(f"⚡ Potok równoległy AKTYWNY ({len(pr_worker_engines)} równoległe silniki Korekty AI): {workers_desc}")
+
+        def _make_proofread_worker(w_idx: int, w_eng: dict):
+            w_sig = (w_eng["api_url"].strip().rstrip("/").lower(), w_eng["model_id"].strip().lower())
+            worker_chain = [w_eng] + [
+                e for e in proofread_chain
+                if (e["api_url"].strip().rstrip("/").lower(), e["model_id"].strip().lower()) != w_sig
+            ]
+            w_tag = f"W{w_idx}:{w_eng['name']}"
+
+            def _proofread_worker():
+                while True:
+                    item = pr_queue.get()
+                    if item is None:
+                        pr_queue.task_done()
+                        break
+                    if pr_stop_event.is_set():
+                        pr_queue.task_done()
+                        continue
+                    idx_c, h_path = item
+                    try:
+                        print(f"\n[🎓 Korekta równoległa {idx_c}/{total_chunks} | {w_tag}] Start dla gotowej paczki...")
+                        src_chunk_txt = ""
+                        if not PROOFREAD_ONLY:
+                            try:
+                                if is_epub and epub_data and 1 <= idx_c <= len(epub_data["chunks"]):
+                                    src_chunk_txt = epub_data["chunks"][idx_c - 1]
+                                elif not is_epub and idx_c in chunk_page_ranges:
+                                    ps, pe = chunk_page_ranges[idx_c]
+                                    src_chunk_txt = extract_pages_raw_text(
+                                        input_pdf, ps, pe,
+                                        skip_pages=skipped_toc_pages, running_headers=running_headers,
+                                    )
+                            except Exception:
+                                src_chunk_txt = ""
+
+                        pr_bundle = hot_reloader.check_and_reload()
+                        matched_pr: dict[str, str] = {}
+                        g_prompt = ""
+                        if use_glossary:
+                            live_g = pr_bundle["glossary_dict"]
+                            if live_g:
+                                try:
+                                    match_basis = src_chunk_txt
+                                    if not match_basis:
+                                        with open(h_path, "r", encoding="utf-8") as fg:
+                                            match_basis = fg.read()
+                                    matched_pr = filter_glossary_for_text(live_g, match_basis)
+                                    g_prompt = format_glossary_prompt(matched_pr)
+                                    if matched_pr:
+                                        print(f"  📖 Glosariusz (korekta {idx_c}, {pr_bundle['bundle_version']}): przekazano {len(matched_pr)} pojęć.")
+                                except Exception:
+                                    pass
+
+                        h_prompt = ""
+                        if use_glossary:
+                            try:
+                                live_entries = pr_bundle["entries"]
+                                with open(h_path, "r", encoding="utf-8") as fg_h:
+                                    draft_basis = fg_h.read()
+                                h_prompt = format_human_corrections_prompt(live_entries, (src_chunk_txt or "") + "\n" + draft_basis)
+                                if h_prompt:
+                                    print(f"  ✍️ Korekta człowieka (paczka {idx_c}): przekazano priorytetowe poprawki do Nauczyciela AI.")
+                            except Exception:
+                                pass
+
+                        pr_expected_headings = []
+                        if toc_translated and idx_c in chunk_page_ranges:
+                            ps, pe = chunk_page_ranges[idx_c]
+                            pr_expected_headings = [it[1] for it in toc_translated if ps <= it[2] <= pe]
+
+                        pr_used_models: list[str] = []
+                        if proofread_html_chunk(
+                            h_path,
+                            target_lang_name,
+                            worker_chain,
+                            glossary_prompt=g_prompt,
+                            source_text=src_chunk_txt,
+                            expected_headings=pr_expected_headings,
+                            human_corrections_prompt=h_prompt,
+                            local_gpu_lock=(None if local_parallel_gpu else _LOCAL_GPU_LOCK),
+                            rules_text=pr_bundle["rules_text"],
+                            prompt_template=pr_bundle["prompt_template"],
+                            glossary_path=glossary_file if use_glossary else "",
+                            used_model_out=pr_used_models,
+                        ):
+                            used_m = pr_used_models[-1] if pr_used_models else w_eng["model_id"]
+                            version_store.record(idx_c, "proofread", used_m, pr_bundle, matched_pr)
+                            with _PROGRESS_LOCK:
+                                progress.setdefault("proofread", {})[str(idx_c)] = True
+                                progress.setdefault("chunk_versions", {})[str(idx_c)] = pr_bundle["bundle_version"]
+                            save_progress(progress_file, progress)
+                            print(f"  ✓ [🎓 Korekta {idx_c}/{total_chunks} | {w_tag}] Paczka {idx_c} poprawiona ({pr_bundle['bundle_version']}).")
+                        else:
+                            print(f"  ⚠ [🎓 Korekta {idx_c}/{total_chunks} | {w_tag}] Zachowano oryginalne tłumaczenie paczki {idx_c}.")
+                    except Exception as e:
+                        print(f"  [!] Błąd wątku korekty ({w_tag}) dla paczki {idx_c}: {e}")
+                    finally:
+                        with _PIPELINE_LOCK:
+                            pr_done_counter[0] += 1
+                        _emit_pipeline_progress(log_line=True)
+                        pr_queue.task_done()
+
+            return _proofread_worker
+
+        for w_idx, w_eng in enumerate(pr_worker_engines, start=1):
+            t_w = threading.Thread(target=_make_proofread_worker(w_idx, w_eng), daemon=True)
+            t_w.start()
+            pr_threads.append(t_w)
+
+    try:
+        if is_epub:
+            for idx_chunk, epub_md in enumerate(epub_data["chunks"], start=1):
+                chunk_prefix = f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_chunk_{idx_chunk}"
+                chunk_page_ranges[idx_chunk] = (idx_chunk, idx_chunk)
+
+                completed = progress.get("completed", {})
+                if str(idx_chunk) in completed and os.path.exists(completed[str(idx_chunk)]):
+                    print(f"[Paczka EPUB {idx_chunk}/{total_chunks}] ✓ Już gotowe (z cache). Pomijam.")
+                    html_files[idx_chunk] = completed[str(idx_chunk)]
+                    _enqueue_for_proofread(idx_chunk, completed[str(idx_chunk)])
+                    _emit_pipeline_progress()
+                    continue
+
+                out_chunk_html = os.path.join(output_dir, f"{chunk_prefix}.html")
+                if os.path.exists(out_chunk_html):
+                    is_loop, reason = has_repetition_loop(out_chunk_html)
+                    if is_loop:
+                        print(f"[Paczka EPUB {idx_chunk}/{total_chunks}] ⚠ Pętla w cache ({reason}). Tłumaczę od nowa.")
+                        os.remove(out_chunk_html)
+                    else:
+                        print(f"[Paczka EPUB {idx_chunk}/{total_chunks}] ✓ Znaleziono na dysku. Pomijam.")
+                        html_files[idx_chunk] = out_chunk_html
+                        completed[str(idx_chunk)] = out_chunk_html
+                        progress["completed"] = completed
+                        save_progress(progress_file, progress)
+                        _enqueue_for_proofread(idx_chunk, out_chunk_html)
+                        _emit_pipeline_progress()
+                        continue
+                if PROOFREAD_ONLY:
+                    print(f"\n[Paczka EPUB {idx_chunk}/{total_chunks}] Przygotowanie tekstu do korekty ({len(epub_md)} zn., {lang_upper})...")
+                    if prepare_epub_chunk_html_no_translate(epub_md, out_chunk_html, base_name):
+                        html_files[idx_chunk] = out_chunk_html
+                        completed[str(idx_chunk)] = out_chunk_html
+                        progress["completed"] = completed
+                        save_progress(progress_file, progress)
+                        _enqueue_for_proofread(idx_chunk, out_chunk_html)
+                        _emit_pipeline_progress()
+                    else:
+                        if idx_chunk not in progress.get("failed", []):
+                            progress.setdefault("failed", []).append(idx_chunk)
+                        save_progress(progress_file, progress)
+                    continue
+
+                ep_bundle = hot_reloader.check_and_reload()
+                if guardian_engine and use_glossary and epub_md:
+                    g_added = run_local_terminology_guardian(
+                        epub_md, idx_chunk, target_lang_name, guardian_engine,
+                        glossary_file, ep_bundle["glossary_dict"], ep_bundle["rules_text"],
+                        local_gpu_lock=(None if local_parallel_gpu else _LOCAL_GPU_LOCK),
+                    )
+                    if g_added:
+                        ep_bundle = hot_reloader.check_and_reload(silent=True)
+
+                prompt_parts = []
+                if SCIENTIFIC_MODE:
+                    prompt_parts.append(SCIENTIFIC_DRAFT_PROMPT)
+                rules_p = format_rules_prompt(ep_bundle["rules_text"])
+                if rules_p:
+                    prompt_parts.append(rules_p)
+                matched_terms: dict[str, str] = {}
+                if use_glossary:
+                    live_glossary = ep_bundle["glossary_dict"]
+                    matched_terms = filter_glossary_for_text(live_glossary, epub_md)
+                    g_prompt = format_glossary_prompt(matched_terms)
+                    if g_prompt:
+                        prompt_parts.append(g_prompt)
+                        print(f"  📖 Glosariusz ({ep_bundle['bundle_version']}): dopasowano {len(matched_terms)} pojęć dla tej paczki.")
+                if toc_translated:
+                    expected_headings = [item[1] for item in toc_translated if item[2] == idx_chunk]
+                    if expected_headings:
+                        prompt_parts.append("Use these exact chapter/section headings where they appear: " + " | ".join(expected_headings) + ".")
+                chunk_extra_prompt = " ".join(prompt_parts).strip()
+
+                print(f"\n[Paczka EPUB {idx_chunk}/{total_chunks}] Tłumaczenie ({len(epub_md)} znaków, {lang_upper})...")
+                success = False
+                attempts_made = 0
+                err_log: list[str] = []
+
+                for eng_idx, eng in enumerate(translation_chain):
+                    is_gt = _is_google_translate_engine(eng)
+                    if not is_gt and not _has_valid_api_key(eng["api_url"], eng["api_key"], eng.get("model_id", "")):
+                        continue
+                    if eng_idx > 0:
+                        print(t_log(
+                            "log_switch_engine",
+                            slot_name=eng["name"],
+                            model=eng["model_id"],
+                            url=eng["api_url"],
+                            reason=(err_log[-1] if err_log else "previous engine failed"),
+                        ))
+                    for attempt in range(1, 3):
+                        attempts_made += 1
+                        print(f"  → [{eng['name']}] Próba {attempt}/2...")
+                        if translate_epub_chunk_llm(
+                            epub_md, target_lang, target_lang_name, eng["api_url"], eng["api_key"], eng["model_id"],
+                            out_chunk_html, base_name, extra_prompt=chunk_extra_prompt,
+                            last_error_out=err_log, use_google_free=is_gt,
+                        ):
+                            is_loop, reason = has_repetition_loop(out_chunk_html)
+                            if is_loop:
+                                print(f"  ⚠ Wykryto zapętlenie modelu ({reason})! Ponawiam próbę.")
+                                err_log.append(f"loop: {reason}")
+                                os.remove(out_chunk_html)
+                                continue
+                            html_files[idx_chunk] = out_chunk_html
+                            completed[str(idx_chunk)] = out_chunk_html
+                            progress["completed"] = completed
+                            if idx_chunk in progress.get("failed", []):
+                                progress["failed"].remove(idx_chunk)
+                            version_store.record(idx_chunk, "draft", eng["model_id"], ep_bundle, matched_terms)
+                            progress.setdefault("chunk_versions", {})[str(idx_chunk)] = ep_bundle["bundle_version"]
+                            save_progress(progress_file, progress)
+                            print(f"  ✓ Sukces: {os.path.basename(out_chunk_html)} ({ep_bundle['bundle_version']})")
+                            _enqueue_for_proofread(idx_chunk, out_chunk_html)
+                            _emit_pipeline_progress()
+                            success = True
+                            break
+                        time.sleep(3)
+                    if success:
+                        break
+
+                if not success:
+                    if idx_chunk not in progress.get("failed", []):
+                        progress.setdefault("failed", []).append(idx_chunk)
+                    save_progress(progress_file, progress)
+                    emit_attempt_warning(
+                        attempts=attempts_made,
+                        context=f"EPUB {idx_chunk}/{total_chunks}",
+                        done=len(progress.get("completed", {})),
+                        total=total_chunks,
+                        reason=(err_log[-1] if err_log else "no response"),
+                    )
+
+                if ai_mode == "cloud" and idx_chunk < total_chunks:
+                    time.sleep(2)
+
+                if use_glossary and auto_glossary:
+                    pages_since_glossary_update += chunk_size
+                    glossary_buffer_text.append(epub_md[:2500])
+                    if pages_since_glossary_update >= 25:
+                        auto_update_glossary_from_text(
+                            "\n\n".join(glossary_buffer_text),
+                            glossary_file, target_lang_name, expert_chain,
+                        )
+                        pages_since_glossary_update = 0
+                        glossary_buffer_text = []
+        else:
+            print(f"Podział co {chunk_size} stron, od strony {start_page + 1}...")
+            for idx_chunk, i in enumerate(range(start_page, total_pages, chunk_size), start=1):
+                chunk_prefix = f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_chunk_{idx_chunk}"
+                end_page = min(i + chunk_size, total_pages)
+                chunk_page_ranges[idx_chunk] = (i + 1, end_page)
+
+                completed = progress.get("completed", {})
+                if str(idx_chunk) in completed:
+                    cached_path = completed[str(idx_chunk)]
+                    if os.path.exists(cached_path):
+                        print(f"[Paczka {idx_chunk}/{total_chunks}] ✓ Już gotowe (z cache). Pomijam.")
+                        html_files[idx_chunk] = cached_path
+                        _enqueue_for_proofread(idx_chunk, cached_path, is_stub=cached_path.endswith("_toc_skipped.html"))
+                        _emit_pipeline_progress()
+                        continue
+                    else:
+                        print(f"[Paczka {idx_chunk}/{total_chunks}] ⚠ Plik w progress.json nie istnieje. Tłumaczę od nowa.")
+
+                found_html = find_chunk_html(output_dir, chunk_prefix)
+                if found_html:
+                    is_loop, reason = has_repetition_loop(found_html)
+                    if is_loop:
+                        print(f"[Paczka {idx_chunk}/{total_chunks}] ⚠ Znaleziono w cache plik z pętlą ({reason}). Usuwam i tłumaczę od nowa.")
+                        os.remove(found_html)
+                    else:
+                        print(f"[Paczka {idx_chunk}/{total_chunks}] ✓ Znaleziono plik na dysku. Pomijam.")
+                        html_files[idx_chunk] = found_html
+                        completed[str(idx_chunk)] = found_html
+                        progress["completed"] = completed
+                        if idx_chunk in progress.get("failed", []):
+                            progress["failed"].remove(idx_chunk)
+                        save_progress(progress_file, progress)
+                        _enqueue_for_proofread(idx_chunk, found_html, is_stub=found_html.endswith("_toc_skipped.html"))
+                        _emit_pipeline_progress()
+                        continue
+
+                writer = PdfWriter()
+                pages_to_add = [j for j in range(i, end_page) if (j + 1) not in skipped_toc_pages]
+                if not pages_to_add:
+                    stub_html = os.path.join(output_dir, f"{chunk_prefix}_toc_skipped.html")
+                    with open(stub_html, "w", encoding="utf-8") as f_stub:
+                        f_stub.write("<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body></body></html>")
+                    html_files[idx_chunk] = stub_html
+                    completed[str(idx_chunk)] = stub_html
+                    progress["completed"] = completed
+                    save_progress(progress_file, progress)
+                    print(f"[Paczka {idx_chunk}/{total_chunks}] ✂️ Pominięto oryginalny Spis treści (str. {i + 1}-{end_page}).")
+                    _enqueue_for_proofread(idx_chunk, stub_html, is_stub=True)
+                    _emit_pipeline_progress()
+                    continue
+
+                for j in pages_to_add:
+                    writer.add_page(reader.pages[j])
+
+                chunk_pdf = os.path.join(output_dir, f"{chunk_prefix}.pdf")
+                chunk_pdfs.append(chunk_pdf)
+                with open(chunk_pdf, "wb") as f:
+                    writer.write(f)
+                if PROOFREAD_ONLY:
+                    print(f"\n[Paczka {idx_chunk}/{total_chunks}] Ekstrakcja tekstu do korekty (str. {i + 1}-{end_page}, {lang_upper})...")
+                    pr_chunk_html = os.path.join(output_dir, f"{chunk_prefix}_extracted.html")
+                    if local_parallel_gpu:
+                        pr_ext_ok = prepare_pdf_chunk_html_no_translate(
+                            input_pdf, i + 1, end_page, chunk_pdf, doctranslate_exe, pr_chunk_html,
+                            skip_pages=skipped_toc_pages, running_headers=running_headers,
+                        )
+                    else:
+                        with _LOCAL_GPU_LOCK:
+                            pr_ext_ok = prepare_pdf_chunk_html_no_translate(
+                                input_pdf, i + 1, end_page, chunk_pdf, doctranslate_exe, pr_chunk_html,
+                                skip_pages=skipped_toc_pages, running_headers=running_headers,
+                            )
+                        time.sleep(0.05)
+                    if pr_ext_ok:
+                        html_files[idx_chunk] = pr_chunk_html
+                        completed[str(idx_chunk)] = pr_chunk_html
+                        progress["completed"] = completed
+                        save_progress(progress_file, progress)
+                        _enqueue_for_proofread(idx_chunk, pr_chunk_html)
+                        _emit_pipeline_progress()
+                    else:
+                        if idx_chunk not in progress.get("failed", []):
+                            progress.setdefault("failed", []).append(idx_chunk)
+                        save_progress(progress_file, progress)
+                    continue
+
+                pdf_bundle = hot_reloader.check_and_reload()
+                chunk_raw_text = (
+                    extract_pages_raw_text(
+                        input_pdf, i + 1, end_page,
+                        skip_pages=skipped_toc_pages, running_headers=running_headers,
+                    )
+                    if (use_glossary or pdf_bundle["rules_text"])
+                    else ""
+                )
+                if guardian_engine and use_glossary and chunk_raw_text:
+                    g_added = run_local_terminology_guardian(
+                        chunk_raw_text, idx_chunk, target_lang_name, guardian_engine,
+                        glossary_file, pdf_bundle["glossary_dict"], pdf_bundle["rules_text"],
+                        local_gpu_lock=(None if local_parallel_gpu else _LOCAL_GPU_LOCK),
+                    )
+                    if g_added:
+                        pdf_bundle = hot_reloader.check_and_reload(silent=True)
+
+                prompt_parts = []
+                if SCIENTIFIC_MODE:
+                    prompt_parts.append(SCIENTIFIC_DRAFT_PROMPT)
+                rules_p = format_rules_prompt(pdf_bundle["rules_text"])
+                if rules_p:
+                    prompt_parts.append(rules_p)
+
+                matched_terms: dict[str, str] = {}
+                if use_glossary:
+                    live_glossary = pdf_bundle["glossary_dict"]
+                    matched_terms = filter_glossary_for_text(live_glossary, chunk_raw_text)
+                    g_prompt = format_glossary_prompt(matched_terms)
+                    if g_prompt:
+                        prompt_parts.append(g_prompt)
+                        print(f"  📖 Glosariusz ({pdf_bundle['bundle_version']}): dopasowano {len(matched_terms)} pojęć dla tej paczki.")
+
+                if toc_translated:
+                    expected_headings = [
+                        item[1] for item in toc_translated
+                        if (i + 1) <= item[2] <= end_page
+                    ]
+                    if expected_headings:
+                        h_list = " | ".join(expected_headings)
+                        prompt_parts.append(f"Use these exact chapter/section headings in order where they appear: {h_list}.")
+
+                chunk_extra_prompt = " ".join(prompt_parts).strip()
+
+                print(f"\n[Paczka {idx_chunk}/{total_chunks}] Przetwarzanie stron {i + 1}-{end_page} ({lang_upper})...")
+
+                success = False
+                attempts_made = 0
+                err_log: list[str] = []
+
+                for eng_idx, eng in enumerate(translation_chain):
+                    is_gt = _is_google_translate_engine(eng)
+                    if eng_idx > 0:
+                        print(t_log(
+                            "log_switch_engine",
+                            slot_name=eng["name"],
+                            model=eng["model_id"],
+                            url=eng["api_url"],
+                            reason=(err_log[-1] if err_log else "previous engine failed"),
+                        ))
+
+                    if not is_gt:
+                        cmd = [
+                            doctranslate_exe, "translate", chunk_pdf,
+                            "--base-url", eng["api_url"], "--api-key", eng["api_key"], "--model-id", eng["model_id"],
+                            "--to-lang", target_lang, "--formats", "html",
+                            "--convert-engine", "docling", "--concurrent", "1", "--out-dir", output_dir,
+                        ]
+                        if doctranslate_prompt_flag and chunk_extra_prompt:
+                            cmd.extend([doctranslate_prompt_flag, chunk_extra_prompt])
+                        if doctranslate_temp_flag:
+                            cmd.extend([doctranslate_temp_flag, "0.3"])
+                        attempt = 1
+                        rate_limit_hits = 0
+                        while attempt <= 2:
+                            attempts_made += 1
+                            try:
+                                print(f"  → [{eng['name']}] Próba {attempt}/2...")
+                                run_logged_subprocess(cmd, timeout=1800, max_md_chunks=max(25, chunk_size * 5))
+
+                                found_html = find_chunk_html(output_dir, chunk_prefix)
+                                if found_html:
+                                    is_loop, reason = has_repetition_loop(found_html)
+                                    if is_loop:
+                                        print(f"  ⚠ Wykryto zapętlenie modelu ({reason})! Usuwam wadliwy plik i ponawiam próbę.")
+                                        os.remove(found_html)
+                                        raise ValueError("Model wpadł w pętlę")
+
+                                    _normalize_dialogue_lists_file(found_html)
+                                    html_files[idx_chunk] = found_html
+                                    completed[str(idx_chunk)] = found_html
+                                    progress["completed"] = completed
+                                    if idx_chunk in progress.get("failed", []):
+                                        progress["failed"].remove(idx_chunk)
+                                    version_store.record(idx_chunk, "draft", eng["model_id"], pdf_bundle, matched_terms)
+                                    progress.setdefault("chunk_versions", {})[str(idx_chunk)] = pdf_bundle["bundle_version"]
+                                    save_progress(progress_file, progress)
+                                    print(f"  ✓ Sukces: {os.path.basename(found_html)} ({pdf_bundle['bundle_version']})")
+                                    _enqueue_for_proofread(idx_chunk, found_html)
+                                    _emit_pipeline_progress()
+                                    success = True
+                                    break
+                                else:
+                                    err_log.append("missing HTML output")
+                                    print("  ✗ Docling zakończył pracę, ale brak pliku HTML.")
+                            except subprocess.TimeoutExpired:
+                                err_log.append("timeout")
+                                print(f"  ✗ Timeout LLM - próba {attempt}/2.")
+                            except subprocess.CalledProcessError as e:
+                                err_log.append(f"exit code {e.returncode}")
+                                print(f"  ✗ Błąd API (kod {e.returncode}) - próba {attempt}/2.")
+                            except ValueError as e:
+                                err_log.append(str(e))
+                                if "FATAL_AUTH_BILLING" in str(e) or is_fatal_auth_or_billing_error(str(e)):
+                                    _mark_provider_dead(eng["api_url"], eng["api_key"], "HTTP 401/402/403")
+                                    print(f"  ✗ {e}")
+                                    break
+                                if "FATAL_MODEL_404" in str(e) or is_model_not_found_error(str(e)):
+                                    _mark_model_dead(eng["api_url"], eng["model_id"], "HTTP 404 model_not_found")
+                                    print(f"  ✗ {e}")
+                                    break
+
+                                if is_rate_limit_error(str(e)) and rate_limit_hits < 3:
+                                    rate_limit_hits += 1
+                                    wait_for_rate_limit(rate_limit_hits, context=f"Paczka {idx_chunk}/{total_chunks}")
+                                    continue
+                                print(f"  ✗ {e}")
+                                if "przełączam na Plan B" in str(e):
+                                    break
+
+                            attempt += 1
+                            if attempt <= 2:
+                                time.sleep(5)
+
+                    if not success and (is_gt or _has_valid_api_key(eng["api_url"], eng["api_key"], eng.get("model_id", ""))):
+                        attempts_made += 1
+                        fallback_html = os.path.join(output_dir, f"{chunk_prefix}_fallback.html")
+                        if translate_chunk_fallback_llm(
+                            input_pdf, i + 1, end_page, target_lang, target_lang_name,
+                            eng["api_url"], eng["api_key"], eng["model_id"],
+                            fallback_html, extra_prompt=chunk_extra_prompt,
+                            last_error_out=err_log, use_google_free=is_gt,
+                            chunk_pdf_path=chunk_pdf, doctranslate_exe=doctranslate_exe,
+                            skip_pages=skipped_toc_pages, running_headers=running_headers,
+                        ):
+                            html_files[idx_chunk] = fallback_html
+                            completed[str(idx_chunk)] = fallback_html
+                            progress["completed"] = completed
+                            if idx_chunk in progress.get("failed", []):
+                                progress["failed"].remove(idx_chunk)
+                            version_store.record(idx_chunk, "draft", eng["model_id"], pdf_bundle, matched_terms)
+                            progress.setdefault("chunk_versions", {})[str(idx_chunk)] = pdf_bundle["bundle_version"]
+                            save_progress(progress_file, progress)
+                            print(f"  ✓ Sukces ({'Google Translate' if is_gt else 'Plan B'}): {os.path.basename(fallback_html)} ({pdf_bundle['bundle_version']})")
+                            _enqueue_for_proofread(idx_chunk, fallback_html)
+                            _emit_pipeline_progress()
+                            success = True
+
+                    if success:
+                        break
+
+                if not success:
+                    if idx_chunk not in progress.get("failed", []):
+                        progress.setdefault("failed", []).append(idx_chunk)
+                    save_progress(progress_file, progress)
+                    emit_attempt_warning(
+                        attempts=attempts_made,
+                        context=f"Chunk {idx_chunk}/{total_chunks}",
+                        done=len(progress.get("completed", {})),
+                        total=total_chunks,
+                        reason=(err_log[-1] if err_log else "no response"),
+                    )
+
+                if ai_mode == "cloud" and idx_chunk < total_chunks:
+                    time.sleep(2)
+
+                if use_glossary and auto_glossary and chunk_raw_text:
+                    pages_since_glossary_update += (end_page - i)
+                    glossary_buffer_text.append(chunk_raw_text[:2500])
+                    if pages_since_glossary_update >= 25:
+                        auto_update_glossary_from_text(
+                            "\n\n".join(glossary_buffer_text),
+                            glossary_file, target_lang_name, expert_chain,
+                        )
+                        pages_since_glossary_update = 0
+                        glossary_buffer_text = []
+
+            if rebuild_only:
+                completed_all = progress.get("completed", {})
+                extra_keys = sorted(
+                    int(k) for k in completed_all.keys()
+                    if str(k).isdigit() and int(k) > total_chunks
+                )
+                if extra_keys:
+                    print(
+                        f"⚠️ W backup/ jest więcej paczek ({extra_keys[-1]}) niż wynika ze stron wskazanego PDF ({total_chunks}) "
+                        f"— dołączam paczki {extra_keys[0]}–{extra_keys[-1]}, aby nie uciąć końca książki."
+                    )
+                    for ex_idx in extra_keys:
+                        ex_path = completed_all.get(str(ex_idx))
+                        if ex_path and os.path.exists(ex_path):
+                            html_files[ex_idx] = ex_path
+                            ex_start = start_page + (ex_idx - 1) * chunk_size + 1
+                            ex_end = ex_start + chunk_size - 1
+                            chunk_page_ranges[ex_idx] = (ex_start, ex_end)
+                    total_chunks = max(total_chunks, extra_keys[-1])
+
+        if use_parallel_proofread and pr_threads:
+            for _ in pr_threads:
+                pr_queue.put(None)
+            if any(t.is_alive() for t in pr_threads):
+                print(
+                    f"\n⏳ Draft ukończony — czekam na dokończenie ostatnich paczek przez równoległą Korektę AI ({len(pr_threads)} wątków)...",
+                    flush=True,
+                )
+                for t in pr_threads:
+                    t.join()
+
+    except KeyboardInterrupt:
+        if use_parallel_proofread and pr_threads:
+            pr_stop_event.set()
+            while not pr_queue.empty():
+                try:
+                    pr_queue.get_nowait()
+                    pr_queue.task_done()
+                except queue.Empty:
+                    break
+            for _ in pr_threads:
+                pr_queue.put(None)
+            for t in pr_threads:
+                t.join(timeout=4)
+        save_progress(progress_file, progress)
+        done_count = len(progress.get("completed", {}))
+    
+        print("\n" + "=" * 60)
+        print("⏸️  PAUZA — PRACA BEZPIECZNIE WSTRZYMANA PRZEZ UŻYTKOWNIKA")
+        print(f"Zapisany postęp ({lang_upper}): {done_count} / {total_chunks} paczek ukończonych.")
+        print(f"Plik postępu:    {progress_file}")
+        print("Możesz bezpiecznie zamknąć okno i wyłączyć komputer.")
+        print("Aby wznowić dokładnie od tego miejsca, uruchom ponownie ten sam plik i wybierz ten sam język.")
+        print("=" * 60)
+        print(f"Wstrzymano: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        sys.stdout = tee_out.terminal
+        sys.stderr = tee_err.terminal
+        tee_out.close()
+        tee_err.close()
+        sys.exit(0)
+
+    safe_tr_title = sanitize_filename_part(translated_book_title) if translate_title_enabled else ""
+    if safe_tr_title and safe_tr_title.lower() != sanitize_filename_part(base_name).lower():
+        final_stem = f"{mode_prefix}_{base_name}_{lang_upper}_{safe_tr_title}"
+    else:
+        final_stem = f"{mode_prefix}_{base_name}_{lang_upper}"
+    display_book_title = translated_book_title if translated_book_title else f"{base_name} ({lang_upper})"
+
+    final_html = os.path.join(output_dir, f"{final_stem}.html")
+    final_pdf = os.path.join(output_dir, f"{final_stem}.pdf")
+    final_epub = os.path.join(output_dir, f"{final_stem}.epub")
+    failed_chunks = progress.get("failed", [])
+
+    if html_files:
+        if proofread_chain and not use_parallel_proofread:
+            if True:
+                chain_names = " → ".join(f"{e['name']}:{e['model_id']}" for e in proofread_chain)
+                print(f"\n🎓 Rozpoczynam korektę dwujęzyczną ({proofread_mode.upper()}) dla {len(html_files)} paczek...")
+                print(f"   Łańcuch korekty: {chain_names}")
+                proofread_done = progress.setdefault("proofread", {})
+                total_pr = len(html_files)
+                for pr_i, idx in enumerate(sorted(html_files.keys()), start=1):
+                    if proofread_done.get(str(idx)):
+                        print(f"[Korekta {idx}/{total_pr}] ✓ Już poprawione (z cache). Pomijam.")
+                        continue
+                    print(f"[Korekta {idx}/{total_pr}] Porównanie z oryginałem, składnia i sens zdań...")
+                    seq_bundle = hot_reloader.check_and_reload()
+
+                    src_chunk_txt = ""
+                    if not PROOFREAD_ONLY:
+                        try:
+                            if is_epub and epub_data and 1 <= idx <= len(epub_data["chunks"]):
+                                src_chunk_txt = epub_data["chunks"][idx - 1]
+                            elif not is_epub and idx in chunk_page_ranges:
+                                ps, pe = chunk_page_ranges[idx]
+                                src_chunk_txt = extract_pages_raw_text(
+                                    input_pdf, ps, pe,
+                                    skip_pages=skipped_toc_pages, running_headers=running_headers,
+                                )
+                        except Exception:
+                            src_chunk_txt = ""
+
+                    matched_pr: dict[str, str] = {}
+                    g_prompt = ""
+                    if use_glossary and seq_bundle["glossary_dict"]:
+                        try:
+                            match_basis = src_chunk_txt
+                            if not match_basis:
+                                with open(html_files[idx], "r", encoding="utf-8") as fg:
+                                    match_basis = fg.read()
+                            matched_pr = filter_glossary_for_text(seq_bundle["glossary_dict"], match_basis)
+                            g_prompt = format_glossary_prompt(matched_pr)
+                            if matched_pr:
+                                print(f"  📖 Glosariusz (korekta, {seq_bundle['bundle_version']}): przekazano {len(matched_pr)} pojęć ze źródła.")
+                        except Exception:
+                            pass
+
+                    h_prompt_seq = ""
+                    if use_glossary:
+                        try:
+                            live_entries_seq = seq_bundle["entries"]
+                            with open(html_files[idx], "r", encoding="utf-8") as fg_s:
+                                draft_basis_seq = fg_s.read()
+                            h_prompt_seq = format_human_corrections_prompt(live_entries_seq, (src_chunk_txt or "") + "\n" + draft_basis_seq)
+                        except Exception:
+                            pass
+
+                    pr_expected_headings = []
+                    if toc_translated and idx in chunk_page_ranges:
+                        ps, pe = chunk_page_ranges[idx]
+                        pr_expected_headings = [item[1] for item in toc_translated if ps <= item[2] <= pe]
+
+                    seq_used_models: list[str] = []
+                    if proofread_html_chunk(
+                        html_files[idx],
+                        target_lang_name,
+                        proofread_chain,
+                        glossary_prompt=g_prompt,
+                        source_text=src_chunk_txt,
+                        expected_headings=pr_expected_headings,
+                        human_corrections_prompt=h_prompt_seq,
+                        rules_text=seq_bundle["rules_text"],
+                        prompt_template=seq_bundle["prompt_template"],
+                        glossary_path=glossary_file if use_glossary else "",
+                        used_model_out=seq_used_models,
+                    ):
+                        used_m = seq_used_models[-1] if seq_used_models else proofread_chain[0]["model_id"]
+                        version_store.record(idx, "proofread", used_m, seq_bundle, matched_pr)
+                        proofread_done[str(idx)] = True
+                        progress.setdefault("chunk_versions", {})[str(idx)] = seq_bundle["bundle_version"]
+                        save_progress(progress_file, progress)
+                        print(f"  ✓ Paczka {idx} poprawiona ({seq_bundle['bundle_version']}).")
+                    else:
+                        print(f"  ⚠ Zachowano oryginalne tłumaczenie paczki {idx}.")
+                    emit_progress(82 + int((pr_i / max(1, total_pr)) * 2), f"🎓 Korekta AI ({pr_i}/{total_pr})")
+        qg_report = None
+        if QUALITY_GATE_ENABLED:
+            qg_report = run_quality_gate_and_heal(
+                html_files=html_files,
+                chunk_page_ranges=chunk_page_ranges,
+                input_pdf=input_pdf,
+                is_epub=is_epub,
+                epub_data=epub_data,
+                pdf_reader=reader,
+                output_dir=output_dir,
+                base_name=base_name,
+                target_lang=target_lang,
+                target_lang_name=target_lang_name,
+                translation_chain=translation_chain,
+                proofread_chain=proofread_chain,
+                progress=progress,
+                progress_file=progress_file,
+                toc_translated=toc_translated,
+                skipped_toc_pages=skipped_toc_pages,
+                running_headers=running_headers,
+                use_glossary=use_glossary,
+                glossary_file=glossary_file,
+                doctranslate_exe=doctranslate_exe,
+                chunk_pdfs=chunk_pdfs,
+                rebuild_only=rebuild_only,
+                proofread_only=PROOFREAD_ONLY,
+                max_heal_passes=QUALITY_GATE_MAX_PASSES,
+            )
+            failed_chunks = progress.get("failed", [])
+
+        print(f"\nSklejanie {len(html_files)} paczek w całość i synchronizacja rozdziałów...")
+        emit_progress(84, "HTML...")
+        if failed_chunks:
+            print(f"\n⚠ UWAGA! Nie udało się przetłumaczyć paczek: {sorted(failed_chunks)} ⚠")
+
+        possible_css = [
+            os.path.join(script_dir, "style.css"),
+            os.path.join(script_dir, "styl.css"),
+            os.path.join(output_dir, "style.css"),
+        ]
+        css_file_path = next((p for p in possible_css if os.path.exists(p)), None)
+
+        image_zone_css = """
+        <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+        }
+        @page cover-a4 {
+            size: A4;
+            margin: 0;
+        }
+        .cover-page {
+            page: cover-a4;
+            width: 210mm !important;
+            height: 296mm !important;
+            max-width: 210mm !important;
+            max-height: 296mm !important;
+            display: block !important;
+            page-break-after: always !important;
+            break-after: page !important;
+            page-break-inside: avoid !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+        }
+        .cover-page img {
+            width: 100% !important;
+            height: 100% !important;
+            max-width: none !important;
+            max-height: none !important;
+            object-fit: fill !important;
+            display: block !important;
+            margin: 0 !important;
+        }
+        .toc-page {
+            page-break-after: always;
+            break-after: page;
+            padding: 0.4cm 0;
+        }
+        .toc-synced-heading {
+            font-weight: 700 !important;
+        }
+        .toc-main-title {
+            font-size: 16pt;
+            border-bottom: 2px solid #2b4c7e;
+            padding-bottom: 6px;
+            margin-bottom: 14px;
+            color: #102a43;
+        }
+        .toc-list {
+            list-style: none;
+            padding-left: 0;
+            margin: 0.8em 0;
+        }
+        .toc-list li {
+            line-height: 1.45;
+        }
+        .toc-list a {
+            text-decoration: none;
+            color: #1a1a1a;
+            display: block;
+        }
+        .toc-list a:hover {
+            text-decoration: underline;
+        }
+        .toc-level-1 {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-weight: 700;
+            font-size: 11.5pt;
+            margin-top: 0.85em !important;
+            padding-bottom: 3px;
+            border-bottom: 1px solid #e2e8f0;
+            color: #0f2942;
+        }
+        .toc-level-2 {
+            padding-left: 1.4em;
+            font-size: 10.2pt;
+            margin-top: 0.25em;
+            color: #2d3748;
+        }
+        .toc-level-2 a::before {
+            content: "– ";
+            color: #4a6fa5;
+            font-weight: bold;
+        }
+        .toc-level-3 {
+            padding-left: 2.6em;
+            font-size: 9.6pt;
+            margin-top: 0.18em;
+            color: #4a5568;
+        }
+        .toc-level-3 a::before {
+            content: "• ";
+            color: #718096;
+        }
+        .toc-level-4 {
+            padding-left: 3.6em;
+            font-size: 9.2pt;
+            color: #718096;
+        }
+        section.glossary-appendix {
+            page-break-before: always;
+            break-before: page;
+            padding-top: 0.3cm;
+        }
+        table.glossary-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1em;
+            font-size: 9.5pt;
+            table-layout: fixed;
+            page-break-inside: auto !important;
+            break-inside: auto !important;
+        }
+        table.glossary-table thead {
+            display: table-header-group;
+        }
+        table.glossary-table tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        table.glossary-table th:first-child,
+        table.glossary-table td:first-child {
+            width: 46%;
+        }
+        table.glossary-table th {
+            background-color: #eef4fa;
+            color: #102a43;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-weight: bold;
+            padding: 7px 10px;
+            border: 1px solid #cbd5e1;
+            text-align: left;
+        }
+        table.glossary-table td {
+            padding: 6px 10px;
+            border: 1px solid #cbd5e1;
+            vertical-align: top;
+        }
+        table.glossary-table tr:nth-child(even) td {
+            background-color: #f8fafc;
+        }
+        div.scene-break {
+            height: 1.8em;
+            line-height: 1.8em;
+            font-size: 1pt;
+            color: transparent;
+            margin: 0;
+            padding: 0;
+        }
+        div.index-note {
+            background-color: #f4f7fb;
+            border-left: 3px solid #0078D7;
+            padding: 8px 12px;
+            margin: 1em 0;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 9.5pt;
+            text-align: left;
+            color: #1a1a1a;
+        }
+        p.index-entry {
+            text-indent: 0 !important;
+            margin-bottom: 0.35em !important;
+            text-align: left !important;
+        }
+        figure.image-zone {
+            width: 100%;
+            max-width: 16cm;
+            margin: 1.2em auto;
+            padding: 4px 0;
+            border: none;
+            background-color: #ffffff;
+            box-sizing: border-box;
+            text-align: center;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        figure.image-zone img.scaled-img {
+            max-width: 100%;
+            max-height: 14cm;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            display: block;
+            margin: 0 auto;
+        }
+        figure.image-zone figcaption {
+            margin-top: 6px;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 8.5pt;
+            color: #b30000;
+            background-color: #fff8c4;
+            text-align: center;
+            font-weight: bold;
+            padding: 4px 8px;
+            border-radius: 3px;
+        }
+        figure.placeholder-zone {
+            min-height: 2.5cm;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: #fffdf0;
+            border: 2px dashed #cc9900;
+        }
+        aside.colophon-box {
+            margin: 1.5em auto;
+            padding: 14px 18px;
+            border: 1px solid #cbd5e1;
+            border-left: 4px solid #2b4c7e;
+            background-color: #f8fafc;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 9pt;
+            line-height: 1.5;
+            color: #334155;
+            text-align: left !important;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        aside.colophon-start {
+            page-break-after: always;
+            break-after: page;
+        }
+        aside.colophon-end {
+            page-break-before: always;
+            break-before: page;
+            margin-top: 2em;
+        }
+        aside.colophon-box p {
+            text-indent: 0 !important;
+            margin: 0.4em 0 !important;
+            text-align: left !important;
+        }
+        aside.colophon-box a {
+            color: #1d4ed8;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        aside.colophon-box .colophon-license {
+            font-size: 8pt;
+            color: #64748b;
+            border-top: 1px solid #e2e8f0;
+            padding-top: 8px;
+            margin-top: 8px !important;
+        }
+        div.math-block {
+            display: block;
+            text-align: center;
+            margin: 0.9em auto;
+            padding: 4px 0;
+            overflow-x: auto;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        span.math-inline {
+            display: inline-block;
+            vertical-align: middle;
+            line-height: 1;
+            margin: 0 0.08em;
+        }
+        div.math-block svg, span.math-inline svg {
+            max-width: 100%;
+            height: auto;
+            vertical-align: middle;
+        }
+        .math-fallback {
+            font-family: 'Cambria Math', 'STIX Two Math', 'DejaVu Serif', Georgia, serif;
+            font-style: italic;
+            background-color: #f8fafc;
+            padding: 1px 4px;
+            border-radius: 3px;
+        }
+        </style>
+        """
+
+        _pdf_h_weight = "700" if BOOK_HEADING_BOLD else "600"
+        _pdf_h_under = "border-bottom: 1.5px solid #2b4c7e; padding-bottom: 3px;" if BOOK_HEADING_UNDERLINE else ""
+        _pdf_h1_pt = round(BOOK_HEADING_SIZE_PT + 2.5, 1)
+        _pdf_h2_pt = round(BOOK_HEADING_SIZE_PT, 1)
+        _pdf_h3_pt = round(max(BOOK_FONT_SIZE_PT + 0.5, BOOK_HEADING_SIZE_PT - 1.5), 1)
+
+        _pdf_h_border = "1.5px solid #2b4c7e" if BOOK_HEADING_UNDERLINE else "none"
+        _pdf_h_pad = "3px" if BOOK_HEADING_UNDERLINE else "0"
+        if css_file_path:
+            with open(css_file_path, "r", encoding="utf-8") as css_f:
+                custom_css = f"<style>\n{css_f.read()}\n</style>\n{image_zone_css}"
+        else:
+            custom_css = f"""
+            <style>
+            :root {{
+                --acx-body-font: {BOOK_BODY_FONT_CSS};
+                --acx-head-font: {BOOK_HEADING_FONT_CSS};
+                --acx-base-size: {BOOK_FONT_SIZE_PT:.1f}pt;
+                --acx-h1-size: {_pdf_h1_pt:.1f}pt;
+                --acx-h2-size: {_pdf_h2_pt:.1f}pt;
+                --acx-h3-size: {_pdf_h3_pt:.1f}pt;
+                --acx-h-weight: {_pdf_h_weight};
+                --acx-h-border: {_pdf_h_border};
+                --acx-h-pad: {_pdf_h_pad};
+            }}
+            @page {{ size: A4; margin: 1.5cm; }}
+            @page :first {{ margin: 0; }}
+            body {{ font-family: var(--acx-body-font); font-size: var(--acx-base-size); line-height: 1.55; color: #1a1a1a; text-align: justify; hyphens: auto; }}
+            h1, h2, h3, h4 {{ font-family: var(--acx-head-font); font-weight: var(--acx-h-weight) !important; text-align: left; page-break-after: avoid; break-after: avoid; margin-top: 1.25em; margin-bottom: 0.45em; }}
+            h1 {{ font-size: var(--acx-h1-size); border-bottom: var(--acx-h-border); padding-bottom: var(--acx-h-pad); }}
+            h2 {{ font-size: var(--acx-h2-size); border-bottom: var(--acx-h-border); padding-bottom: var(--acx-h-pad); }}
+            h3, h4 {{ font-size: var(--acx-h3-size); }}
+            .toc-synced-heading {{ font-weight: var(--acx-h-weight) !important; border-bottom: var(--acx-h-border); padding-bottom: var(--acx-h-pad); }}
+            p {{ margin-top: 0; margin-bottom: 0.7em; text-indent: 1.2em; orphans: 3; widows: 3; }}
+            h1 + p, h2 + p, h3 + p {{ text-indent: 0; }}
+            table {{ width: 100%; border-collapse: collapse; margin: 1.2em 0; font-size: 9.5pt; page-break-inside: auto; break-inside: auto; }}
+            table.glossary-table {{ table-layout: fixed; }}
+            table.glossary-table th, table.glossary-table td {{ width: 50%; word-break: normal; overflow-wrap: break-word; }}
+            table tr {{ page-break-inside: avoid; break-inside: avoid; }}
+            th, td {{ border: 1px solid #bbb; padding: 6px 8px; text-align: left; }}
+            .acx-reader-bar {{
+                position: fixed; top: 12px; right: 14px; z-index: 9999;
+                display: flex; align-items: center; gap: 5px;
+                background: rgba(13, 34, 57, 0.92); color: #e2f1ff;
+                border: 1px solid #38bdf8; border-radius: 999px;
+                padding: 4px 10px; font-family: 'Segoe UI', Arial, sans-serif;
+                font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.28);
+                opacity: 0.55; transition: opacity 0.2s ease;
+            }}
+            .acx-reader-bar:hover {{ opacity: 1; }}
+            .acx-reader-bar button, .acx-reader-bar select {{
+                background: rgba(255,255,255,0.12); color: #fff;
+                border: 1px solid rgba(56,189,248,0.45); border-radius: 6px;
+                padding: 2px 7px; font-size: 12px; font-weight: 700; cursor: pointer;
+            }}
+            .acx-reader-bar select option {{ background: #0d2239; color: #fff; }}
+            @media print {{ .acx-reader-bar {{ display: none !important; }} }}
+            
+</style>
+            {image_zone_css}
+            """
+        print(
+            f"🔤 Typografia: czcionka={BOOK_FONT_KEY} | tekst={BOOK_FONT_SIZE_PT:.1f}pt | "
+            f"rozdziały={BOOK_HEADING_SIZE_PT:.1f}pt (bold={'TAK' if BOOK_HEADING_BOLD else 'NIE'}, "
+            f"podkreślenie={'TAK' if BOOK_HEADING_UNDERLINE else 'NIE'})"
+        )
+
+        chunk_sections = []
+        section_meta: list[tuple[int, int, int, bool]] = []
+        matched_anchors: dict[int, str] = {}
+        matched_sec_by_toc: dict[int, int] = {}
+        has_existing_index = False
+        total_math_rendered = 0
+        global_img_sigs: list = []
+
+        header_refs = list(running_headers)
+        for ref_cand in (display_book_title, base_name, extract_source_book_title(input_pdf, epub_data["title"] if epub_data else "")):
+            n_ref = _normalize_text(ref_cand)
+            if len(n_ref) >= 4 and n_ref not in header_refs:
+                header_refs.append(n_ref)
+        protected_toc_norms = [_normalize_text(item[1]) for item in toc_translated] if toc_translated else []
+        pre_known_toc_titles = (
+            [it[1] for it in toc_translated]
+            + [it[3] for it in toc_translated if len(it) > 3]
+            + [it[4] for it in toc_translated if len(it) > 4]
+        ) if toc_translated else []
+
+        # Etap 1a: czyszczenie paczek + relokacja grafik (ZANIM przypiszemy kotwice TOC!)
+        for idx in sorted(html_files.keys()):
+            h_file = html_files[idx]
+            with open(h_file, "r", encoding="utf-8") as f:
+                raw_content = f.read()
+
+            p_start, p_end = chunk_page_ranges.get(idx, (0, 0))
+            pages_str = f"{p_start}–{p_end}"
+            chunk_imgs = []
+            for p_num in range(p_start, p_end + 1):
+                if p_num == 1 and start_page == 1:
+                    continue
+                chunk_imgs.extend(page_images_map.get(p_num, []))
+
+            cleaned_html = clean_and_convert_chunk(
+                raw_content,
+                page_range=(p_start, p_end) if not is_epub else (0, 0),
+                header_refs=header_refs if not is_epub else None,
+                protected_headings=protected_toc_norms,
+            )
+            if 'class="index-note"' in cleaned_html:
+                has_existing_index = True
+
+            if not is_epub and PRESERVE_SCENE_BREAKS and p_start > 0:
+                break_ratios = extract_chunk_scene_break_ratios(input_pdf, p_start, p_end, pdf_reader=reader)
+                cleaned_html = inject_scene_breaks(cleaned_html, break_ratios)
+
+            cleaned_html = relocate_html_images(
+                cleaned_html, h_file, images_dir, base_name, idx, chunk_imgs, pages_str,
+                page_range=(p_start, p_end) if not is_epub else (0, 0),
+                global_seen_sigs=global_img_sigs,
+            )
+            if SCIENTIFIC_MODE:
+                cleaned_html, m_cnt = render_latex_math_in_html(cleaned_html)
+                total_math_rendered += m_cnt
+
+            chunk_sections.append(f'<section id="chunk-{idx}" class="chunk-{idx}">\n{cleaned_html}\n</section>')
+            section_meta.append((idx, p_start, p_end, bool(chunk_imgs)))
+
+        # Etap 1b: KLUCZOWE — wytnij stary drukowany Spis treści (np. z cache Paczki 1) PRZED przypisywaniem zakładek TOC!
+        if FIX_STRIP_HEADERS and pre_known_toc_titles:
+            chunk_sections, pre_removed_tocs = strip_duplicate_toc_from_html(chunk_sections, toc_titles=pre_known_toc_titles)
+            if pre_removed_tocs:
+                print(f"✂️ Usunięto zduplikowany stary Spis treści przed synchronizacją zakładek ({pre_removed_tocs} blok).")
+
+        # Etap 1c: dopasowanie realnych nagłówków w ich właściwych paczkach (±2 str., z zachowaniem kolejności!)
+        if toc_translated:
+            for sec_i, (idx, p_start, p_end, has_imgs) in enumerate(section_meta):
+                chunk_toc_entries = []
+                for toc_idx, item in enumerate(toc_translated):
+                    if toc_idx in matched_anchors:
+                        continue
+                    orig_page = item[2]
+                    if (p_start - 2) <= orig_page <= (p_end + 2):
+                        # Zachowaj kolejność: nie przypisuj późniejszego rozdziału wcześniej niż już dopasowany wcześniejszy
+                        prev_sec = max((matched_sec_by_toc[k] for k in matched_sec_by_toc if k < toc_idx), default=0)
+                        if sec_i < prev_sec:
+                            continue
+                        tr_title = item[1]
+                        orig_title = item[3] if len(item) > 3 else tr_title
+                        match_tr = item[4] if len(item) > 4 else tr_title
+                        chunk_toc_entries.append((toc_idx, tr_title, orig_title, orig_page, match_tr))
+                if not chunk_toc_entries:
+                    continue
+                updated_sec, new_anchors = sync_headings_with_toc(
+                    chunk_sections[sec_i],
+                    chunk_toc_entries,
+                    page_range=(p_start, p_end),
+                    has_real_images=has_imgs,
+                    allow_fallback_anchor=False,
+                )
+                if new_anchors:
+                    chunk_sections[sec_i] = updated_sec
+                    matched_anchors.update(new_anchors)
+                    for k_anc in new_anchors:
+                        matched_sec_by_toc[k_anc] = sec_i
+
+        appendix_title = ""
+        if SCIENTIFIC_MODE:
+            print(f"🧪 Wzory naukowe (SVG/MathML): wyrenderowano {total_math_rendered} wyrażeń.")
+        if FIX_DEDUPE:
+            chunk_sections, removed_dups = deduplicate_adjacent_paragraphs(chunk_sections)
+            if removed_dups:
+                print(f"🧹 Usunięto zdublowane bloki/akapity: {removed_dups} szt.")
+
+        # Etap 2: dla pozostałych niedopasowanych wpisów TOC — ścisłe szukanie MONOTONICZNE w oknie ±2 paczki, potem ciche kotwice
+        if toc_translated and len(matched_anchors) < len(toc_translated):
+            def _expected_sec_for_page(pg_num: int) -> int:
+                for si, (_, ps, pe, _) in enumerate(section_meta):
+                    if ps <= pg_num <= pe:
+                        return si
+                return -1
+
+            for toc_idx, item in enumerate(toc_translated):
+                if toc_idx in matched_anchors:
+                    continue
+                orig_page = item[2]
+                exp_si = _expected_sec_for_page(orig_page)
+                prev_si = max((matched_sec_by_toc[k] for k in matched_sec_by_toc if k < toc_idx), default=0)
+                next_si = min((matched_sec_by_toc[k] for k in matched_sec_by_toc if k > toc_idx), default=len(section_meta) - 1)
+                if exp_si >= 0:
+                    lo_si = max(prev_si, exp_si - 2)
+                    hi_si = min(next_si, exp_si + 2)
+                else:
+                    lo_si, hi_si = prev_si, next_si
+                entry_one = [(toc_idx, item[1], item[3] if len(item) > 3 else item[1], orig_page, item[4] if len(item) > 4 else item[1])]
+                for sec_i in range(lo_si, hi_si + 1):
+                    _, p_start, p_end, has_imgs = section_meta[sec_i]
+                    updated_sec, new_anchors = sync_headings_with_toc(
+                        chunk_sections[sec_i],
+                        entry_one,
+                        page_range=(p_start, p_end),
+                        has_real_images=has_imgs,
+                        allow_fallback_anchor=False,
+                        strict_mode=True,
+                    )
+                    if new_anchors:
+                        chunk_sections[sec_i] = updated_sec
+                        matched_anchors.update(new_anchors)
+                        matched_sec_by_toc[toc_idx] = sec_i
+                        break
+
+            for sec_i, (idx, p_start, p_end, has_imgs) in enumerate(section_meta):
+                fallback_entries = [
+                    (toc_idx, item[1], item[3] if len(item) > 3 else item[1], item[2], item[4] if len(item) > 4 else item[1])
+                    for toc_idx, item in enumerate(toc_translated)
+                    if toc_idx not in matched_anchors and p_start <= item[2] <= p_end
+                ]
+                if not fallback_entries:
+                    continue
+                updated_sec, new_anchors = sync_headings_with_toc(
+                    chunk_sections[sec_i],
+                    fallback_entries,
+                    page_range=(p_start, p_end),
+                    has_real_images=has_imgs,
+                    allow_fallback_anchor=True,
+                )
+                if new_anchors:
+                    chunk_sections[sec_i] = updated_sec
+                    matched_anchors.update(new_anchors)
+                    for k_anc in new_anchors:
+                        matched_sec_by_toc[k_anc] = sec_i
+
+        if use_glossary:
+            final_glossary = load_glossary_dict(glossary_file)
+            if final_glossary:
+                appendix_html, appendix_title = build_glossary_appendix_html(
+                    final_glossary, target_lang, has_existing_index
+                )
+                if appendix_html:
+                    chunk_sections.append(appendix_html)
+                    print(f"📖 Dodano załącznik z glosariuszem na końcu książki ({len(final_glossary)} pojęć).")
+
+        if toc_translated:
+            print(f"Zsynchronizowano dokładnie {len(matched_anchors)}/{len(toc_translated)} nagłówków rozdziałów ze spisem treści.")
+            toc_html, toc_meta = build_html_toc(
+                toc_translated, chunk_page_ranges, start_page, matched_anchors, toc_heading, appendix_title
+            )
+        else:
+            chunk_sections, toc_html, toc_meta = build_fallback_toc_from_html(
+                chunk_sections, toc_heading, appendix_title
+            )
+            if toc_meta:
+                print(f"Wygenerowano awaryjny spis treści z nagłówków H1/H2 ({len(toc_meta)} pozycji).")
+        if toc_html and FIX_STRIP_HEADERS:
+            known_toc_titles = [t[1] for t in toc_meta] + ([it[3] for it in toc_translated if len(it) > 3] if toc_translated else [])
+            chunk_sections, removed_dup_tocs = strip_duplicate_toc_from_html(chunk_sections, toc_titles=known_toc_titles)
+            if removed_dup_tocs:
+                print(f"✂️ Usunięto zduplikowany oryginalny Spis treści z treści książki ({removed_dup_tocs} blok).")
+
+        if AI_IMAGE_CAPTIONING and not SHOW_IMAGE_DEBUG_CAPTIONS:
+            loc_vis_eng = (
+                {"name": "Local", "model_id": os.environ.get("AQUARIUS_MODEL_ID", model_id).strip(), "api_url": os.environ.get("AQUARIUS_API_URL", api_url).strip(), "api_key": os.environ.get("AQUARIUS_API_KEY", api_key).strip() or "local"}
+                if os.environ.get("AQUARIUS_API_URL", api_url).strip().lower().startswith("http://")
+                else None
+            )
+            vision_chain = build_vision_engine_chain(ai_mode, loc_vis_eng, expert_chain, cloud_slots, proofread_chain)
+            chunk_sections, _, _ = generate_ai_image_captions_for_sections(
+                chunk_sections=chunk_sections,
+                images_dir=images_dir,
+                rel_folder_name=base_name,
+                book_title=display_book_title,
+                target_lang_name=target_lang_name,
+                vision_chain=vision_chain,
+                progress=progress,
+                progress_file=progress_file,
+                allow_ai=(not rebuild_only),
+            )
+
+        chunk_sections = inject_zero_width_fingerprint(chunk_sections)
+        chunk_sections.insert(0, build_colophon_html(target_lang, position="start"))
+        chunk_sections.append(build_colophon_html(target_lang, position="end"))
+
+        body_parts = []
+        custom_cover_path = os.environ.get("AQUARIUS_CUSTOM_COVER_PATH", "").strip()
+        custom_cover_applied = apply_custom_cover(custom_cover_path, cover_png) if custom_cover_path else False
+        has_cover = (custom_cover_applied or is_epub or start_page == 1) and os.path.exists(cover_png)
+
+        if has_cover:
+            with open(cover_png, "rb") as img_f:
+                b64_cover = base64.b64encode(img_f.read()).decode("utf-8")
+            body_parts.append(f'<div id="cover-page" class="cover-page"><img src="data:image/png;base64,{b64_cover}" alt="Cover" /></div>')
+
+        if toc_html:
+            body_parts.append(toc_html)
+
+        body_parts.extend(chunk_sections)
+
+        dir_attr = ' dir="rtl"' if target_lang in RTL_LANGUAGES else ""
+        reader_toolbar_html = f"""
+<div class="acx-reader-bar" aria-label="Reader typography controls">
+  <button type="button" onclick="acxAdjFont(-0.5)" title="Zmniejsz czcionkę">A-</button>
+  <span id="acx-sz-lbl">{BOOK_FONT_SIZE_PT:.1f}pt</span>
+  <button type="button" onclick="acxAdjFont(0.5)" title="Powiększ czcionkę">A+</button>
+  <button type="button" onclick="acxToggleUnderline()" title="Podkreślenie rozdziałów"><u>H</u></button>
+  <select id="acx-font-sel" onchange="acxSetFont(this.value)" title="Czcionka">
+    <option value="'Georgia', serif">Georgia</option>
+    <option value="'Times New Roman', Times, serif">Times</option>
+    <option value="'Palatino Linotype', 'Book Antiqua', serif">Palatino</option>
+    <option value="'Segoe UI', Arial, sans-serif">Segoe UI</option>
+    <option value="Verdana, Geneva, sans-serif">Verdana</option>
+  </select>
+  <button type="button" onclick="acxResetFont()" title="Domyślne">↺</button>
+</div>
+<script>
+(function(){{
+  var defBase = {BOOK_FONT_SIZE_PT:.1f}, defHead = {BOOK_HEADING_SIZE_PT:.1f}, defUnder = {str(BOOK_HEADING_UNDERLINE).lower()};
+  var curBase = defBase, curHead = defHead, curUnder = defUnder;
+  var r = document.documentElement.style;
+  function apply(){{
+    r.setProperty('--acx-base-size', curBase.toFixed(1) + 'pt');
+    r.setProperty('--acx-h1-size', (curHead + 2.5).toFixed(1) + 'pt');
+    r.setProperty('--acx-h2-size', curHead.toFixed(1) + 'pt');
+    r.setProperty('--acx-h3-size', Math.max(curBase + 0.5, curHead - 1.5).toFixed(1) + 'pt');
+    r.setProperty('--acx-h-border', curUnder ? '1.5px solid #2b4c7e' : 'none');
+    r.setProperty('--acx-h-pad', curUnder ? '3px' : '0');
+    var lbl = document.getElementById('acx-sz-lbl');
+    if (lbl) lbl.textContent = curBase.toFixed(1) + 'pt';
+  }}
+  window.acxAdjFont = function(d){{ curBase = Math.max(8.5, Math.min(22, curBase + d)); curHead = Math.max(11, Math.min(28, curHead + d)); apply(); }};
+  window.acxToggleUnderline = function(){{ curUnder = !curUnder; apply(); }};
+  window.acxSetFont = function(v){{ r.setProperty('--acx-body-font', v); }};
+  window.acxResetFont = function(){{ curBase = defBase; curHead = defHead; curUnder = defUnder; r.removeProperty('--acx-body-font'); apply(); }};
+}})();
+</script>
+"""
+        full_html = (
+            f'<!DOCTYPE html>\n<html lang="{target_lang}"{dir_attr}>\n<head>\n'
+            '    <meta charset="UTF-8">\n'
+            f"    <title>{html_lib.escape(display_book_title)}</title>\n"
+            f"    {custom_css}\n</head>\n<body>\n"
+            f"{reader_toolbar_html}"
+            f'    {"".join(body_parts)}\n</body>\n</html>'
+        )
+
+        with open(final_html, "w", encoding="utf-8") as f:
+            f.write(full_html)
+
+        emit_progress(88, t_log("log_stage_epub"))
+        print("\nGenerowanie EPUB...")
+        epub_ok = export_html_to_epub(
+            epub_path=final_epub,
+            book_title=display_book_title,
+            target_lang=target_lang,
+            toc_heading=toc_heading,
+            has_cover=has_cover,
+            cover_png=cover_png,
+            chunk_sections=chunk_sections,
+            images_dir=images_dir,
+            rel_folder_name=base_name,
+            toc_meta=toc_meta,
+        )
+
+        emit_progress(92, t_log("log_stage_pdf"))
+        print("Generowanie PDF (może chwilę potrwać)...")
+        pdf_ok = export_html_to_pdf(final_html, final_pdf)
+        wm_b64 = _prepare_watermark_logo_b64(script_dir)
+
+        emit_progress(95, t_log("log_stage_finalize"))
+        if pdf_ok:
+            wm_pages = apply_pdf_logo_watermark(final_pdf, wm_b64)
+            if wm_pages:
+                print(f"🛡️ Znak wodny PDF (logo 4%): nałożono na {wm_pages} str. (co {WATERMARK_EVERY_N_PAGES}. strona).")
+        if wm_b64:
+            inject_html_print_watermark(final_html, wm_b64)
+
+        bookmarks_ok = False
+        if pdf_ok and toc_meta:
+            print("Wstrzykiwanie zakładek do panelu bocznego PDF...")
+            bookmarks_ok = inject_pdf_bookmarks(final_pdf, toc_meta, has_cover)
+        if pdf_ok:
+            apply_pdf_invisible_signature(final_pdf)
+
+        emit_progress(98, "...")
+        export_dir = os.environ.get("AQUARIUS_EXPORT_DIR", "").strip()
+        if export_dir:
+            try:
+                os.makedirs(export_dir, exist_ok=True)
+                copied_files = []
+                for f_path, ok in ((final_pdf, pdf_ok), (final_epub, epub_ok)):
+                    if ok and os.path.exists(f_path):
+                        shutil.copy2(f_path, os.path.join(export_dir, os.path.basename(f_path)))
+                        copied_files.append(os.path.basename(f_path))
+                if copied_files:
+                    print(f"☁️ Wyeksportowano do ({export_dir}): {', '.join(copied_files)}")
+            except Exception as e:
+                print(f"[!] Ostrzeżenie eksportu do {export_dir}: {e}")
+
+        print("\n" + "=" * 60)
+        print(f"SUKCES! Plik HTML: {final_html}")
+        if epub_ok:
+            print(f"SUKCES! Plik EPUB: {final_epub}")
+        if pdf_ok:
+            print(f"SUKCES! Plik PDF:  {final_pdf}")
+        if bookmarks_ok:
+            print(f"Zakładki PDF:      ✅ Zapisano ({len(toc_meta)} pozycji)")
+        print(f"Grafiki:           {images_dir}")
+        print(f"Przetłumaczonych paczek: {len(html_files)}/{total_chunks}")
+        if qg_report and qg_report.get("summary_line"):
+            print(qg_report["summary_line"])
+        if failed_chunks:
+            print(f"❌ NIEUDANE paczki: {sorted(failed_chunks)}")
+        else:
+            print("✅ Wszystkie paczki przetłumaczone pomyślnie!")
+        print("🙏 Dziękujemy za skorzystanie z programu!")
+        print("☕ Jeżeli uważasz, że ten program jest przydatny wesprzyj twórcę")
+        print("   👉 https://ko-fi.com/jogin87")
+        print("=" * 60)
+
+        book_backup_dir = os.path.join(script_dir, "backup", f"{mode_prefix}_{safe_base}_{lang_upper}")
+        os.makedirs(book_backup_dir, exist_ok=True)
+        print(f"\n📦 Tworzenie kopii zapasowej w: {book_backup_dir}")
+        
+        chunk_scan_prefix = f"{'PR_' if PROOFREAD_ONLY else ''}{base_name}_{lang_upper}_chunk_"
+        chunk_scan_re = re.compile(rf"^{re.escape(chunk_scan_prefix)}\d+")
+        extra_chunk_files: list[str] = []
+
+        for fname in os.listdir(output_dir):
+            if not chunk_scan_re.match(fname):
+                continue
+            full_p = os.path.join(output_dir, fname)
+            if not os.path.isfile(full_p) or full_p in (final_pdf, final_epub):
+                continue
+            low_f = fname.lower()
+            if low_f.endswith((".docling_cache.md", ".docling_sci_cache.md", ".docling_tmp.md", ".pr_tmp.html")):
+                try:
+                    os.remove(full_p)
+                except OSError:
+                    pass
+            elif low_f.endswith((".pdf", ".html")):
+                extra_chunk_files.append(full_p)
+
+        for cp in chunk_pdfs:
+            for suffix in (".docling_cache.md", ".docling_sci_cache.md"):
+                cache_f = cp + suffix
+                if os.path.exists(cache_f):
+                    try:
+                        os.remove(cache_f)
+                    except OSError:
+                        pass
+
+        final_bundle = hot_reloader.check_and_reload(silent=True)
+        outdated_final = version_store.find_outdated_chunks(final_bundle)
+        if outdated_final:
+            out_idxs = [r["chunk_idx"] for r in outdated_final]
+            print(f"ℹ️  [Historia wersji SQLite] Paczki zrobione na starszej wersji glosariusza/rules.txt: {out_idxs} (użyj --check-outdated lub --reprocess-outdated, jeśli chcesz je ujednolicić).")
+        hot_reloader.stop()
+
+        for snap_src, snap_name in (
+            (gloss_ws.get("rules_file", ""), "used_rules.txt"),
+            (gloss_ws.get("prompt_template_file", ""), "used_prompt_template.txt"),
+        ):
+            if snap_src and os.path.isfile(snap_src):
+                try:
+                    shutil.copy2(snap_src, os.path.join(book_backup_dir, snap_name))
+                except Exception:
+                    pass
+
+        raw_backup = [
+            final_html,
+            cover_png,
+            progress_file,
+            glossary_file,
+            get_glossary_json_path(glossary_file),
+            get_glossary_editor_path(glossary_file),
+            version_db_path,
+        ] + list(html_files.values()) + chunk_pdfs + extra_chunk_files
+        files_to_backup = list(dict.fromkeys(p for p in raw_backup if p))
+        for f_path in files_to_backup:
+            if os.path.exists(f_path):
+                dest = os.path.join(book_backup_dir, os.path.basename(f_path))
+                if os.path.exists(dest):
+                    os.remove(dest)
+                shutil.move(f_path, dest)
+
+        if os.path.exists(images_dir):
+            dest = os.path.join(book_backup_dir, os.path.basename(images_dir))
+            if os.path.exists(dest):
+                shutil.rmtree(dest)
+            shutil.move(images_dir, dest)
+
+        print("✅ Pliki robocze, glosariusz oraz HTML (wraz z grafikami) przeniesione do backupu.")
+        print("W katalogu pdf_out pozostały wyłącznie gotowe pliki PDF i EPUB.")
+
+        status_info = (
+            f"⚠️ UWAGA - nieudane paczki: {sorted(failed_chunks)}"
+            if failed_chunks
+            else "✅ Wszystkie paczki przetłumaczone pomyślnie."
+        )
+        epub_info = f"Plik EPUB: {final_epub}" if epub_ok else "⚠️ Nie udało się wygenerować pliku EPUB."
+        pdf_info = f"Plik PDF: {final_pdf}" if pdf_ok else "⚠️ Nie udało się wygenerować pliku PDF."
+
+        result_attachments = [p for p, ok in ((final_epub, epub_ok), (final_pdf, pdf_ok)) if ok]
+
+        send_email_notification(
+            subject=f"{'⚠️' if failed_chunks else '✅'} [{mode_prefix}] {'Korekta zakończona' if PROOFREAD_ONLY else 'Tłumaczenie zakończone'} ({lang_upper}): {base_name}",
+            body=(
+                f"Zakończono przetwarzanie książki '{base_name}' na język: {target_lang_name} ({target_lang}).\n"
+                f"Przetłumaczonych paczek: {len(html_files)}/{total_chunks}\n"
+                f"{status_info}\n"
+                + (f"{qg_report['summary_line']}\n" if (qg_report and qg_report.get("summary_line")) else "")
+                + f"{epub_info}\n"
+                f"{pdf_info}\n"
+                f"Plik z logiem: {log_file_path}\n\n"
+                f"Gotowe pliki znajdziesz w katalogu:\n{output_dir}"
+            ),
+            attachments=result_attachments,
+        )
+
+    else:
+        print("UWAGA: Nie udało się przetłumaczyć żadnego fragmentu.")
+        send_email_notification(
+            subject=f"⚠️ Tłumaczenie nie powiodło się ({lang_upper}): {base_name}",
+            body=(
+                f"Nie udało się przetłumaczyć żadnego fragmentu książki '{base_name}' ({target_lang_name}).\n"
+                f"Sprawdź szczegóły w pliku logu:\n{log_file_path}"
+            ),
+        )
+
+    emit_progress(100, t_log("log_stage_done"))
+    print(f"Zakończono: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    sys.stdout = tee_out.terminal
+    sys.stderr = tee_err.terminal
+    tee_out.close()
+    tee_err.close()

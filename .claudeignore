@@ -1,0 +1,13 @@
+gui_config.json
+.env
+backup/
+pdf_out/
+logs/
+*.bak
+*.pdf
+*.epub
+__pycache__/
+WebView2Runtime/
+.vscode/
+TEST/
+version/

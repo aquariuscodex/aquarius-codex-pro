@@ -1,0 +1,417 @@
+app_title = Aquarius Codex Pro
+header_subtitle = Hybrid AI Book Translator (PDF / EPUB) → HTML + PDF + EPUB 3
+chk_translate_title = 🏷️ Dodawaj przetłumaczony tytuł książki do nazw plików
+chk_scientific_mode = 🧪 Dokument naukowy / techniczny (Matematyka, Fizyka, Chemia — natywne wzory)
+
+mode_local = 🏠 Tylko Lokalny
+mode_hybrid = ⚡ Hybrydowy
+mode_cloud = ☁️ Tylko Chmura
+cloud_hint_html = ☁️ <b>Tryb Tylko Chmura:</b> lokalny model jest wyłączony — skonfiguruj do 3 silników w chmurze (automatyczne przełączanie przy błędach / 429 / 503). Dla darmowych planów zalecane paczki <b>2–3 str.</b>
+btn_set_3p = Ustaw 3 str.
+
+local_card_title_local = 🏠 1. Silnik Lokalny (#1 TOC, #2 Glosariusz, #3 Draft)
+local_card_title_hybrid = 🏠 1. Silnik Lokalny (LM Studio / LAN)
+chk_local_parallel = ⚡ Praca równoległa (tylko mocne GPU)
+
+hybrid_tasks_title = ⚡ Przydział zadań (Wątek 1: #1/#2/#3)
+lbl_hybrid_analysis = #1/#2 TOC + Glos.:
+opt_ha_cloud = ☁️ Chmura #1 → #2 (polecane)
+opt_ha_local = 🏠 Model lokalny (LM Studio)
+lbl_hybrid_draft = #3 Draft (Tłum.):
+opt_hd_gt = 🌐 Google Translate (najszybsze)
+opt_hd_local = 🏠 Model lokalny (LM Studio)
+opt_hd_cloud = ☁️ Chmura #1 → #2 (kaskada)
+
+local_pr_title = 🎓 #4 Korekta AI (Nauczyciel języka)
+chk_local_pr = Włącz #4 Korektę AI (Nauczyciel języka)
+lbl_pr_engine = Silnik:
+opt_lpr_same = 🏠 Ten sam model lokalny
+opt_lpr_lan = 🖥️ Drugi serwer w sieci (LAN / Custom)
+opt_lpr_cloud = ☁️ Model w chmurze (równolegle)
+hint_local_pr = Gdy użyjesz drugiego serwera LAN lub chmury, Korekta AI może pracować równolegle bez obciążania lokalnego GPU.
+
+hybrid_pr_title = 🎓 #4 Korekta AI (Wątek 2: Nauczyciel)
+chk_hybrid_pr = Włącz korektę po partii (#4 Nauczyciel języka)
+lbl_pr_editor = Koryguje:
+opt_hpr_cloud = ☁️ Chmura #1 → #2 (równolegle)
+opt_hpr_local = 🏠 Model lokalny (LM Studio)
+opt_hpr_custom = 🖥️ Osobny model (LAN / Chmura)
+
+hybrid_expert1_title = 🧠 Chmura #1 (#1 TOC, #2 Glosariusz, #4 Korekta)
+chk_use_expert2 = ➕ Chmura #2 — Zapas / Failover
+hybrid_expert2_title = ⚡ Chmura #2 (zapas dla #1/#2/#4)
+lbl_expert2_role = Rola silnika 2:
+role_fallback = Zapasowy (gdy silnik 1 zawiedzie)
+role_translation = Osobny do tłumaczeń
+chk_use_hybrid_gt = 🌐 Google Translate jako 3. silnik (opcjonalnie)
+lbl_hybrid_gt_role = Rola Google Translate:
+
+cloud_section_title = 1. ☁️ #1 TOC + #2 Glosariusz + #3 Draft — Kaskada
+slot_1 = Silnik 1 (#1/#2/#3 — główny)
+slot_2 = Silnik 2 (zapas / failover)
+slot_3 = Silnik 3 (zapas / Google Translate)
+cloud_pr_col_title = 2. 🎓 #4 Korekta AI (Wątek 2: Nauczyciel)
+cloud_pr_title = 🎓 #4 Nauczyciel języka (równolegle)
+chk_cloud_pr = Włącz #4 Korektę AI po każdej partii
+opt_cpr_cascade = ☁️ Kaskada z lewej (Slot #1 → #2)
+opt_cpr_slot2 = ⚡ Preferuj Slot #2 → #1 (podział RPM)
+opt_cpr_custom = 🌟 Dedykowany model Nauczyciela
+hint_cloud_pr = Ustawienie innego klucza/slotu dla Nauczyciela pozwala na równoległe tłumaczenie i korektę bez kolizji limitów RPM.
+
+btn_check_status = 🔄 Sprawdź status
+status_unchecked = Nie sprawdzono
+status_checking = Sprawdzanie...
+status_ok = Połączono
+status_err = Błąd połączenia
+lbl_st_local = Lokalny
+lbl_st_cloud1 = Chmura #1
+lbl_st_cloud2 = Chmura #2
+lbl_st_teacher = 🎓 Nauczyciel
+tip_fetch_models = Pobierz aktywną listę modeli z API (GET /models)
+tip_test_model = Przetestuj ten model mikro-zapytaniem (chat/completions)
+
+lbl_preset = Preset:
+lbl_expert_model = Model:
+lbl_expert_url = Adres API:
+lbl_expert_key = Klucz API:
+placeholder_expert_key = Klucz API (Gemini / OpenRouter / Groq / Cohere / Mistral / NVIDIA / DeepSeek / Cerebras / Z.ai)
+
+lbl_log_retention = 🧹 Auto-czyszczenie logs/ (zostawia min. 5 ostatnich):
+opt_log_7 = Po 7 dniach (domyślnie)
+opt_log_14 = Po 14 dniach
+opt_log_30 = Po 30 dniach
+opt_log_0 = Wyłączone (nie usuwaj)
+
+menu_file = Plik
+menu_new = 🆕  Nowe tłumaczenie
+menu_save = 💾  Zapisz
+menu_save_as = 📂  Zapisz jako...
+menu_settings = Ustawienia ⚙️
+menu_info = Informacje
+menu_language = Język
+menu_support = Wsparcie ❤️
+menu_about_author = 👤  O autorze
+menu_kofi = ☕  Postaw kawę (Ko-fi)
+menu_tiktok = 🎵  TikTok (@jogin87)
+menu_version = 📚  Wersja i funkcje
+menu_guide = 🧭  Instrukcja przycisków GUI
+menu_security = 🔐  Bezpieczeństwo i e-mail
+menu_license = 📜  Licencja
+menu_exit = ❌  Zakończ
+
+settings_title = Ustawienia — Folder eksportu / Chmura
+lbl_export_dir = Domyślny folder eksportu (np. Dysk Google / OneDrive):
+btn_browse = Przeglądaj...
+btn_open_dir = 📁 Otwórz
+btn_clear_dir = Wyczyść ścieżkę
+btn_clear_logs = 🧹 Wyczyść logi
+confirm_clear_logs = Usunąć wszystkie pliki logów z folderu logs/?
+msg_logs_cleared = Usunięto plików logów z logs/: {count}.
+placeholder_export = Nie wybrano folderu
+hint_export = 💡 Gotowe pliki PDF i EPUB zostaną tu automatycznie skopiowane po tłumaczeniu (oraz przy użyciu Plik → Zapisz).
+msg_saved = Zapisano w:\n{path}\n\nPliki:\n{files}
+msg_no_results = W katalogu pdf_out nie znaleziono gotowych plików PDF ani EPUB.
+
+drop_text = Przeciągnij i upuść plik(i) PDF lub EPUB tutaj\n(lub kliknij, aby wybrać)
+no_file = Nie wybrano pliku
+file_selected = ✓ Wybrano: {name}
+tab_engine = Silnik AI
+tab_glossary = Glosariusz
+tab_email = E-mail
+lbl_target_lang = Język docelowy:
+lbl_chunk_size = Stron / paczkę:
+chunk_unit = str.
+chk_from_p1 = Tłumacz od 1. strony (brak okładki / dokument)
+lbl_model = Model AI:
+lbl_api_url = Adres API:
+lbl_api_key = Klucz API:
+hint_api = 💡 Adres API powinien kończyć się na /v1 (LM Studio: http://localhost:1234/v1, Ollama: http://localhost:11434/v1).
+
+chk_use_glossary = Użyj glosariusza
+chk_auto_glossary = Auto-aktualizuj co 25 str.
+btn_scan_glossary = 🔍 Wykryj pojęcia
+btn_save_glossary = 💾 Zapisz
+btn_reload_glossary = 🔄 Odśwież
+btn_import_glossary = 📂 Wczytaj .txt
+placeholder_glossary = Oryginał = Tłumaczenie (jedno w linii)\nnp.\nLaw of One = Prawo Jedności\nNosso Lar = Nasz Dom
+glossary_saved = ✓ Zapisano glosariusz!
+confirm_auto_glossary = Nie znaleziono pliku glosariusza dla tej książki.\n\nCzy chcesz automatycznie wykryć kluczowe pojęcia (ze Spisu treści i Indeksu) przed rozpoczęciem tłumaczenia?\n\nKliknięcie OK włączy automatyczne wykrywanie pojęć dla wszystkich nowych książek.
+
+chk_send_email = Wyślij e-mail z wynikami po zakończeniu
+lbl_email = Twój e-mail:
+lbl_password = Hasło aplikacji:
+hint_email = 💡 Hasło działa tylko w pamięci RAM i znika po pracy. Zostaw puste, aby użyć systemowego EMAIL_PASS.
+link_security = 🔐 Otwórz instrukcję bezpieczeństwa i konfiguracji
+
+btn_start = ROZPOCZNIJ TŁUMACZENIE
+btn_processing = PRZETWARZANIE...
+btn_stop = PAUZA / STOP
+btn_open_folder = Otwórz folder z plikami
+log_header = Postęp (logi na żywo)
+log_copy = 📋 Kopiuj
+log_copied = ✓ Skopiowano!
+log_clear = Wyczyść
+
+notes_title = 💡 Uwagi i wskazówki
+notes_body = 🔑 WAŻNE PRZED PIERWSZYM UŻYCIEM:\nZarejestruj się u dostawców chmurowych (Gemini, OpenRouter, Groq, Cohere, Mistral, NVIDIA, DeepSeek, Cerebras, Z.ai) i użyj przycisków 🔄 (pobierz modele) oraz ⚡ (testuj) przed startem.\n\n⚡ Potok równoległy (v1.6.0):\nW trybach Hybrid i Cloud Korekta AI (🎓 Nauczyciel) rusza natychmiast po każdej przetłumaczonej paczce. Pliki wynikowe dostają prefiksy LO_, HY_, CL_.\n\n🧪 Dokumenty naukowe:\nZaznacz „Dokument naukowy / techniczny”, aby chronić wzory LaTeX/chemię i renderować je do wektorowych równań SVG/MathML.\n\n⏸️ Pauza / Wznawianie:\nMożesz przerwać w dowolnym momencie — gotowe paczki są zapisane w progress.json.\n\nPomoc: {SUPPORT_EMAIL}
+footer_creator = twórca: jogin87
+btn_close = Zamknij
+
+warn_no_file = Najpierw wybierz przynajmniej jeden plik PDF lub EPUB!
+warn_no_email = Podaj adres e-mail lub odznacz powiadomienie.
+warn_bad_file = Upuszczony plik nie jest plikiem PDF ani EPUB.
+confirm_stop = Zatrzymać tłumaczenie teraz?\nWszystkie ukończone paczki są zapisane w progress.json – możesz wznowić w dowolnym momencie.
+log_stopped = \n⏸️  WSTRZYMANO / ZATRZYMANO przez użytkownika. Ukończone paczki są zapisane w progress.json.\n
+translation_done = \n=== Zakończono (kod: {code}) ===\n
+password_cleared = \n🔐 Pole hasła zostało automatycznie wyczyszczone (bezpieczeństwo).\n
+
+about_title = O autorze i wsparcie
+about_bio = Cześć, jestem Michał (@jogin87) – praktyk, elektryk i pasjonat lokalnego AI z Polski. Tworzę darmowe, otwarte narzędzia stawiające na prywatność, takie jak Aquarius Codex Pro, aby każdy mógł korzystać z AI lokalnie, bez subskrypcji.\n\nWszystko, co tworzę, jest w 100% darmowe – jeśli moje narzędzia Ci pomogły, zawsze docenię wirtualną kawę!
+guide_title = Instrukcja przycisków GUI
+guide_content = PODZIAŁ PRACY AI — 4 ZADANIA (GNIAZDA)\n════════════════════════════════════════════════════════════\nKomputer (CPU/Docling) wykonuje całą pracę strukturalną (okładka, grafiki, układ, usuwanie pagin i duplikatu spisu treści, skład HTML/EPUB/PDF). Modele AI obsługują 4 role:\n  #1 TOC — wyodrębnienie i tłumaczenie Spisu treści oraz zakładek.\n  #2 Glosariusz + Tytuł — ekstrakcja 40–50 kluczowych pojęć i tłumaczenie tytułu pliku.\n  #3 Draft — tłumaczenie robocze kolejnych paczek stron.\n  #4 Korekta AI (🎓 Nauczyciel) — dwujęzyczna redakcja literacka (styl, fleksja, sens, spójność z glosariuszem).\n\n3 TRYBY PRACY I PREFIKSY PLIKÓW\n════════════════════════════════════════════════════════════\n🏠 Tylko Lokalny [LO_] — 100% prywatnie na Twoim komputerze (#1/#2/#3 wykonuje lokalny serwer LM Studio/Ollama). Prawa kolumna pozwala włączyć #4 Korektę AI (na tym samym modelu, 2. serwerze LAN lub w chmurze). Opcja „Praca równoległa” jest przeznaczona wyłącznie dla mocnych kart GPU.\n⚡ Hybrydowy [HY_] — najszybszy tryb potokowy! Lewa kolumna przydziela #1/#2 (Analiza) i #3 Draft (domyślnie darmowy Google Translate, lub Lokalny/Chmura). Prawa kolumna uruchamia #4 Korektę AI (Wątek 2) natychmiast po każdej gotowej paczce — Wątek 1 i Wątek 2 pracują jednocześnie.\n☁️ Tylko Chmura [CL_] — praca bez lokalnego GPU. Lewa kolumna to kaskada awaryjna 3 silników (1 → 2 → 3) dla #1/#2/#3, a prawa kolumna to równoległy #4 Nauczyciel (może użyć osobnego klucza/slotu, by nie dzielić limitów RPM).\n\nPRZYCISKI I OPCJE INTERFEJSU\n════════════════════════════════════════════════════════════\n🧪 Dokument naukowy / techniczny — włącza rozpoznawanie wzorów (Matematyka, Fizyka, Chemia), ochronę LaTeX i wektorowy zapis równań SVG/MathML.\n🔄 (przy polu Model) — pobiera aktualną listę modeli prosto z konta API (GET /models).\n⚡ (przy polu Model) — wysyła szybki test „OK” i od razu wykrywa błędy klucza/modelu (401/402/404).\n📄 Strefa upuszczania — przeciągnij jeden lub wiele plików PDF/EPUB albo kliknij, aby wybrać.\n▶ ROZPOCZNIJ / ⏸ PAUZA — start lub bezpieczne wznawianie z progress.json.\n📖 Glosariusz — auto-skan pojęć, edycja na żywo i załącznik na końcu książki.\n🎓 Korekta tłumaczenia [PR_] — osobna zakładka do poprawy już przetłumaczonego pliku PDF/EPUB bez ponownego tłumaczenia.
+version_title = Wersja i funkcje
+version_content = Aquarius Codex Pro v{APP_VERSION}\n════════════════════════════════════════════════════════════\n- Natywny potok EPUB + potok PDF (Docling + Plan B + cache Markdownu)\n- Wyniki: HTML + PDF (z zakładkami) + EPUB 3 + natywne wzory SVG/MathML\n- 3 tryby AI (LO_, HY_, CL_) + potok równoległy (Draft ⇄ 🎓 Nauczyciel)
+sec_title = Bezpieczeństwo i e-mail
+sec_content = JAK SKONFIGUROWAĆ HASŁO APLIKACJI GMAIL\n════════════════════════════════════════════════════════════\n1. Wejdź na: https://myaccount.google.com/security\n2. Włącz Weryfikację dwuetapową i otwórz „Hasła aplikacji”.\n3. Utwórz hasło o nazwie „Aquarius Translator” (16 znaków).\n4. Wpisz je w zakładce E-mail (żyje tylko w RAM, nie zapisuje się na dysku)\n   lub dodaj zmienne środowiskowe Windows: EMAIL_USER i EMAIL_PASS.
+license_title = Licencja (Non-Commercial)
+
+# --- KOMUNIKATY LIVE LOGÓW (PL) ---
+log_lang_selected = → Wybrano język docelowy: {lang_name} ({lang_code})
+log_mode_info = → Tryb: {mode} | Główny model: {model} @ {url}
+log_cloud_chain = ☁️ Kaskada chmury ({count} silniki): {chain}
+log_hybrid_chain = ⚡ Hybryda: lokalny={local_model} | zewn.1={exp1_model} | zewn.2={exp2_info} | GT={gt_info}
+log_switch_engine = 🔄 Przełączam na silnik {slot_name} ({model} @ {url}) z powodu: {reason}
+log_attempt_warning = ⚠️ Ostrzeżenie po {attempts} próbach ({context}): ukończono dotąd {done}/{total} paczek (zapisane w progress.json). Ostatni błąd: {reason}. Sprawdź klucz API, zmień model/silnik lub zmniejsz rozmiar paczki (np. do 2–3 str.).
+log_progress = 📊 Postęp: {done}/{total} ({pct}%)
+log_stage_chunks = Tłumaczenie paczek ({done}/{total})
+log_stage_epub = Generowanie pliku EPUB...
+log_stage_pdf = Generowanie pliku PDF...
+log_stage_finalize = Znak wodny i zakładki PDF...
+log_stage_done = Zakończono pomyślnie!
+# --- RUNDA 13 (zakładka Korekta tłumaczenia PR_) ---
+tab_proofread = Korekta tłumaczenia
+pr_only_desc = 🎓 Poprawia wcześniej przetłumaczony plik PDF lub EPUB bez ponownego tłumaczenia. Zachowuje okładkę, grafiki, zakładki TOC, glosariusz i wzory naukowe — zapisuje gotowe pliki z prefiksem PR_ (HTML + PDF + EPUB 3).
+lbl_pr_only_lang = Język książki:
+lbl_pr_only_card = 🎓 Silnik Korekty AI (Lokalny lub Chmura)
+opt_pronly_cloud = ☁️ Chmura AI (z zakładki Silnik AI — równolegle)
+opt_pronly_local = 🏠 Lokalny AI (z zakładki Silnik AI)
+opt_pronly_custom = 🌟 Dedykowany model (Custom / LAN / Chmura)
+chk_pr_only_parallel = ⚡ Praca równoległa (Docling + Lokalny AI naraz — tylko mocne GPU)
+hint_pr_only = 💡 Rozmiar paczki, tłumaczenie od 1. str., Tryb Naukowy, Glosariusz i E-mail są pobierane automatycznie z pozostałych zakładek.
+btn_start_pr_only = ROZPOCZNIJ KOREKTĘ (BEZ TŁUMACZENIA)
+warn_no_pr_engine = Skonfiguruj lokalny serwer AI lub podaj klucz API chmury przed uruchomieniem korekty!
+# --- RUNDA 14 (Glosariusz 3 kolumny + Zastosuj w HTML + Numerowanie TOC) ---
+chk_number_toc = 🔢 Dodaj numerowanie spisu treści (spójne w spisie i rozdziałach)
+th_gl_orig = 1. Oryginał
+th_gl_trans = 2. Tłumaczenie
+th_gl_human = 3. ✍️ Korekta człowieka
+btn_add_row = ➕ Dodaj
+btn_apply_glossary = 🔧 Zastosuj w gotowych HTML
+pr_gloss_title = 📖 Glosariusz i Spis treści dla Korekty
+btn_pr_load_glossary = 📂 Wczytaj zapisany glosariusz (.txt/.json)
+# --- RUNDA 15 (Wielowątkowa korekta Lokalny + Chmura) ---
+opt_hpr_both = ⚡ Lokalny + Chmura równolegle (2+ silniki naraz)
+opt_pronly_both = ⚡ Lokalny + Chmura równolegle (2+ silniki naraz)
+# --- RUNDA 16 (Dynamiczna lista silników Korekty AI) ---
+btn_pr_add_engine = ➕ Dodaj silnik chmurowy
+btn_pr_add_local = 🏠 + Lokalny AI
+btn_pr_import_engines = 📥 Pobierz z Silnika AI
+btn_pr_check_all = 🔄 Sprawdź wszystkie
+pr_no_engines_hint = Brak silników na liście korekty. Kliknij „➕ Dodaj silnik chmurowy” lub „🏠 + Lokalny AI”.
+# --- RUNDA 18 (Wyłącznik Reasoning + Suwak kreatywności AI) ---
+chk_disable_reasoning = ⚡ Wyłącz myślenie (Reasoning OFF — szybciej dla Gemma 4 / Qwen 3 / GLM)
+lbl_creativity = 🎨 Kreatywność AI:
+temp_strict = 🔬 Ścisła (Nauka)
+temp_balanced = 📖 Zbalansowana
+temp_literary = ✨ Literacka
+temp_creative = 🎨 Swobodna
+# --- RUNDA 19 (Futurystyczny HUD v1.6.5 + dymki + chowanie logów) ---
+pill_from_p1 = Od str. 1
+pill_number_toc = Nr TOC
+pill_sci = Nauka
+pill_no_think = Bez myślenia
+btn_cfg_show_all = 🎛️ Wszystkie
+engine_cfg_modal_title = ⚙️ Konfiguracja silników AI
+hex_local_title = 1. Silnik Lokalny
+hex_local_role = LM Studio / LAN
+hex_local_role_only = LM Studio / LAN (#1-#3)
+hex_pr_title = 2. Korekta AI
+hex_pr_cloud_title = 4. Korekta AI
+hex_pr_role = Wątek 2: Nauczyciel
+hex_c1_title = 3. Chmura #1
+hex_c1_role = TOC / Glosariusz / #4
+hex_c2_title = 4. Chmura #2
+hex_c2_role = Zapas / Równolegle
+hex_draft_title = 4. Tłumacz Draft
+hex_draft_role = #3 Draft / Role
+hex_cloud_primary = Główny (#1-#3)
+hex_cloud_backup = Zapas / #4
+hex_cloud_gt = Rezerwa / GT
+hex_off = Wyłączona
+hex_standby = Gotowy
+hex_gear_btn = ⚙
+btn_gl_view_table = 📋 4 kol.
+btn_gl_view_txt = 📝 .txt
+tip_p1_title = Tłumacz od 1. strony
+tip_p1_body = Pomija wyodrębnianie okładki i tłumaczy od 1. strony.\nIdealne do artykułów, prac i dokumentów bez okładki.
+tip_toc_title = Numerowanie spisu treści
+tip_toc_body = Dodaje spójną numerację w klikalnym spisie treści\noraz pasujące nagłówki rozdziałów w tekście.
+tip_sci_title = Tryb naukowy / techniczny
+tip_sci_body = Rozpoznaje wzory (Docling) i chroni LaTeX\nRenderuje wektorowe równania SVG / MathML\nAutomatycznie ustawia kreatywność na 0.05
+tip_reas_title = Wyłącz myślenie (Reasoning OFF)
+tip_reas_body = Blokuje ukryte tokeny myślenia w Gemma 4 / Qwen 3 / GLM,\nco kilkukrotnie przyspiesza korektę i tłumaczenie.
+tip_mode_local = 100% lokalnie (offline) przez LM Studio / Ollama na Twoim GPU.
+tip_mode_hybrid = Łączy szybki Draft (Google Translate / Lokalny)\nz równoległą Korektą AI i Glosariuszem.
+tip_mode_cloud = Do 3 niezależnych slotów w chmurze z automatycznym\nprzełączaniem i równoległą Korektą AI.
+tip_check_status = Sprawdza połączenie ze wszystkimi aktywnymi silnikami AI.
+tip_all_engines = Otwiera pełne ustawienia wszystkich silników i przydział ról.
+tip_click_gear = Kliknij, aby skonfigurować model, URL i klucz API.
+tip_toggle_logs_title = Pokaż / Schowaj logi
+tip_toggle_logs_body = Zwija dolny panel logów, dając więcej miejsca\ndla silników, Glosariusza i listy Korekty.
+tip_copy_logs = Kopiuje pełne logi sesji z godzinami do schowka.
+tip_clear_logs = Czyści okno logów (zapisane pliki w logs/ zostają).
+tip_fetch_body = Pobiera aktualną listę modeli z tego API.
+tip_test_body = Wysyła krótki test i sprawdza odpowiedź HTTP 200.
+# --- RUNDA 19b (Ikona statusu + opisy ról #1/#2/#3/#4) ---
+tip_check_status_title = Sprawdź status AI engines
+role_legend_title = 📋 Role silników AI (#1–#4):
+role_desc_1 = #1 TOC — wyodrębnienie i tłumaczenie Spisu treści oraz zakładek.
+role_desc_2 = #2 Glosariusz + Tytuł — ekstrakcja 40–50 kluczowych pojęć i tłumaczenie tytułu pliku.
+role_desc_3 = #3 Draft — tłumaczenie robocze kolejnych paczek stron.
+role_desc_4 = #4 Korekta AI (🎓 Nauczyciel) — dwujęzyczna redakcja literacka (styl, fleksja, sens, spójność z glosariuszem).
+tip_roles_assigned = Przypisane funkcje:
+tip_roles_backup = Funkcje zapasowe (failover):
+tip_mode_local_full = 100% lokalnie (offline) na Twoim GPU [prefiks LO_].\n• Silnik Lokalny: #1 TOC, #2 Glosariusz + Tytuł, #3 Draft\n• Korekta AI: #4 Nauczyciel (ten sam model, 2. serwer LAN lub chmura)
+tip_mode_hybrid_full = Najszybszy potok równoległy [prefiks HY_].\n• Wątek 1: #1 TOC + #2 Glosariusz (Chmura/Lokalny) oraz #3 Draft (Google Translate / Lokalny / Chmura)\n• Wątek 2: #4 Korekta AI (🎓 Nauczyciel) równolegle po każdej paczce
+tip_mode_cloud_full = Praca bez lokalnego GPU [prefiks CL_].\n• Kaskada 1 → 2 → 3: #1 TOC, #2 Glosariusz + Tytuł, #3 Draft (z failoverem)\n• Wątek 2: #4 Korekta AI (🎓 Nauczyciel) z kaskady, Slotu #2 lub osobnego modelu
+# === RUNDA 21: Korekta (tryby, filtry naprawcze, --rebuild) ===
+fix_opts_title=🔧 Filtry naprawcze i przebudowy (WŁ / WYŁ)
+fix_dedupe=Duplikaty
+fix_toc=Zakładki TOC
+fix_latex=Pseudowzory $
+fix_img=Czyste grafiki
+fix_hdr=Paginy i stary TOC
+btn_start_rebuild=SZYBKA PRZEBUDOWA (BEZ AI)
+pr_engine_off_mode=(wył. w tym trybie)
+tip_pr_mode_local_title=🏠 Tryb korekty: Tylko Lokalny
+tip_pr_mode_local_body=100% offline — korzysta wyłącznie z lokalnych silników (LM Studio / LAN).
+tip_pr_mode_hybrid_title=⚡ Tryb korekty: Hybryda
+tip_pr_mode_hybrid_body=Łączy lokalne GPU i silniki chmurowe równolegle dla maksymalnej szybkości.
+tip_pr_mode_cloud_title=☁️ Tryb korekty: Tylko Chmura
+tip_pr_mode_cloud_body=Używa wyłącznie silników chmurowych — idealne bez GPU lub bez lokalnego serwera.
+tip_fix_dedupe_title=🧹 Usuń duplikaty akapitów
+tip_fix_dedupe_body=Wykrywa i usuwa powtórzone sąsiednie akapity z granicy pod-bloków.
+tip_fix_toc_title=📑 Napraw zakładki i Spis treści
+tip_fix_toc_body=Weryfikuje zakładki przez PDFium; jeśli oryginał jest uszkodzony, buduje czysty Spis z nagłówków H1/H2.
+tip_fix_latex_title=✨ Wyczyść pseudowzory $...$
+tip_fix_latex_body=Zamienia błędne znaczniki LaTeX wokół cudzysłowów (np. $ja^{\prime\prime}$) na zwykły tekst w trybie nienaukowym.
+tip_fix_img_title=🖼️ Czyste grafiki
+tip_fix_img_body=Ukrywa robocze żółte podpisy [strona_XXX_img_1.png] pod ilustracjami w finalnym PDF/EPUB.
+tip_fix_hdr_title=✂️ Usuń żywe paginy i stary Spis
+tip_fix_hdr_body=Usuwa powtarzające się nagłówki stron oraz zdublowany drukowany Spis treści.
+tip_btn_rebuild_title=🔧 Szybka przebudowa (--rebuild)
+tip_btn_rebuild_body=Przywraca gotowe paczki HTML z backup/, nakłada wybrane filtry naprawcze\ni składa nowe PDF/EPUB w kilka minut bez użycia AI (0 tokenów).
+# === RUNDA 22: Własna okładka ===
+cover_auto=Okładka: Auto (z książki)
+cover_selected=Okładka: {name}
+btn_pick_cover=📂 Okładka
+tip_custom_cover_title=🖼️ Własna okładka (strona 1)
+tip_custom_cover_body=Wybierz grafikę PNG/JPG/WEBP, aby podmienić okładkę lub dodać nową, gdy książka jej nie ma.\nDziała w pierwszym tłumaczeniu, Korekcie AI oraz Szybkiej przebudowie (--rebuild).
+# === RUNDA 24: Wybór folderu backupu (--rebuild) ===
+rebuild_backup_auto=Backup (--rebuild): Auto (backup/)
+rebuild_backup_selected=Backup: {name}
+btn_pick_backup=📂 Folder
+tip_rebuild_backup_title=📦 Folder backupu do przebudowy (--rebuild)
+tip_rebuild_backup_body=Opcjonalnie wskaż ręcznie starszy lub przemianowany folder backupu z plikami *_chunk_*.html.\nPozostaw Auto, aby skrypt sam przeszukał katalog backup/.
+# === RUNDA 27: Błyskawiczna podmiana okładki + Tłumaczenie TOC (AI) w --rebuild ===
+rebuild_toc_ai=Tłumacz TOC (AI)
+tip_rebuild_toc_ai_title=🧠 Przetłumacz Spis treści przez AI (--rebuild)
+tip_rebuild_toc_ai_body=Opcjonalnie przy Szybkiej przebudowie: tłumaczy przez AI WYŁĄCZNIE oryginalne zakładki PDF/EPUB (~3 s),\nbez ruszania ani ponownego tłumaczenia treści książki.
+tip_swap_cover_title=⚡ Podmień TYLKO okładkę (2 s · pełne A4 · 0 AI)
+tip_swap_cover_body=Natychmiast podmienia stronę 1 wybranego PDF (i pasującego EPUB obok) na pełnostronicową okładkę A4.\nZaznacz „Od 1. str.”, aby DODAĆ nową okładkę przed stroną 1 zamiast zastępować stronę 1.
+warn_no_cover=Najpierw wybierz plik graficzny okładki!
+warn_cover_no_slot=Ten plik EPUB nie ma jeszcze zdefiniowanej okładki — użyj Szybkiej przebudowy (--rebuild), aby ją dodać.
+# === RUNDA 28 (v1.7.0: Podział na 2 tryby + Scenariusze + 4-kol. Glosariusz + Nadzorca Gemma + Hot-Reload + SQLite) ===
+pr_sub_repair = Naprawa bez AI
+pr_sub_ai = Korekta AI
+btn_pr_scenarios = Scenariusz?
+pill_dyn_gloss = Dyn. glosariusz
+pill_gpu_parallel = GPU ||
+repair_scenario_hint_html = 💡 <b>Są zakładki:</b> 5 filtrów WŁ (0 AI) · <b>Drukowany spis bez zakładek:</b> + 🧠 Tłumacz TOC (AI) · <b>Brak spisu:</b> samo Zakładki TOC (H1/H2)
+
+tip_pr_sub_repair_title = 🔧 Naprawa bez AI (--rebuild)
+tip_pr_sub_repair_body = Błyskawiczne ponowne złożenie gotowej książki z folderu backup/ (0 tokenów AI).\n• Książka ma gotowe zakładki → zostaw 5 filtrów WŁ, bez Tłumacz TOC (AI)\n• Brak zakładek PDF, ale jest drukowany spis treści → włącz 🧠 Tłumacz TOC (AI)\n• Całkowity brak spisu treści → samo Zakładki TOC zbuduje go z nagłówków H1/H2 i Rozdział N\n• Zmieniłeś terminy w glosariuszu → kliknij 🔧 HTML, a potem Przebuduj
+tip_pr_sub_ai_title = 🎓 Korekta AI (Nauczyciel języka)
+tip_pr_sub_ai_body = Pełna redakcja stylistyczna i merytoryczna przez Nauczyciela AI (#4).\n• Stosuje reguły z glossary\rules.txt oraz szablon glossary\prompt_template.txt (Hot-Reload na żywo)\n• Naturalnie odmienia pojęcia z 4-kolumnowego glosariusza (priorytet: ✍️ Korekta człowieka)\n• Może dynamicznie dopisywać nowe ujednolicone pojęcia do kolumny 4 (🎓 Korekta AI)
+tip_pr_scenarios_title = 🧭 Scenariusz: Naprawa bez AI czy Korekta AI?
+tip_pr_scenarios_body = 🔧 Naprawa bez AI: skład, stary spis treści, zakładki, paginy, grafiki, okładka, czcionka (0 tokenów, ~40 s).\n🎓 Korekta AI: poprawa stylu, błędów tłumaczenia, odmiany pojęć z glosariusza i reguł rules.txt.\nKliknij, aby otworzyć pełną ściągawkę scenariuszy.
+
+scenarios_title = 🧭 Scenariusze książek — kiedy czego użyć?
+scenarios_content = 🔧 NAPRAWA BEZ AI (--rebuild · 0 tokenów · ~30–60 s)\n════════════════════════════════════════════════════════════\nUżywaj, gdy tłumaczenie jest już w folderze backup/ i chcesz poprawić wyłącznie skład, zakładki, stopki, grafiki, okładkę lub podmienić konkretne słowo:\n\n1) Książka MA gotowe zakładki w PDF/EPUB (np. większość e-booków):\n   • Włącz wszystkie 5 filtrów naprawczych (Duplikaty, Zakładki TOC, Pseudowzory $, Czyste grafiki, Paginy i stary TOC).\n   • Zostaw „🧠 Tłumacz TOC (AI)” WYŁĄCZONE (zakładki są już przetłumaczone w progress.json).\n\n2) Książka NIE MA zakładek PDF, ale MA drukowany Spis treści (np. skan / starszy PDF):\n   • Włącz wszystkie 5 filtrów naprawczych + włącz „🧠 Tłumacz TOC (AI)”.\n   • Program sam wykryje strony spisu treści, usunie ich stary duplikat z treści i wygeneruje klikalny polski Spis treści + zakładki PDF (~3 s AI).\n\n3) Książka NIE MA ani zakładek, ani drukowanego Spisu treści:\n   • Włącz wszystkie 5 filtrów (w tym „📑 Zakładki TOC”), zostaw „🧠 Tłumacz TOC (AI)” WYŁĄCZONE.\n   • Program automatycznie promuje nagłówki H1/H2 oraz akapity „Rozdział N” i sam zbuduje z nich Spis treści i zakładki!\n\n4) Zmieniłeś nazwę terminu w Glosariuszu (kolumna 3: ✍️ Korekta człowieka):\n   • Kliknij „🔧 HTML” (podmieni termin w paczkach HTML), a potem:\n     – jeśli słowo nie wymaga odmiany (np. nazwa własna) → 🔧 Naprawa bez AI;\n     – jeśli wymaga poprawy odmiany i rodzaju w zdaniu → 🎓 Korekta AI.\n\n🎓 KOREKTA AI (Nauczyciel języka · #4)\n════════════════════════════════════════════════════════════\nUżywaj, gdy chcesz podnieść jakość językową, wygładzić styl, poprawić błędy tłumaczenia lub zastosować nowe reguły z glossary\rules.txt i prompt_template.txt:\n• W zakładce 📖 Glosariusz → 📜 Reguły (rules.txt) dopisz własne zasady (np. jak tłumaczyć Ojas, Samadhi, formę „ty”).\n• W zakładce 📖 Glosariusz → 🎓 Prompt Nauczyciela ustaw kąt korekty (np. wierność terminologii duchowej / technicznej).\n• Dzięki Hot-Reload możesz edytować rules.txt i glossary.json nawet podczas pauzy — zmiany wejdą od kolejnej paczki!\n• W zakładce 🗄️ Wersje (SQLite) sprawdzisz po tygodniu, które rozdziały były robione na starszym glosariuszu i zresetujesz TYLKO je.
+
+th_gl_ai = 4. 🎓 Korekta AI / Gemma
+gl_sub_terms = 📋 Pojęcia (4 kol.)
+gl_sub_rules = 📜 Reguły (rules.txt)
+gl_sub_prompt = 🎓 Prompt Nauczyciela
+gl_sub_versions = 🗄️ Wersje (SQLite)
+chk_term_guardian = 🛡️ Nadzorca (Gemma)
+chk_dyn_gloss_ai = ✨ Dynamiczny AI
+lbl_gl_profile = Profil (glossary\):
+opt_profile_default = Domyślny (glossary\)
+btn_save_hot_reload = 💾 Zapisz (Hot-Reload)
+btn_reset_prompt = ↺ Domyślny
+hint_rules_hotreload = 🔥 Hot-Reload: zapisane reguły (rules.txt) wchodzą od następnego chunka bez restartu — działają w #3 Draft i #4 Korekta AI.
+hint_prompt_vars = Zmienne: {TARGET_LANG} {TASK_BLOCK} {RULES} {GLOSSARY} {HUMAN_CORRECTIONS} {SCIENTIFIC_RULES} {DYNAMIC_GLOSSARY}
+btn_check_outdated = 🔍 Sprawdź nieaktualne (SQLite)
+btn_reset_outdated = 🔄 Resetuj nieaktualne do korekty
+hint_sqlite_versions = 🗄️ Każda paczka zapisuje w bazie SQLite hash użytego glosariusza i rules.txt — łatwo sprawdzisz, które rozdziały wymagają odświeżenia.
+prompt_new_profile = Podaj nazwę nowego profilu tematycznego w glossary\ (np. vivekananda, sztuki_walki, fizyka):
+
+tip_term_guardian_title = 🛡️ Nadzorca Terminologiczny (lokalna Gemma)
+tip_term_guardian_body = Przed wysłaniem paczki do chmury (np. DeepSeek) lokalny model Gemma szybko skanuje tekst,\nwyłapuje nowe specjalistyczne terminy (np. Ojas, Kundalini), wyświetla wyróżnione powiadomienie,\ndopisuje je do 4. kolumny glossary.json i natychmiast przekazuje dalej do chmury!
+tip_dyn_gloss_ai_title = ✨ Dynamiczna aktualizacja glosariusza AI
+tip_dyn_gloss_ai_body = Pozwala Nauczycielowi AI (#4) dopisywać na bieżąco ujednolicone nowe pojęcia do kolumny 4 (glossary.json).\nNigdy nie nadpisuje kolumny 3 (✍️ Korekta człowieka).
+tip_gl_sub_terms = 4-kolumnowa baza: 1. Oryginał | 2. Tłumaczenie | 3. ✍️ Korekta człowieka (priorytet) | 4. 🎓 Korekta AI / Gemma.
+tip_gl_sub_rules = Wspólne reguły stylu i terminologii w glossary\rules.txt (wielokrotnego użytku dla książek o podobnej tematyce · Hot-Reload).
+tip_gl_sub_prompt = Szablon promptu dla #4 Nauczyciela AI (glossary\prompt_template.txt) — określa, na czym Nauczyciel ma się skupić.
+tip_gl_sub_versions = Historia wersji SQLite — pokazuje, które paczki powstały na starszym glosariuszu lub rules.txt i wymagają ponownej korekty.
+tip_new_profile_title = ➕ Nowy profil tematyczny (glossary\)
+tip_new_profile_body = Tworzy podfolder w glossary\ z własnymi plikami rules.txt, prompt_template.txt i glossary.json do wykorzystania w całej serii książek.
+tip_save_hot_reload_title = 💾 Zapisz z Hot-Reload
+tip_save_hot_reload_body = Zapisuje plik na dysku. Podczas aktywnego tłumaczenia lub pauzy program sam wykryje zmianę i zastosuje ją od następnej paczki!
+tip_open_glossary_dir_title = 📂 Otwórz folder glossary\
+tip_open_glossary_dir_body = Otwiera katalog szablonów glossary\ w Eksploratorze (pliki możesz edytować także w Notatniku).
+tip_pr_profile_mini_title = 📜 Aktywny profil glossary\
+tip_pr_profile_mini_body = Wybierz profil tematyczny (rules.txt + prompt_template.txt + wspólna baza pojęć), z którego ma korzystać Nauczyciel AI.
+tip_pr_add_cloud = Dodaje nowy silnik chmurowy do listy #4 Korekty AI i otwiera jego konfigurację.
+tip_pr_add_local = Dodaje Twój lokalny serwer LM Studio / LAN do listy #4 Korekty AI.
+tip_pr_import = Kopiuje skonfigurowane silniki z zakładki Silnik AI do zakładki Korekta AI.
+tip_pr_load_gloss = Wczytuje zapisany plik glosariusza (.txt / .json) dla bieżącej książki.
+tip_pr_apply_gloss = Podmienia terminy z kolumny 3 (✍️ Korekta człowieka) w paczkach HTML i resetuje ich korektę.
+tip_pr_gloss_box = Liczba pojęć w aktywnym glosariuszu (łącznie · ✍️ Korekta człowieka · 🎓 Korekta AI).
+# === RUNDA 29 (v1.7.1: Typografia PDF/EPUB + pasek Naprawa bez AI | Korekta AI | Scenariusz?) ===
+btn_text_style = Styl tekstu
+btn_settings_typo = 🔤 Czcionka i styl rozdziałów...
+typo_modal_title = 🔤 Czcionka i styl rozdziałów (PDF / EPUB)
+lbl_typo_family = Czcionka tekstu:
+opt_font_georgia = Georgia (domyślna — szeryfowa)
+opt_font_times = Times New Roman (klasyczna)
+opt_font_palatino = Palatino / Book Antiqua (literacka)
+opt_font_cambria = Cambria (nowoczesna szeryfowa)
+opt_font_segoe = Segoe UI (czytelna bezszeryfowa)
+opt_font_arial = Arial / Helvetica (bezszeryfowa)
+opt_font_verdana = Verdana (bardzo wysoka czytelność)
+lbl_typo_body_size = Rozmiar zwykłego tekstu:
+lbl_typo_head_size = Rozmiar tytułów rozdziałów:
+lbl_typo_bold = Pogrubienie rozdziałów (Bold)
+lbl_typo_underline = Podkreślenie tytułów rozdziałów
+typo_preview_h = 4. ROZDZIAŁ 1 — Wprowadzenie
+typo_preview_p = Tak będzie wyglądał zwykły akapit tekstu w wynikowych plikach PDF oraz EPUB 3. Możesz dostosować czcionkę, rozmiar tekstu oraz wyróżnienie nagłówków rozdziałów.
+hint_typo_apply = 💡 Ustawienia działają w Pierwszym tłumaczeniu, Korekcie AI oraz Szybkiej przebudowie (Naprawa bez AI).
+btn_typo_reset = ↺ Domyślne
+tip_typo_title = 🔤 Czcionka i styl rozdziałów
+tip_typo_body = Zmień krój czcionki (domyślnie Georgia), rozmiar tekstu (domyślnie 11.5 pt),\nrozmiar, pogrubienie i podkreślenie tytułów rozdziałów w PDF i EPUB 3.
+# === RUNDA 30 (v1.7.2: AI Image Captioning / Vision — tylko dla niepodpisanych zdjęć) ===
+pill_img_cap = Opisy zdjęć AI
+tip_img_cap_title = 🖼️ AI Image Captioning (automatyczne podpisy zdjęć)
+tip_img_cap_body = Tworzy krótkie opisy (<figcaption>) WYŁĄCZNIE pod ilustracjami, które w oryginale NIE mają podpisu ani napisów na samym obrazku.\n• Oryginał 1:1: jeśli autor podpisał zdjęcie, oryginalny podpis zostaje nietknięty.\n• Kto opisuje: 🏠 Lokalny → lokalna Gemma (Vision) | ⚡ Hybryda → najpierw lokalna Gemma (0 kosztów), zapasowo chmura Vision | ☁️ Chmura → model Vision w chmurze (np. Gemini).\n• ⚠️ Książki specjalistyczne (np. sztuki walki, anatomia, schematy): model Vision opisuje scenę neutralnie, ale może nie rozpoznać nazwy konkretnej pozycji lub techniki — jeśli wolisz 100% surowy oryginał bez żadnych dopisków AI, wyłącz tę opcję.

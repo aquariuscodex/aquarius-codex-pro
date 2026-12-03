@@ -1,0 +1,417 @@
+app_title = Aquarius Codex Pro
+header_subtitle = Hybrid AI Book Translator (PDF / EPUB) → HTML + PDF + EPUB 3
+chk_translate_title = 🏷️ 在输出文件名后附加翻译后的书名
+chk_scientific_mode = 🧪 科学 / 技术文档（数学、物理、化学 — 原生矢量公式）
+
+mode_local = 🏠 仅本地
+mode_hybrid = ⚡ 混合模式
+mode_cloud = ☁️ 仅云端
+cloud_hint_html = ☁️ <b>仅云端模式：</b>已关闭本地模型，可配置最多 3 个云端引擎（遇错 / 429 / 503 自动切换）。免费额度建议每批 <b>2–3 页</b>。
+btn_set_3p = 设为 3 页
+
+local_card_title_local = 🏠 1. 本地引擎（#1 目录、#2 术语表、#3 初稿）
+local_card_title_hybrid = 🏠 1. 本地引擎（LM Studio / 局域网）
+chk_local_parallel = ⚡ GPU 并行模式（仅限高性能显卡）
+
+hybrid_tasks_title = ⚡ 任务分配（线程 1：#1/#2/#3）
+lbl_hybrid_analysis = #1/#2 目录与术语：
+opt_ha_cloud = ☁️ 云端 #1 → #2（推荐）
+opt_ha_local = 🏠 本地模型（LM Studio）
+lbl_hybrid_draft = #3 初稿翻译：
+opt_hd_gt = 🌐 Google 翻译（最快）
+opt_hd_local = 🏠 本地模型（LM Studio）
+opt_hd_cloud = ☁️ 云端 #1 → #2（级联）
+
+local_pr_title = 🎓 #4 AI 校对（语言教师）
+chk_local_pr = 启用 #4 AI 校对（语言教师）
+lbl_pr_engine = 引擎：
+opt_lpr_same = 🏠 使用同一本地模型
+opt_lpr_lan = 🖥️ 第二台局域网服务器（自定义）
+opt_lpr_cloud = ☁️ 云端模型（并行）
+hint_local_pr = 使用第二台局域网服务器或云端模型可并行执行校对，不占用本地显卡。
+
+hybrid_pr_title = 🎓 #4 AI 校对（线程 2：教师）
+chk_hybrid_pr = 启用每批后置校对（#4 语言教师）
+lbl_pr_editor = 校对模型：
+opt_hpr_cloud = ☁️ 云端 #1 → #2（并行）
+opt_hpr_local = 🏠 本地模型（LM Studio）
+opt_hpr_custom = 🖥️ 独立模型（局域网 / 云端）
+
+hybrid_expert1_title = 🧠 云端 #1（#1 目录、#2 术语、#4 校对）
+chk_use_expert2 = ➕ 云端 #2 — 备用 / 故障切换
+hybrid_expert2_title = ⚡ 云端 #2（#1/#2/#4 备用）
+lbl_expert2_role = 引擎 2 角色：
+role_fallback = 备用引擎（引擎 1 失败时启用）
+role_translation = 专用于正文翻译
+chk_use_hybrid_gt = 🌐 启用 Google Translate 作为第 3 引擎（可选）
+lbl_hybrid_gt_role = Google Translate 角色：
+
+cloud_section_title = 1. ☁️ #1 目录 + #2 术语 + #3 初稿 — 级联引擎
+slot_1 = 引擎 1（#1/#2/#3 — 主力）
+slot_2 = 引擎 2（备用 / 故障切换）
+slot_3 = 引擎 3（备用 / Google 翻译）
+cloud_pr_col_title = 2. 🎓 #4 AI 校对（线程 2：教师）
+cloud_pr_title = 🎓 #4 语言教师（并行）
+chk_cloud_pr = 每批完成后立即启用 #4 AI 校对
+opt_cpr_cascade = ☁️ 沿用左侧级联（槽位 #1 → #2）
+opt_cpr_slot2 = ⚡ 优先槽位 #2 → #1（分流 RPM）
+opt_cpr_custom = 🌟 专用教师模型
+hint_cloud_pr = 为教师模型配置独立密钥/槽位可实现翻译与校对并行，避免 RPM 限流冲突。
+
+btn_check_status = 🔄 检查状态
+status_unchecked = 未检测
+status_checking = 检测中...
+status_ok = 已连接
+status_err = 连接失败
+lbl_st_local = 本地
+lbl_st_cloud1 = 云端 #1
+lbl_st_cloud2 = 云端 #2
+lbl_st_teacher = 🎓 教师
+tip_fetch_models = 从 API 获取实时模型列表（GET /models）
+tip_test_model = 发送快速测试请求（chat/completions）
+
+lbl_preset = 预设:
+lbl_expert_model = 模型:
+lbl_expert_url = 接口地址:
+lbl_expert_key = API 密钥:
+placeholder_expert_key = API 密钥 (Gemini / OpenRouter / Groq / Cohere / Mistral / NVIDIA / DeepSeek / Cerebras / Z.ai)
+
+lbl_log_retention = 🧹 自动清理 logs/（至少保留最近 5 个）:
+opt_log_7 = 7 天后（默认）
+opt_log_14 = 14 天后
+opt_log_30 = 30 天后
+opt_log_0 = 关闭（不删除）
+
+menu_file = 文件
+menu_new = 🆕  新建翻译
+menu_save = 💾  保存
+menu_save_as = 📂  另存为...
+menu_settings = 设置 ⚙️
+menu_info = 信息
+menu_language = 语言
+menu_support = 支持 ❤️
+menu_about_author = 👤  关于作者
+menu_kofi = ☕  请我喝杯咖啡 (Ko-fi)
+menu_tiktok = 🎵  TikTok (@jogin87)
+menu_version = 📚  版本与功能
+menu_guide = 🧭  界面与按钮说明
+menu_security = 🔐  安全与邮件
+menu_license = 📜  许可证
+menu_exit = ❌  退出
+
+settings_title = 设置 — 导出 / 云盘文件夹
+lbl_export_dir = 默认导出文件夹（如 Google Drive / OneDrive）:
+btn_browse = 浏览...
+btn_open_dir = 📁 打开
+btn_clear_dir = 清空路径
+btn_clear_logs = 🧹 清理日志
+confirm_clear_logs = 确定删除 logs/ 文件夹中的所有日志文件吗？
+msg_logs_cleared = 已从 logs/ 删除 {count} 个日志文件。
+placeholder_export = 未选择文件夹
+hint_export = 💡 翻译完成后，PDF 和 EPUB 文件将自动复制到此文件夹。
+msg_saved = 已保存到:\n{path}\n\n文件:\n{files}
+msg_no_results = 在 pdf_out 中未找到已完成的 PDF 或 EPUB 文件。
+
+drop_text = 将一个或多个 PDF / EPUB 文件拖放到此处\n（或点击选择）
+no_file = 未选择文件
+file_selected = ✓ 已选择: {name}
+tab_engine = AI 引擎
+tab_glossary = 术语表
+tab_email = 邮件
+lbl_target_lang = 目标语言:
+lbl_chunk_size = 每批页数:
+chunk_unit = 页
+chk_from_p1 = 从第 1 页开始翻译（无封面/文本文档）
+lbl_model = AI 模型:
+lbl_api_url = API 地址:
+lbl_api_key = API 密钥:
+hint_api = 💡 API 地址应以 /v1 结尾 (LM Studio: http://localhost:1234/v1)。
+
+chk_use_glossary = 启用术语表
+chk_auto_glossary = 每 25 页自动更新
+btn_scan_glossary = 🔍 提取术语
+btn_save_glossary = 💾 保存
+btn_reload_glossary = 🔄 刷新
+btn_import_glossary = 📂 导入 .txt
+placeholder_glossary = 原文 = 译文（每行一条）
+glossary_saved = ✓ 术语表已保存!
+confirm_auto_glossary = 未找到本书的术语表文件。\n\n是否在翻译前自动从目录和索引中提取关键术语？\n选择确定将为所有新书自动启用此功能。
+
+chk_send_email = 完成后发送邮件与结果文件
+lbl_email = 您的邮箱:
+lbl_password = 应用专用密码:
+hint_email = 💡 密码仅保存在内存中，完成后自动清空。留空则使用系统变量 EMAIL_PASS。
+link_security = 🔐 打开安全与配置指南
+
+btn_start = 开始翻译
+btn_processing = 处理中...
+btn_stop = 暂停 / 停止
+btn_open_folder = 打开输出文件夹
+log_header = 进度（实时日志）
+log_copy = 📋 复制
+log_copied = ✓ 已复制!
+log_clear = 清空
+
+notes_title = 💡 提示与说明
+notes_body = 🔑 首次使用前须知：\n请先注册云端 AI 服务商（Gemini、OpenRouter、Groq、Cohere、Mistral、NVIDIA、DeepSeek、Cerebras、Z.ai），并在开始前使用 🔄 获取模型列表与 ⚡ 测试连接。\n\n⚡ 并行流水线 (v1.6.0)：\n在 Hybrid 和 Cloud 模式下，AI 语言校对（🎓 教师）会在每批翻译完成后立即后台运行。输出文件自动带有 LO_、HY_、CL_ 前缀。\n\n🧪 科学文档：\n勾选“科学 / 技术文档”即可保护 LaTeX/化学方程式并渲染为原生 SVG/MathML 矢量公式。\n\n⏸️ 暂停 / 续传：\n随时可暂停，已完成批次会保存在 progress.json 中。\n\n技术支持：{SUPPORT_EMAIL}
+footer_creator = 作者: jogin87
+btn_close = 关闭
+
+warn_no_file = 请先选择至少一个 PDF 或 EPUB 文件！
+warn_no_email = 请填写邮箱地址或取消勾选邮件通知。
+warn_bad_file = 拖放的文件不是 PDF 或 EPUB。
+confirm_stop = 确定要立即停止翻译吗？\n已完成的批次均保存在 progress.json 中，可随时继续。
+log_stopped = \n⏸️  用户已暂停 / 停止。进度已保存在 progress.json。\n
+translation_done = \n=== 已完成（退出码: {code}） ===\n
+password_cleared = \n🔐 密码框已自动清空（安全保护）。\n
+
+about_title = 关于作者与支持
+about_bio = 你好，我是 Michał (@jogin87) —— 来自波兰的开发者与本地 AI 爱好者。我打造 100% 免费开源的工具，让每个人都能在本地保护隐私地使用 AI。
+guide_title = 界面与按钮说明
+guide_content = AI 分工架构 — 4 大任务角色\n════════════════════════════════════════════════════════════\n本地电脑（CPU/Docling）负责所有结构化处理（封面、图片、版式、去除页眉页脚与重复原目录、封装 HTML/EPUB/PDF）。AI 负责 4 个核心角色：\n  #1 TOC — 提取与翻译目录及 PDF 书签。\n  #2 术语表 + 书名 — 提取 40–50 个核心术语并翻译书名。\n  #3 初稿（Draft）— 分批翻译正文内容。\n  #4 AI 校对（🎓 语言教师）— 双语文学润色（语法、语感、准确性与术语一致性）。\n\n3 种运行模式与文件前缀\n════════════════════════════════════════════════════════════\n🏠 仅本地 [LO_] — 100% 离线隐私（#1/#2/#3 均由本地 LM Studio/Ollama 执行）。右侧可启用 #4 校对（同一本地模型、局域网第二台主机或云端）。“GPU 并行模式”仅建议高端显卡开启。\n⚡ 混合模式 [HY_] — 最快并行流水线！左侧分配 #1/#2（分析）与 #3 初稿（默认免费 Google 翻译，或本地/云端）；右侧线程 2 在每批初稿完成后立即后台执行 #4 校对。\n☁️ 仅云端 [CL_] — 无需独立显卡。左侧为 3 引擎级联（1 → 2 → 3）负责 #1/#2/#3；右侧并行执行 #4 校对（可使用独立槽位/密钥避免 RPM 限流）。\n\n按钮与功能说明\n════════════════════════════════════════════════════════════\n🧪 科学 / 技术文档 — 启用 Docling 公式识别、LaTeX/化学式保护与矢量 SVG/MathML 渲染。\n🔄（模型输入框旁）— 直接从 API 拉取最新可用模型列表（GET /models）。\n⚡（模型输入框旁）— 发送即时测试请求，提前发现密钥或模型错误（401/402/404）。\n📄 拖放区 — 拖入一个或多个 PDF/EPUB 文件，或点击浏览选择。\n▶ 开始 / ⏸ 暂停 — 启动或从 progress.json 安全断点续传。\n📖 术语表 — 自动提取术语、实时编辑并生成书末附录。\n🎓 译文校对 [PR_] — 专用标签页，无需重新翻译即可直接润色已翻译的 PDF/EPUB。
+version_title = 版本与功能
+version_content = Aquarius Codex Pro v{APP_VERSION}\n════════════════════════════════════════════════════════════\n• 原生 EPUB + PDF 流程（Docling + Plan B + Markdown 缓存）\n• 输出 HTML + PDF（含书签）+ EPUB 3 + 原生 SVG/MathML 公式\n• 3 种 AI 模式（LO_、HY_、CL_）+ 并行流水线（初稿 ⇄ 🎓 教师）
+sec_title = 安全与邮件
+sec_content = 在 Google 账号安全设置中开启两步验证并生成 16 位“应用专用密码”，填入邮件选项卡或设置系统变量 EMAIL_USER / EMAIL_PASS。
+license_title = 许可证 (Non-Commercial)
+
+# --- 实时日志消息 (ZH) ---
+log_lang_selected = → 已选择目标语言：{lang_name} ({lang_code})
+log_mode_info = → 模式：{mode} | 主模型：{model} @ {url}
+log_cloud_chain = ☁️ 云端引擎链（{count} 个）：{chain}
+log_hybrid_chain = ⚡ 混合模式：本地={local_model} | 外部1={exp1_model} | 外部2={exp2_info} | GT={gt_info}
+log_switch_engine = 🔄 正在切换至 {slot_name}（{model} @ {url}），原因：{reason}
+log_attempt_warning = ⚠️ 尝试 {attempts} 次后警告（{context}）：已完成 {done}/{total} 批（已存入 progress.json）。上次错误：{reason}。请检查 API 密钥、更换模型/引擎或调小每批页数（如 2–3 页）。
+log_progress = 📊 进度：{done}/{total} ({pct}%)
+log_stage_chunks = 正在翻译批次 ({done}/{total})
+log_stage_epub = 正在生成 EPUB 文件...
+log_stage_pdf = 正在生成 PDF 文件...
+log_stage_finalize = 正在添加水印与 PDF 书签...
+log_stage_done = 已成功完成！
+# --- 第 13 轮（译文校对标签页 PR_）---
+tab_proofread = 译文校对
+pr_only_desc = 🎓 无需重新翻译，直接对已翻译的 PDF 或 EPUB 进行文学润色与排版净化。完整保留封面、插图、目录书签、术语表与科学公式，输出 PR_* 成品（HTML + PDF + EPUB 3）。
+lbl_pr_only_lang = 书籍语言:
+lbl_pr_only_card = 🎓 AI 校对引擎（本地或云端）
+opt_pronly_cloud = ☁️ 云端 AI（沿用 AI 引擎页配置 — 并行）
+opt_pronly_local = 🏠 本地 AI（沿用 AI 引擎页配置）
+opt_pronly_custom = 🌟 专用模型（自定义 / 局域网 / 云端）
+chk_pr_only_parallel = ⚡ GPU 并行模式（Docling 与本地 AI 同时运行 — 仅限高端显卡）
+hint_pr_only = 💡 每批页数、第 1 页设置、科学模式、术语表与邮件配置将自动沿用其他标签页。
+btn_start_pr_only = 开始校对（不重新翻译）
+warn_no_pr_engine = 启动校对前，请先配置本地 AI 服务器或填写云端 API 密钥！
+# --- 第 14 轮（3 列术语表 + 应用到 HTML + 目录编号）---
+chk_number_toc = 🔢 添加目录自动编号（目录与正文章节标题一致）
+th_gl_orig = 1. 原文
+th_gl_trans = 2. 译文
+th_gl_human = 3. ✍️ 人工校订
+btn_add_row = ➕ 添加
+btn_apply_glossary = 🔧 应用到已生成 HTML
+pr_gloss_title = 📖 校对专用术语表与目录设置
+btn_pr_load_glossary = 📂 加载已保存术语表 (.txt/.json)
+# --- 第 15 轮（本地 + 云端多引擎并行校对）---
+opt_hpr_both = ⚡ 本地 + 云端并行（同时运行 2+ 引擎）
+opt_pronly_both = ⚡ 本地 + 云端并行（同时运行 2+ 引擎）
+# --- 第 16 轮（动态校对引擎列表）---
+btn_pr_add_engine = ➕ 添加云端引擎
+btn_pr_add_local = 🏠 + 本地 AI
+btn_pr_import_engines = 📥 从 AI 引擎导入
+btn_pr_check_all = 🔄 全部检测
+pr_no_engines_hint = 当前未添加校对引擎。请点击“➕ 添加云端引擎”或“🏠 + 本地 AI”。
+# --- 第 18 轮（关闭深度思考 + AI 创意度滑块）---
+chk_disable_reasoning = ⚡ 关闭思考模式（Reasoning OFF — Gemma 4 / Qwen 3 / GLM 提速）
+lbl_creativity = 🎨 AI 创意度:
+temp_strict = 🔬 严谨（科学）
+temp_balanced = 📖 平衡
+temp_literary = ✨ 文学
+temp_creative = 🎨 自由
+# --- 第 19 轮（未来感 HUD v1.6.5 + 悬停提示 + 折叠日志）---
+pill_from_p1 = 从第1页
+pill_number_toc = 目录编号
+pill_sci = 科学模式
+pill_no_think = 关闭思考
+btn_cfg_show_all = 🎛️ 全部
+engine_cfg_modal_title = ⚙️ AI 引擎配置
+hex_local_title = 1. 本地引擎
+hex_local_role = LM Studio / LAN
+hex_local_role_only = LM Studio / LAN (#1-#3)
+hex_pr_title = 2. AI 校对
+hex_pr_cloud_title = 4. AI 校对
+hex_pr_role = 线程 2：润色校对
+hex_c1_title = 3. 云端 #1
+hex_c1_role = 目录 / 术语表 / #4
+hex_c2_title = 4. 云端 #2
+hex_c2_role = 备用 / 并行
+hex_draft_title = 4. 草稿翻译
+hex_draft_role = #3 草稿 / 角色分配
+hex_cloud_primary = 主力 (#1-#3)
+hex_cloud_backup = 备用 / #4
+hex_cloud_gt = 兜底 / GT
+hex_off = 已关闭
+hex_standby = 待机
+hex_gear_btn = ⚙
+btn_gl_view_table = 📋 四列
+btn_gl_view_txt = 📝 .txt
+tip_p1_title = 从第 1 页开始翻译
+tip_p1_body = 跳过封面提取，直接从第 1 页翻译。\n适合论文、文章和无封面文档。
+tip_toc_title = 目录自动编号
+tip_toc_body = 为可点击目录书签及正文对应章节标题\n添加一致的编号。
+tip_sci_title = 科学 / 技术文档模式
+tip_sci_body = 识别公式 (Docling) 并保护 LaTeX\n渲染矢量 SVG / MathML 公式\n自动将 AI 创意度设为 0.05
+tip_reas_title = 关闭深度思考 (Reasoning OFF)
+tip_reas_body = 关闭 Gemma 4 / Qwen 3 / GLM 的隐藏思考词元，\n大幅提升翻译与校对速度。
+tip_mode_local = 通过 LM Studio / Ollama 在本地 GPU 上 100% 离线运行。
+tip_mode_hybrid = 结合快速草稿（Google 翻译 / 本地）\n与并行 AI 校对和术语表。
+tip_mode_cloud = 最多 3 个云端 API 槽位，支持自动故障切换\n与并行 AI 校对。
+tip_check_status = 检测所有已启用 AI 引擎的实时连接状态。
+tip_all_engines = 打开所有引擎与任务角色的完整配置面板。
+tip_click_gear = 点击配置模型、API 地址与密钥。
+tip_toggle_logs_title = 显示 / 隐藏日志
+tip_toggle_logs_body = 折叠底部日志面板，为引擎、术语表和\n校对列表留出更大工作空间。
+tip_copy_logs = 复制带时间戳的完整会话日志到剪贴板。
+tip_clear_logs = 清空当前日志窗口（logs/ 中的日志文件保留）。
+tip_fetch_body = 从当前 API 获取可用模型列表。
+tip_test_body = 发送快速探测请求并验证 HTTP 200 响应。
+# --- 第 19b 轮（状态图标 + #1/#2/#3/#4 角色说明）---
+tip_check_status_title = 检测 AI 引擎状态
+role_legend_title = 📋 AI 引擎角色说明 (#1–#4):
+role_desc_1 = #1 TOC — 提取并翻译目录与 PDF 书签。
+role_desc_2 = #2 术语表 + 书名 — 提取 40–50 个核心术语并翻译输出文件名。
+role_desc_3 = #3 草稿 (Draft) — 分批执行正文的初步翻译。
+role_desc_4 = #4 AI 校对（🎓 教师）— 双语文学润色（风格、语法、准确度与术语一致性）。
+tip_roles_assigned = 当前承担的任务:
+tip_roles_backup = 备用 / 故障切换任务:
+tip_mode_local_full = 在本地 GPU 上 100% 离线运行 [前缀 LO_]。\n• 本地引擎：#1 TOC、#2 术语表 + 书名、#3 草稿\n• AI 校对：#4 教师（同一模型、第二台局域网主机或云端）
+tip_mode_hybrid_full = 最快并行流水线 [前缀 HY_]。\n• 线程 1：#1 TOC + #2 术语表（云端/本地）与 #3 草稿（Google 翻译 / 本地 / 云端）\n• 线程 2：每批完成后立即并行执行 #4 AI 校对（🎓 教师）
+tip_mode_cloud_full = 无需本地 GPU [前缀 CL_]。\n• 级联 1 → 2 → 3：#1 TOC、#2 术语表 + 书名、#3 草稿（自动故障切换）\n• 线程 2：#4 AI 校对（🎓 教师），可选级联、槽位 #2 或专用模型
+# === 第 21 轮：校对（模式、修复过滤器、--rebuild）===
+fix_opts_title=🔧 修复与重建过滤器（开 / 关）
+fix_dedupe=去重段落
+fix_toc=修复目录
+fix_latex=清理 $...$
+fix_img=纯净图片
+fix_hdr=页眉与旧目录
+btn_start_rebuild=快速重建（无需 AI）
+pr_engine_off_mode=（当前模式未启用）
+tip_pr_mode_local_title=🏠 校对模式：仅本地
+tip_pr_mode_local_body=100% 离线 — 仅使用本地 / 局域网模型（LM Studio）。
+tip_pr_mode_hybrid_title=⚡ 校对模式：混合模式
+tip_pr_mode_hybrid_body=本地 GPU 与云端引擎并行协作，速度最快。
+tip_pr_mode_cloud_title=☁️ 校对模式：仅云端
+tip_pr_mode_cloud_body=仅使用云端引擎 — 适合无本地显卡或未启动本地服务时使用。
+tip_fix_dedupe_title=🧹 去除重复段落
+tip_fix_dedupe_body=检测并删除分块边界处相邻重复的段落。
+tip_fix_toc_title=📑 修复书签与目录
+tip_fix_toc_body=通过 PDFium 校验书签；若原书签损坏，则自动从 H1/H2 标题重建目录。
+tip_fix_latex_title=✨ 清理伪公式 $...$
+tip_fix_latex_body=在非科技模式下，将引号周围误识别的 LaTeX 标记还原为普通文本。
+tip_fix_img_title=🖼️ 纯净图片
+tip_fix_img_body=在最终 PDF/EPUB 中隐藏图片下方的黄色调试文件名 [strona_XXX_img_1.png]。
+tip_fix_hdr_title=✂️ 去除页眉与重复目录
+tip_fix_hdr_body=移除重复的页眉页脚以及正文中多余的印刷版目录。
+tip_btn_rebuild_title=🔧 快速重建 (--rebuild)
+tip_btn_rebuild_body=从 backup/ 恢复已生成的 HTML 分块，应用所选修复过滤器，\n几分钟内重新生成 PDF/EPUB，全程消耗 0 AI Token。
+# === 第 22 轮：自定义封面 ===
+cover_auto=封面：自动（取自原书）
+cover_selected=封面：{name}
+btn_pick_cover=📂 选封面
+tip_custom_cover_title=🖼️ 自定义书籍封面（第 1 页）
+tip_custom_cover_body=选择 PNG/JPG/WEBP 图片以替换原封面，或为无封面书籍新增封面。\n适用于首次翻译、AI 校对和快速重建（--rebuild）。
+# === 第 24 轮：重建备份文件夹选择 (--rebuild) ===
+rebuild_backup_auto=备份 (--rebuild)：自动 (backup/)
+rebuild_backup_selected=备份：{name}
+btn_pick_backup=📂 选文件夹
+tip_rebuild_backup_title=📦 快速重建备份文件夹 (--rebuild)
+tip_rebuild_backup_body=可选：手动选择包含 *_chunk_*.html 的旧版或已重命名备份文件夹。\n保持自动则自动搜索 backup/ 目录。
+# === 第 27 轮：一键换封面 + 快速重建中 AI 翻译目录 ===
+rebuild_toc_ai=AI 翻译目录
+tip_rebuild_toc_ai_title=🧠 使用 AI 翻译目录 (--rebuild)
+tip_rebuild_toc_ai_body=快速重建可选项：仅用 AI 翻译原 PDF/EPUB 的书签目录标题（约 3 秒），\n不改动也不重新翻译正文内容。
+tip_swap_cover_title=⚡ 仅更换封面（2 秒 · 满版 A4 · 0 AI）
+tip_swap_cover_body=立即将所选 PDF（及同目录同名 EPUB）的第 1 页替换为满版 A4 封面。\n勾选“从第 1 页”则在原第 1 页前插入新封面，而不是覆盖第 1 页。
+warn_no_cover=请先选择封面图片！
+warn_cover_no_slot=该 EPUB 尚未包含封面槽位 — 请使用快速重建 (--rebuild) 添加封面。
+# === 第 28 轮 (v1.7.0: 双模式拆分 + 场景指南 + 4 列术语表 + Gemma 术语守卫 + Hot-Reload + SQLite) ===
+pr_sub_repair = 无 AI 修复
+pr_sub_ai = AI 校对
+btn_pr_scenarios = 场景?
+pill_dyn_gloss = 动态术语表
+pill_gpu_parallel = GPU ||
+repair_scenario_hint_html = 💡 <b>已有书签：</b>开启 5 项过滤器（0 AI）· <b>仅印刷目录无书签：</b>加开 🧠 AI 翻译目录 · <b>全书无目录：</b>仅「修复目录」自动按 H1/H2 生成
+
+tip_pr_sub_repair_title = 🔧 无 AI 修复 (--rebuild)
+tip_pr_sub_repair_body = 直接从 backup/ 离线重新封装成品电子书（消耗 0 AI Token）。\n• 原书已有书签 → 保持 5 项修复过滤器开启，无需开启 AI 翻译目录\n• 原 PDF 无书签但有印刷目录 → 开启 🧠 AI 翻译目录\n• 全书没有任何目录 → 仅靠「修复目录」即可从 H1/H2 和章节标题自动重建书签\n• 修改了术语表词条 → 先点 🔧 HTML，再点击快速重建
+tip_pr_sub_ai_title = 🎓 AI 校对（语言教师 #4）
+tip_pr_sub_ai_body = 由 AI 语言教师（#4）执行深度文学润色与语义校对。\n• 自动加载 glossary\rules.txt 规则与 glossary\prompt_template.txt 提示词模板（支持实时 Hot-Reload）\n• 结合 4 列术语表自然融入语境（最高优先级：✍️ 人工校订）\n• 可在润色过程中动态将新统一的专有名词写入第 4 列（🎓 AI 校订）
+tip_pr_scenarios_title = 🧭 场景：无 AI 修复 还是 AI 校对？
+tip_pr_scenarios_body = 🔧 无 AI 修复：排版、旧目录清理、书签、页眉、图片、封面与字体（0 Token，约 40 秒）。\n🎓 AI 校对：文笔润色、纠错、术语融合与 rules.txt 规则。\n点击查看完整场景指南。
+
+scenarios_title = 🧭 书籍处理场景指南 — 怎么选最省心？
+scenarios_content = 🔧 无 AI 修复 (--rebuild · 0 Token · 约 30–60 秒)\n════════════════════════════════════════════════════════════\n当翻译分块已保存在 backup/ 中，仅需修复排版、书签、页眉、插图、封面或批量替换某个词时使用：\n\n1）原书自带 PDF/EPUB 书签（大多数现代电子书）：\n   • 开启全部 5 项修复过滤器（去重段落、修复目录、清理 $...$、纯净图片、页眉与旧目录）。\n   • 保持「🧠 AI 翻译目录」关闭（书签已保存在 progress.json 中）。\n\n2）原 PDF 没有书签，但书前有印刷目录（扫描版 / 旧版 PDF）：\n   • 开启全部 5 项修复过滤器 + 开启「🧠 AI 翻译目录」。\n   • 程序会自动识别印刷目录页、剔除正文中的重复旧目录，并生成可点击的译文目录与 PDF 书签（约 3 秒 AI）。\n\n3）全书既没有书签，也没有任何目录页：\n   • 开启全部 5 项过滤器（特别是「📑 修复目录」），关闭「🧠 AI 翻译目录」。\n   • 程序会自动提升 H1/H2 与“第 N 章”标题，自动生成完整目录和书签！\n\n4）你在术语表第 3 列（✍️ 人工校订）修改了术语译法：\n   • 先点「🔧 HTML」（直接替换 HTML 分块中的旧译词），随后：\n     – 无需调整上下文语法或搭配 → 🔧 无 AI 修复；\n     – 需要结合语境润色句子与语法搭配 → 🎓 AI 校对。\n\n🎓 AI 校对（语言教师 · #4）\n════════════════════════════════════════════════════════════\n用于全面提升文笔流畅度、修正误译，或套用 glossary\rules.txt 与 prompt_template.txt 中的定制规则：\n• 在 📖 术语表 → 📜 规则 (rules.txt) 中写入领域规则（如 Ojas、Samadhi 的译法与行文语气）。\n• 在 📖 术语表 → 🎓 教师提示词 中自定义校对侧重点。\n• 得益于 Hot-Reload，暂停或运行期间保存 rules.txt / glossary.json 后，下一批次自动生效！\n• 在 🗄️ 版本 (SQLite) 中可随时查看哪些章节仍使用旧版术语表，并一键仅重置那些过时批次。
+
+th_gl_ai = 4. 🎓 AI 教师 / Gemma
+gl_sub_terms = 📋 术语表 (4 列)
+gl_sub_rules = 📜 规则 (rules.txt)
+gl_sub_prompt = 🎓 教师提示词
+gl_sub_versions = 🗄️ 版本 (SQLite)
+chk_term_guardian = 🛡️ 术语守卫 (Gemma)
+chk_dyn_gloss_ai = ✨ 动态 AI 更新
+lbl_gl_profile = 主题配置 (glossary\):
+opt_profile_default = 默认配置 (glossary\)
+btn_save_hot_reload = 💾 保存 (Hot-Reload)
+btn_reset_prompt = ↺ 恢复默认
+hint_rules_hotreload = 🔥 Hot-Reload：保存 rules.txt 后无需重启，下一批次立即生效（同时作用于 #3 初稿与 #4 AI 校对）。
+hint_prompt_vars = 可用占位符: {TARGET_LANG} {TASK_BLOCK} {RULES} {GLOSSARY} {HUMAN_CORRECTIONS} {SCIENTIFIC_RULES} {DYNAMIC_GLOSSARY}
+btn_check_outdated = 🔍 检测过时批次 (SQLite)
+btn_reset_outdated = 🔄 重置过时批次以便重校
+hint_sqlite_versions = 🗄️ 每个分块都会在 SQLite 中记录所用术语表与 rules.txt 的哈希值，方便日后精准定位需重校的章节。
+prompt_new_profile = 输入 glossary\ 下的新主题配置名称（如 vivekananda、martial_arts、physics）：
+
+tip_term_guardian_title = 🛡️ 本地术语守卫（本地 Gemma）
+tip_term_guardian_body = 在分块发往云端（如 DeepSeek）之前，本地 Gemma 会先快速扫描文本，\n发现术语表中尚未收录的冷门/专业词（如 Ojas、Kundalini），弹出醒目提示，\n自动写入 glossary.json 第 4 列并立刻随本批次发给云端模型！
+tip_dyn_gloss_ai_title = ✨ AI 动态术语更新
+tip_dyn_gloss_ai_body = 允许 AI 教师（#4）在校对过程中实时将新统一的术语追加到第 4 列（glossary.json）。\n绝不会覆盖第 3 列（✍️ 人工校订）。
+tip_gl_sub_terms = 4 列术语库：1. 原文 | 2. 基础译文 | 3. ✍️ 人工校订（最高优先）| 4. 🎓 AI 教师 / Gemma。
+tip_gl_sub_rules = 保存在 glossary\rules.txt 中的可复用风格与术语规则（适用于同主题多本书 · 支持热重载）。
+tip_gl_sub_prompt = #4 AI 教师专用提示词模板（glossary\prompt_template.txt），用于设定校对视角与文风。
+tip_gl_sub_versions = SQLite 版本历史 — 精准显示哪些分块是在旧版术语表或 rules.txt 下生成的。
+tip_new_profile_title = ➕ 新建主题配置 (glossary\)
+tip_new_profile_body = 在 glossary\ 下创建独立子文件夹（含专属 rules.txt、prompt_template.txt 和 glossary.json），方便同类书籍复用。
+tip_save_hot_reload_title = 💾 保存并触发热重载 (Hot-Reload)
+tip_save_hot_reload_body = 立即写入磁盘。在翻译运行或暂停期间，程序会自动侦测变更并从下一批次开始生效！
+tip_open_glossary_dir_title = 📂 打开 glossary\ 文件夹
+tip_open_glossary_dir_body = 在资源管理器中打开可复用的 glossary\ 模板目录（也支持直接用记事本编辑）。
+tip_pr_profile_mini_title = 📜 当前启用的 glossary\ 主题配置
+tip_pr_profile_mini_body = 选择 AI 教师本次要使用的主题配置（rules.txt + prompt_template.txt + 共享术语库）。
+tip_pr_add_cloud = 向 #4 AI 校对列表添加新的云端引擎并打开配置窗口。
+tip_pr_add_local = 将本地 LM Studio / 局域网服务器添加到 #4 AI 校对列表。
+tip_pr_import = 将“AI 引擎”页中已配置的本地和云端引擎一键复制到“AI 校对”。
+tip_pr_load_gloss = 为当前书籍加载已保存的术语表文件 (.txt / .json)。
+tip_pr_apply_gloss = 将第 3 列（✍️ 人工校订）的词条直接替换到备份 HTML 分块中，并重置对应分块的校对状态。
+tip_pr_gloss_box = 当前术语表统计（总词条 · ✍️ 人工校订 · 🎓 AI 校订）。
+# === 第 29 轮 (v1.7.1: PDF/EPUB 字体与章节样式 + 无 AI 修复 | AI 校对 | 场景? 栏) ===
+btn_text_style = 字体样式
+btn_settings_typo = 🔤 字体与章节样式...
+typo_modal_title = 🔤 字体与章节样式 (PDF / EPUB)
+lbl_typo_family = 正文字体:
+opt_font_georgia = Georgia（默认 — 衬线体）
+opt_font_times = Times New Roman（经典衬线体）
+opt_font_palatino = Palatino / Book Antiqua（书刊体）
+opt_font_cambria = Cambria（现代衬线体）
+opt_font_segoe = Segoe UI（清爽无衬线）
+opt_font_arial = Arial / Helvetica（无衬线体）
+opt_font_verdana = Verdana（高清晰度）
+lbl_typo_body_size = 正文字号:
+lbl_typo_head_size = 章节标题字号:
+lbl_typo_bold = 章节标题加粗 (Bold)
+lbl_typo_underline = 章节标题下划线
+typo_preview_h = 4. 第 1 章 — 引言
+typo_preview_p = 这是导出 PDF 与 EPUB 3 电子书时的正文段落预览效果。您可以随时调整字体、正文字号以及章节标题的字号、加粗和下划线。
+hint_typo_apply = 💡 适用于首次翻译、AI 校对和无 AI 修复（快速重建）。
+btn_typo_reset = ↺ 恢复默认
+tip_typo_title = 🔤 字体与章节样式
+tip_typo_body = 自定义字体（默认 Georgia）、正文字号（默认 11.5 pt）、\n章节标题字号、加粗与下划线（同时作用于 PDF 和 EPUB 3）。
+# === 第 30 轮 (v1.7.2: AI Image Captioning / Vision — 仅为无图注图片生成说明) ===
+pill_img_cap = AI 图注
+tip_img_cap_title = 🖼️ AI Image Captioning（视觉模型自动配图注）
+tip_img_cap_body = 仅为原书既没有作者图注、画面本身也不含文字标签的插图自动生成简短说明（<figcaption>）。\n• 严格保留原书 1:1：若图片原本已有图注，将完全保留原文不改动。\n• 使用哪个引擎：🏠 仅本地 → 本地 Gemma (Vision) | ⚡ 混合模式 → 优先本地 Gemma（零费用），云端 Vision 备用 | ☁️ 仅云端 → 云端 Vision 模型（如 Gemini）。\n• ⚠️ 专业类书籍提示（如武术、解剖、技术图谱）：视觉模型会尽量中立描述画面，但可能无法准确识别具体招式或桩功名称——如果您希望 100% 保持原貌不添加任何 AI 说明，请关闭此开关。
