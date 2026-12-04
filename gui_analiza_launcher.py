@@ -23,6 +23,7 @@ KOFI_URL = "https://ko-fi.com/jogin87"
 TIKTOK_URL = "https://www.tiktok.com/@jogin87"
 DEFAULT_BACKUP_DIR = os.path.join(SCRIPT_DIR, "backup")
 DEFAULT_PDF_OUT_DIR = os.path.join(SCRIPT_DIR, "pdf_out")
+REPORTS_DIR = os.path.join(SCRIPT_DIR, "Raports")  # v1.7.6: wszystkie raporty .txt trafiają tutaj
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "gui_config.json")
 
 GUI_LANGUAGES = {
@@ -41,6 +42,7 @@ I18N_DICT = {
         "m_open_out": "📁 Otwórz folder pdf_out/",
         "m_exit": "❌ Zamknij",
         "m_info": "ℹ️ Jak działa diagnostyka",
+        "m_manual": "📘 Instrukcja obsługi",
         "m_lang": "Język 🌐",
         "m_support": "Wsparcie ❤️",
         "m_kofi": "☕ Postaw kawę (Ko-fi)",
@@ -87,7 +89,11 @@ I18N_DICT = {
         "btn_scan": "ROZPOCZNIJ ANALIZĘ",
         "btn_scanning": "ANALIZOWANIE...",
         "btn_reset_all": "RESETUJ USZKODZONE (--reset-bad)",
+        "btn_reset_trunc": "✂️ RESETUJ URWANE",
+        "reset_trunc_t": "✂️ Reset paczek z urwanym tekstem",
+        "reset_trunc_b": "Paczki z urwanymi zdaniami (których składanie nie naprawiło) zostaną usunięte i odpięte w progress.json, aby tłumacz przetłumaczył je ponownie — {cnt} książek:\n\n{lines}\n\nDla każdej książki powstanie kopia progress.json.bak.{extra}",
         "btn_save_report": "ZAPISZ RAPORT (.TXT)",
+        "btn_open_reports": "📂 OTWÓRZ RAPORTY",
         "prog_ready": "Gotowy",
         "prog_scanning": "Skanowanie struktury folderów...",
         "prog_error": "Błąd",
@@ -219,6 +225,7 @@ I18N_DICT = {
         "m_open_out": "📁 Open pdf_out/ folder",
         "m_exit": "❌ Exit",
         "m_info": "ℹ️ How Diagnostics Work",
+        "m_manual": "📘 User Guide",
         "m_lang": "Language 🌐",
         "m_support": "Support ❤️",
         "m_kofi": "☕ Buy me a coffee (Ko-fi)",
@@ -265,7 +272,11 @@ I18N_DICT = {
         "btn_scan": "START ANALYSIS",
         "btn_scanning": "ANALYZING...",
         "btn_reset_all": "RESET BAD CHUNKS (--reset-bad)",
+        "btn_reset_trunc": "✂️ RESET TRUNCATED",
+        "reset_trunc_t": "✂️ Reset chunks with truncated text",
+        "reset_trunc_b": "Chunks with truncated sentences (not fixed by assembly) will be removed and unpinned in progress.json for re-translation — {cnt} book(s):\n\n{lines}\n\nA progress.json.bak backup will be created for each book.{extra}",
         "btn_save_report": "SAVE REPORT (.TXT)",
+        "btn_open_reports": "📂 OPEN REPORTS",
         "prog_ready": "Ready",
         "prog_scanning": "Scanning folder structure...",
         "prog_error": "Error",
@@ -397,6 +408,7 @@ I18N_DICT = {
         "m_open_out": "📁 打开 pdf_out/ 文件夹",
         "m_exit": "❌ 退出",
         "m_info": "ℹ️ 诊断说明",
+        "m_manual": "📘 使用手册",
         "m_lang": "语言 🌐",
         "m_support": "支持 ❤️",
         "m_kofi": "☕ 请作者喝咖啡 (Ko-fi)",
@@ -443,7 +455,11 @@ I18N_DICT = {
         "btn_scan": "开始分析",
         "btn_scanning": "正在分析...",
         "btn_reset_all": "重置损坏分块 (--reset-bad)",
+        "btn_reset_trunc": "✂️ 重置截断分块",
+        "reset_trunc_t": "✂️ 重置文本截断的分块",
+        "reset_trunc_b": "将删除 {cnt} 本书中句子被截断（组装时未修复）的分块，并在 progress.json 中取消完成标记以便重新翻译：\n\n{lines}\n\n每本书都会先创建 progress.json.bak 备份。{extra}",
         "btn_save_report": "保存报告 (.TXT)",
+        "btn_open_reports": "📂 打开报告文件夹",
         "prog_ready": "就绪",
         "prog_scanning": "正在扫描文件夹结构...",
         "prog_error": "错误",
@@ -575,6 +591,7 @@ I18N_DICT = {
         "m_open_out": "📁 Открыть папку pdf_out/",
         "m_exit": "❌ Выход",
         "m_info": "ℹ️ Как работает диагностика",
+        "m_manual": "📘 Руководство",
         "m_lang": "Язык 🌐",
         "m_support": "Поддержка ❤️",
         "m_kofi": "☕ Угостить кофе (Ko-fi)",
@@ -621,7 +638,11 @@ I18N_DICT = {
         "btn_scan": "НАЧАТЬ АНАЛИЗ",
         "btn_scanning": "АНАЛИЗ...",
         "btn_reset_all": "СБРОСИТЬ БИТЫЕ (--reset-bad)",
+        "btn_reset_trunc": "✂️ СБРОС ОБРЕЗАННЫХ",
+        "reset_trunc_t": "✂️ Сброс пакетов с обрезанным текстом",
+        "reset_trunc_b": "Пакеты с оборванными предложениями (не исправленными при сборке) будут удалены и откреплены в progress.json для повторного перевода — {cnt} книг:\n\n{lines}\n\nДля каждой книги будет создана копия progress.json.bak.{extra}",
         "btn_save_report": "СОХРАНИТЬ ОТЧЁТ (.TXT)",
+        "btn_open_reports": "📂 ОТКРЫТЬ ОТЧЁТЫ",
         "prog_ready": "Готов",
         "prog_scanning": "Сканирование структуры папок...",
         "prog_error": "Ошибка",
@@ -1023,7 +1044,8 @@ HTML_UI = r"""<!DOCTYPE html>
   .hex-card-wrap.st-busy .hex-val { color: #f5c754; }
   .hex-sub { font-size: 10.5px; color: #7dd3fc; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .actions { display: grid; grid-template-columns: 1.25fr 1fr 0.95fr; gap: 12px; }
+  .actions { display: grid; grid-template-columns: 1.15fr 1.15fr 0.95fr 0.95fr 0.8fr; gap: 10px; }
+  .actions .pill-btn { padding: 9px 10px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill-btn {
     border-radius: 999px; padding: 9px 16px; font-size: 13.5px; font-weight: 800;
     color: #ffffff; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1196,6 +1218,7 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="menu-item" onclick="openInfoModal()"><span id="m-info">ℹ️ Jak działa diagnostyka</span></div>
+    <div class="menu-item" onclick="openManualModal()"><span id="m-manual">📘 Instrukcja obsługi</span></div>
     <div class="menu-item">
       <span id="m-lang">Język 🌐</span>
       <div class="dropdown" id="lang-dropdown"></div>
@@ -1310,7 +1333,9 @@ HTML_UI = r"""<!DOCTYPE html>
   <div class="actions">
     <button type="button" class="pill-btn btn-start" id="btn-scan" onclick="startScan()">▶ <span id="txt-scan">ROZPOCZNIJ ANALIZĘ</span></button>
     <button type="button" class="pill-btn btn-reset" id="btn-reset-all" onclick="askResetAll()" disabled>🔧 <span id="txt-reset-all">RESETUJ USZKODZONE (--reset-bad)</span></button>
+    <button type="button" class="pill-btn btn-reset" id="btn-reset-trunc" onclick="askResetTruncated()" disabled><span id="txt-reset-trunc">✂️ RESETUJ URWANE</span></button>
     <button type="button" class="pill-btn btn-save" id="btn-save-report" onclick="saveReport()" disabled>💾 <span id="txt-save-report">ZAPISZ RAPORT (.TXT)</span></button>
+    <button type="button" class="pill-btn btn-save" id="btn-open-reports" onclick="pywebview.api.open_folder('raports')"><span id="txt-open-reports">📂 OTWÓRZ RAPORTY</span></button>
   </div>
 
   <div class="progress-wrap">
@@ -1473,6 +1498,7 @@ HTML_UI = r"""<!DOCTYPE html>
     setTxt("m-open-out", tr("m_open_out"));
     setTxt("m-exit", tr("m_exit"));
     setTxt("m-info", tr("m_info"));
+    setTxt("m-manual", tr("m_manual"));
     setTxt("m-lang", tr("m_lang"));
     setTxt("m-support", tr("m_support"));
     setTxt("m-kofi", tr("m_kofi"));
@@ -1512,7 +1538,9 @@ HTML_UI = r"""<!DOCTYPE html>
 
     setTxt("txt-scan", STATE.running ? tr("btn_scanning") : tr("btn_scan"));
     setTxt("txt-reset-all", tr("btn_reset_all"));
+    setTxt("txt-reset-trunc", tr("btn_reset_trunc"));
     setTxt("txt-save-report", tr("btn_save_report"));
+    setTxt("txt-open-reports", tr("btn_open_reports"));
 
     setTxt("books-panel-title", tr("books_panel_title"));
     setTxt("tab-table", tr("tab_table"));
@@ -1585,6 +1613,9 @@ HTML_UI = r"""<!DOCTYPE html>
     const btnResetAll = document.getElementById("btn-reset-all");
     btnResetAll.disabled = STATE.running || !hasCrit;
     btnResetAll.classList.toggle("danger", hasCrit);
+    const hasTrunc = !!(res && res.total_truncated > 0);
+    const btnResetTrunc = document.getElementById("btn-reset-trunc");
+    if (btnResetTrunc) btnResetTrunc.disabled = STATE.running || !hasTrunc;
   }
 
   function setScanMode(mode) {
@@ -1953,6 +1984,33 @@ HTML_UI = r"""<!DOCTYPE html>
     });
   }
 
+  function askResetTruncated() {
+    if (!STATE.lastResult || !STATE.lastResult.total_truncated) return;
+    const targets = STATE.lastResult.books
+      .filter(b => b.truncated_chunks && b.truncated_chunks.length > 0 && b.has_progress)
+      .map(b => ({ path: b.path, name: b.folder_name, chunks: b.truncated_chunks }));
+    if (!targets.length) {
+      showInfo(tr("reset_no_prog_t"), tr("reset_no_prog_b"));
+      return;
+    }
+    const restoreOut = document.getElementById("chk-restore-out").checked;
+    const lines = targets.map(t => `• ${t.name}: [${t.chunks.join(", ")}]`);
+    const body = tr("reset_trunc_b", {
+      cnt: targets.length,
+      lines: lines.join("\n"),
+      extra: restoreOut ? tr("reset_all_extra") : "",
+    });
+    openConfirmModal(tr("reset_trunc_t"), body, async () => {
+      const res = await pywebview.api.reset_books(targets, restoreOut);
+      if (res && res.ok) {
+        showInfo(tr("reset_done_t"), res.summary);
+        startScan();
+      } else {
+        showInfo(tr("reset_err_t"), (res && res.error) || tr("reset_err_b"));
+      }
+    });
+  }
+
   async function saveReport() {
     if (!STATE.lastResult || !STATE.lastResult.report_text) return;
     const books = STATE.lastResult.books || [];
@@ -2245,6 +2303,14 @@ HTML_UI = r"""<!DOCTYPE html>
     showInfo(tr("info_modal_t"), tr("info_modal_b"));
   }
 
+  async function openManualModal() {
+    let txt = "";
+    try { txt = await pywebview.api.get_manual_info(); } catch (e) { txt = String(e); }
+    showInfo(tr("m_manual"), txt || "guide/guide_en.txt — not found.");
+    const card = document.querySelector("#modal-box .modal-card");
+    if (card) card.classList.add("wide");
+  }
+
   function showInfo(title, body) {
     const card = document.querySelector("#modal-box .modal-card");
     if (card) card.classList.remove("wide");
@@ -2504,9 +2570,13 @@ class AnalyzerGUIAPI:
         bundle = get_i18n_bundle(self._lang)
         ft_label = bundle.get("file_filter_txt", "Text files (*.txt)")
         try:
+            os.makedirs(REPORTS_DIR, exist_ok=True)
+        except OSError:
+            pass
+        try:
             result = self._window.create_file_dialog(
                 dlg_type,
-                directory=SCRIPT_DIR,
+                directory=REPORTS_DIR if os.path.isdir(REPORTS_DIR) else SCRIPT_DIR,
                 save_filename=default_name,
                 file_types=(ft_label,),
             )
@@ -2544,6 +2614,21 @@ class AnalyzerGUIAPI:
             return {"ok": False, "error": str(e)}
         return {"ok": False}
 
+    def get_manual_info(self):
+        """v1.7.7: instrukcja obsługi (scenariusze) z guide/guide_<język>.txt."""
+        guide_dir = os.path.join(SCRIPT_DIR, "guide")
+        for fname in (f"guide_{self._lang}.txt", "guide_en.txt"):
+            fpath = os.path.join(guide_dir, fname)
+            if os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        txt = f.read().strip()
+                    if txt:
+                        return txt
+                except Exception:
+                    pass
+        return ""
+
     def open_folder(self, which: str):
         if which == "backup":
             os.makedirs(DEFAULT_BACKUP_DIR, exist_ok=True)
@@ -2551,6 +2636,9 @@ class AnalyzerGUIAPI:
         elif which == "pdf_out":
             os.makedirs(DEFAULT_PDF_OUT_DIR, exist_ok=True)
             self._open_folder_native(DEFAULT_PDF_OUT_DIR)
+        elif which == "raports":
+            os.makedirs(REPORTS_DIR, exist_ok=True)
+            self._open_folder_native(REPORTS_DIR)
 
     def open_path(self, path: str):
         if path and os.path.isdir(path):

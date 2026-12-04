@@ -21,7 +21,7 @@ VERIFIED_MODELS_FILE = os.path.join(SCRIPT_DIR, "verified_models.json")
 LANG_DIR = os.path.join(SCRIPT_DIR, "lang")
 GLOSSARY_DIR = os.path.join(SCRIPT_DIR, "glossary")
 
-APP_VERSION = "1.7.4"
+APP_VERSION = "1.7.7"
 
 DEFAULT_RULES_TXT = """# AQUARIUS CODEX PRO — REGUŁY TŁUMACZENIA I KOREKTY (glossary\\rules.txt)
 # Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą kolejną paczką!
@@ -1249,6 +1249,7 @@ HTML_UI = r"""<!DOCTYPE html>
     <div class="menu-item">
       <span id="m-info">Information</span>
       <div class="dropdown">
+        <div id="m-manual" onclick="openModal('manual')">📘 User Guide</div>
         <div id="m-version" onclick="openModal('version')">📚 Version & Features</div>
         <div id="m-guide" onclick="openModal('guide')">🧭 GUI & Buttons Guide</div>
         <div id="m-security" onclick="openModal('security')">🔐 Security & Email</div>
@@ -3310,6 +3311,7 @@ HTML_UI = r"""<!DOCTYPE html>
     setTxt('m-support', t.menu_support);
     setTxt('m-version', t.menu_version);
     setTxt('m-guide', t.menu_guide);
+    setTxt('m-manual', t.menu_manual || '📘 User Guide');
     setTxt('m-security', t.menu_security);
     setTxt('m-license', t.menu_license);
     setTxt('m-about', t.menu_about_author);
@@ -4631,6 +4633,7 @@ HTML_UI = r"""<!DOCTYPE html>
     const bodyEl = document.getElementById('modal-body');
     if (kind === 'version') { titleEl.textContent = t.version_title; bodyEl.textContent = await pywebview.api.get_version_info(); }
     else if (kind === 'guide') { titleEl.textContent = t.guide_title; bodyEl.textContent = t.guide_content; }
+    else if (kind === 'manual') { titleEl.textContent = t.manual_title || '📘 User Guide'; bodyEl.textContent = await pywebview.api.get_manual_info(); }
     else if (kind === 'security') { titleEl.textContent = t.sec_title; bodyEl.textContent = t.sec_content; }
     else if (kind === 'about') { titleEl.textContent = t.about_title; bodyEl.textContent = t.about_bio; }
     else if (kind === 'license') { titleEl.textContent = t.license_title; bodyEl.textContent = await pywebview.api.get_license_text(); }
@@ -4939,6 +4942,21 @@ class HermesAPI:
                 except Exception:
                     pass
         return load_ui_strings(self._lang).get("version_content", "")
+
+    def get_manual_info(self):
+        """v1.7.7: instrukcja obsługi (scenariusze) z guide/guide_<język>.txt."""
+        guide_dir = os.path.join(SCRIPT_DIR, "guide")
+        for fname in (f"guide_{self._lang}.txt", "guide_en.txt"):
+            fpath = os.path.join(guide_dir, fname)
+            if os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        txt = f.read().strip()
+                    if txt:
+                        return txt
+                except Exception:
+                    pass
+        return "guide/guide_en.txt — not found."
 
     def get_license_text(self):
         return load_license_text()

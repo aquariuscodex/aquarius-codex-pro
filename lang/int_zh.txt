@@ -415,3 +415,6 @@ tip_typo_body = 自定义字体（默认 Georgia）、正文字号（默认 11.5
 pill_img_cap = AI 图注
 tip_img_cap_title = 🖼️ AI Image Captioning（视觉模型自动配图注）
 tip_img_cap_body = 仅为原书既没有作者图注、画面本身也不含文字标签的插图自动生成简短说明（<figcaption>）。\n• 严格保留原书 1:1：若图片原本已有图注，将完全保留原文不改动。\n• 使用哪个引擎：🏠 仅本地 → 本地 Gemma (Vision) | ⚡ 混合模式 → 优先本地 Gemma（零费用），云端 Vision 备用 | ☁️ 仅云端 → 云端 Vision 模型（如 Gemini）。\n• ⚠️ 专业类书籍提示（如武术、解剖、技术图谱）：视觉模型会尽量中立描述画面，但可能无法准确识别具体招式或桩功名称——如果您希望 100% 保持原貌不添加任何 AI 说明，请关闭此开关。
+# === v1.7.7: Instrukcja obsługi (guide/guide_*.txt) ===
+menu_manual = 📘  使用手册（场景）
+manual_title = 📘 使用手册 — 使用场景

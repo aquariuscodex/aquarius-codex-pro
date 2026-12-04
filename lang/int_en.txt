@@ -422,3 +422,6 @@ tip_typo_body = Change font family (default Georgia), body text size (default 11
 pill_img_cap = AI Captions
 tip_img_cap_title = 🖼️ AI Image Captioning (Vision)
 tip_img_cap_body = Generates short captions (<figcaption>) ONLY for images that have NO original author caption and NO readable text on the image itself.\n• Strict 1:1 original: if the image already has a caption, the original caption is preserved untouched.\n• Which engine runs it: 🏠 Local → local Gemma (Vision) | ⚡ Hybrid → local Gemma first (free), cloud Vision fallback | ☁️ Cloud → cloud Vision model (e.g. Gemini).\n• ⚠️ Specialized books (e.g. martial arts, anatomy, technical charts): Vision models describe scenes neutrally, but may miss exact stance or technique names — turn OFF if you prefer 100% raw original images with zero AI notes.
+# === v1.7.7: Instrukcja obsługi (guide/guide_*.txt) ===
+menu_manual = 📘  User Guide (scenarios)
+manual_title = 📘 User Guide — usage scenarios

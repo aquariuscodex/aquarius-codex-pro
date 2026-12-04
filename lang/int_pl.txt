@@ -415,3 +415,6 @@ tip_typo_body = Zmień krój czcionki (domyślnie Georgia), rozmiar tekstu (domy
 pill_img_cap = Opisy zdjęć AI
 tip_img_cap_title = 🖼️ AI Image Captioning (automatyczne podpisy zdjęć)
 tip_img_cap_body = Tworzy krótkie opisy (<figcaption>) WYŁĄCZNIE pod ilustracjami, które w oryginale NIE mają podpisu ani napisów na samym obrazku.\n• Oryginał 1:1: jeśli autor podpisał zdjęcie, oryginalny podpis zostaje nietknięty.\n• Kto opisuje: 🏠 Lokalny → lokalna Gemma (Vision) | ⚡ Hybryda → najpierw lokalna Gemma (0 kosztów), zapasowo chmura Vision | ☁️ Chmura → model Vision w chmurze (np. Gemini).\n• ⚠️ Książki specjalistyczne (np. sztuki walki, anatomia, schematy): model Vision opisuje scenę neutralnie, ale może nie rozpoznać nazwy konkretnej pozycji lub techniki — jeśli wolisz 100% surowy oryginał bez żadnych dopisków AI, wyłącz tę opcję.
+# === v1.7.7: Instrukcja obsługi (guide/guide_*.txt) ===
+menu_manual = 📘  Instrukcja obsługi (scenariusze)
+manual_title = 📘 Instrukcja obsługi — scenariusze użycia

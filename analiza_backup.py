@@ -372,6 +372,39 @@ def check_language(html_plain: str, pdf_plain: str, target_lang: str = "pl") -> 
     return issues
 
 
+_CITATION_SIGNAL_RES = [
+    re.compile(r"\b(?:1[5-9]|20)\d{2}\b"),
+    re.compile(r"\b(?:Press|Publishing|Publications?|Publishers?|Ltd|Inc|Co\.|Company|University|Verlag|Uitgewers|Books|Editora|Edições|Review|Journal|Magazine)\b"),
+    re.compile(r"\b(?:op\.?\s?cit|Ibid|ibidem|Tamże|tamże|loc\.?\s?cit|vol\.|tom\.|s\.\s?\d|pp?\.\s?\d)", re.IGNORECASE),
+    re.compile(r"^\s*(?:\[\d{1,4}\]|\d{1,4}[.)]\s)"),
+    re.compile(r"(?:^|[\s,;(])(?:[A-Z]\.\s?){1,3}[A-Z][a-zà-ÿ'’-]+,"),
+    re.compile(r"https?://|www\.", re.IGNORECASE),
+]
+
+
+def _is_citation_text(txt: str) -> bool:
+    """v1.7.6: akapit bibliograficzny / przypis źródłowy — tytuły dzieł zostają w oryginale (to nie wyciek języka)."""
+    t = (txt or "").strip()
+    if len(t) < 12:
+        return False
+    hits = sum(1 for r in _CITATION_SIGNAL_RES if r.search(t))
+    return hits >= 2
+
+
+_FOOTNOTE_PARA_RE = re.compile(
+    r"^\s*(?:\[\d{1,3}\]|\d{1,3}\s+\S)[^\n]{0,400}$",
+)
+_FOOTNOTE_HINT_RE = re.compile(r"\b(?:not[aey]|przyp|autor|author|N\.\s?[TA]\.|Ibid|Tamże|patrz|zob\.|cf\.)", re.IGNORECASE)
+_DATELINE_RE = re.compile(
+    r"^[A-ZĄĆĘŁŃÓŚŹŻ][\wÀ-ÿąćęłńóśźż .\-]{2,45},\s*\d{1,2}\s+[\wąćęłńóśźż]+\s+\d{4}\s*(?:r\.)?\.?$"
+)
+
+
+def _is_footnote_para(txt: str) -> bool:
+    t = (txt or "").strip()
+    return bool(_FOOTNOTE_PARA_RE.match(t)) and len(t) <= 400 and bool(_FOOTNOTE_HINT_RE.search(t))
+
+
 def check_language_by_paragraphs(
     soup: BeautifulSoup,
     html_plain: str,
@@ -382,7 +415,11 @@ def check_language_by_paragraphs(
     issues = check_language(html_plain, pdf_plain, target_lang=target_lang)
     pdf_src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", (pdf_plain or "").lower()))
 
-    p_texts = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    all_p = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    # v1.7.6: akapity bibliograficzne / przypisy źródłowe nie są wyciekiem języka (tytuły dzieł zostają w oryginale)
+    p_texts = [t for t in all_p if not _is_citation_text(t)]
+    if all_p and len(p_texts) <= len(all_p) * 0.5:
+        issues = []  # paczka to głównie bibliografia/przypisy — ogólna miara zbieżności z PDF nie ma tu sensu
     if not p_texts:
         return issues
 
@@ -452,9 +489,24 @@ def detect_duplicate_blocks(
             stems = {w[:5] for w in norm.split() if len(w) >= 4}
             blocks.append((norm, stems, is_hdr, raw))
 
+    def _series_variant(a: str, b: str) -> bool:
+        """v1.7.5: nagłówki z tej samej serii różnią się słowem-wyróżnikiem (numer, liczebnik, inna nazwa) — to nie dubel."""
+        wa, wb = a.split(), b.split()
+        da = [w for w in wa if w not in wb]
+        db = [w for w in wb if w not in wa]
+        if not da or not db:
+            return False
+        for x in da:
+            for y in db:
+                if difflib.SequenceMatcher(None, x, y).ratio() >= 0.75:
+                    return False
+        return True
+
     dup_headings = 0
     for i in range(len(heading_norms)):
         for j in range(i + 1, min(len(heading_norms), i + 6)):
+            if _series_variant(heading_norms[i][0], heading_norms[j][0]):
+                continue
             if heading_match_score(heading_norms[i][0], heading_norms[j][0]) >= 0.80:
                 dup_headings += 1
                 if snippets_out is not None:
@@ -542,11 +594,43 @@ def count_duplicate_paragraphs(soup: BeautifulSoup) -> int:
     return dup_paras
 
 
+PHOTO_CAPTION_START_RE = re.compile(
+    r"^(?:Si-?Fu|Sifu|Mistrz|Master|Arcymistrz|Grandmaster|Rys\.|Fig\.|Diagram|Meridian|Punkty|Trening|[1-9]\))",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_photo_caption_el(tag, txt: str) -> bool:
+    """v1.7.5: krótki podpis pod zdjęciem (< 120 zn.) — przy <figure>/<img> albo z typowym prefiksem podpisu."""
+    if not txt or len(txt) >= 120:
+        return False
+    if PHOTO_CAPTION_START_RE.match(txt):
+        return True
+    try:
+        if tag.find_parent(["figure", "figcaption"]) is not None:
+            return True
+        for sib in (tag.find_previous_sibling(), tag.find_next_sibling()):
+            if sib is None or not hasattr(sib, "name"):
+                continue
+            if sib.name in ("figure", "img") or (hasattr(sib, "find") and sib.find("img") is not None):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def check_sentence_continuity(
     soup: BeautifulSoup,
+    pairs_out: list | None = None,
     snippets_out: list[dict] | None = None,
 ) -> tuple[int, int]:
     elems = [t for t in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]) if t.get_text(" ", strip=True)]
+    # v1.7.5: stopka strony („Copyright / Prawa autorskie … 2000”) przerywa zdanie w surowej paczce —
+    # pomijamy ją i sprawdzamy ciągłość z następnym prawdziwym akapitem.
+    elems = [
+        t for t in elems
+        if not (len(t.get_text(" ", strip=True)) <= 105 and COPYRIGHT_LINE_RE.search(t.get_text(" ", strip=True)))
+    ]
     if len(elems) < 2:
         return 0, 0
 
@@ -560,7 +644,18 @@ def check_sentence_continuity(
             continue
         cur_txt = cur_tag.get_text(" ", strip=True)
         prev_txt = prev_tag.get_text(" ", strip=True)
-        if len(cur_txt) < 25:
+        if len(cur_txt) < 25 and not _DATELINE_RE.match(cur_txt):
+            continue
+        # v1.7.6: przypis stojący między połówkami zdania, podpis z miejscem i datą, adres www / numer przypisu
+        if _is_footnote_para(cur_txt) or _is_footnote_para(prev_txt):
+            continue
+        if _DATELINE_RE.match(cur_txt):
+            continue
+        if re.search(r"(?:https?://\S+|www\.\S+|\b[\w-]+\.(?:org|com|net|pl|br|pt)(?:\.[a-z]{2})?)\s*$", prev_txt):
+            continue
+        prev_txt = re.sub(r'([.!?…"”»])\s*\d{1,3}\s*$', r"\1", prev_txt)
+        # v1.7.5: krótkie podpisy pod zdjęciami nie są urwanymi zdaniami ani przerwaniami OCR
+        if _is_photo_caption_el(cur_tag, cur_txt) or _is_photo_caption_el(prev_tag, prev_txt):
             continue
 
         starts_lower = bool(re.match(r"^[a-ząćęłńóśźż]{2,}", cur_txt))
@@ -569,6 +664,8 @@ def check_sentence_continuity(
             prev_ended_sentence = bool(re.search(r'[.!?…"”»]\s*$', prev_txt))
             if prev_is_heading or (prev_ended_sentence and len(prev_txt) >= 40):
                 orphaned_lower += 1
+                if pairs_out is not None:
+                    pairs_out.append({"kind": "lower", "prev": prev_txt[-120:], "cur": cur_txt[:120]})
                 if snippets_out is not None:
                     _add_snippet(
                         snippets_out, "warning", "continuity",
@@ -581,6 +678,8 @@ def check_sentence_continuity(
             if not ends_punct:
                 if re.match(r'^[A-ZĄĆĘŁŃÓŚŹŻ„"«—–\-]', cur_txt):
                     mid_truncated += 1
+                    if pairs_out is not None:
+                        pairs_out.append({"kind": "trunc", "prev": prev_txt[-120:], "cur": cur_txt[:120]})
                     if snippets_out is not None:
                         _add_snippet(
                             snippets_out, "warning", "continuity",
@@ -783,6 +882,107 @@ def _compile_glossary_rules(entries: list[dict]) -> tuple[list[tuple[re.Pattern,
     return human_rules, untr_rules
 
 
+def _term_stem(word: str) -> str:
+    w = (word or "").lower()
+    return w[: max(4, len(w) - 3)] if len(w) > 4 else w
+
+
+_TOC_WORD_RE = re.compile(r"[^\W\d_]+(?:[-‑][^\W\d_]+)*", flags=re.UNICODE)
+
+
+def check_toc_titles_vs_glossary(prog_data: dict | None, glossary_entries: list[dict]) -> list[dict]:
+    """
+    v1.7.5 (etap 2): kontrola tytułów spisu treści (toc_translated) względem 4-kolumnowego glosariusza.
+      a) 'missing_term'  — oryginalny tytuł zawiera pojęcie z glosariusza, a polski tytuł nie zawiera aktywnego
+                           tłumaczenia (kol. 3 > kol. 4 AI > kol. 2), z tolerancją na odmianę (rdzeń słowa);
+      b) 'old_term'      — polski tytuł zawiera stare tłumaczenie z kol. 2 mimo poprawki człowieka w kol. 3;
+      c) 'misspelling'   — słowo tytułu jest literówką słowa z glosariusza (np. „Manikina” zamiast „Manekina”).
+    """
+    out: list[dict] = []
+    if not prog_data or not isinstance(prog_data.get("toc_translated"), list) or not glossary_entries:
+        return out
+
+    terms: list[tuple[str, str, str, str]] = []  # (orig, active, old_tr, source)
+    for e in glossary_entries:
+        orig = (e.get("original") or "").strip()
+        tr = (e.get("translation") or "").strip()
+        he = (e.get("human_edit") or "").strip()
+        ae = (e.get("ai_edit") or "").strip()
+        active = he or ae or tr
+        if len(orig) < 3 or not active:
+            continue
+        src = "kol. 3" if he else ("kol. 4 AI" if ae else "kol. 2")
+        old_tr = tr if (he and tr and tr.lower() != he.lower()) else ""
+        terms.append((orig, active, old_tr, src))
+
+    vocab: dict[str, tuple[str, str]] = {}
+    for orig, active, _old, _src in terms:
+        for w in _TOC_WORD_RE.findall(active):
+            if len(w) >= 5:
+                vocab.setdefault(w.lower(), (active, orig))
+
+    seen: set[tuple[int, str, str]] = set()
+    for toc_idx, item in enumerate(prog_data["toc_translated"]):
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        tr_title = str(item[1] or "").strip()
+        orig_title = str(item[3] if len(item) > 3 else "").strip()
+        page = item[2] if len(item) > 2 else ""
+        if not tr_title:
+            continue
+        title_words = [w.lower() for w in _TOC_WORD_RE.findall(tr_title)]
+
+        def _has_word(word: str) -> bool:
+            st = _term_stem(word)
+            return any(tw.startswith(st) for tw in title_words)
+
+        for orig, active, old_tr, src in terms:
+            if orig_title and re.search(rf"(?<!\w){re.escape(orig)}(?!\w)", orig_title, flags=re.IGNORECASE):
+                sig_words = [w for w in _TOC_WORD_RE.findall(active) if len(w) >= 4] or _TOC_WORD_RE.findall(active)
+                if active.lower() not in tr_title.lower() and not all(_has_word(w) for w in sig_words):
+                    key = (toc_idx, "missing_term", orig.lower())
+                    if key not in seen:
+                        seen.add(key)
+                        out.append({
+                            "toc_idx": toc_idx, "page": page, "title": tr_title, "orig_title": orig_title,
+                            "kind": "missing_term", "term_orig": orig, "expected": active, "source": src, "found": "",
+                        })
+            if old_tr and len(old_tr) >= 3 and re.search(rf"(?<!\w){re.escape(old_tr)}(?!\w)", tr_title, flags=re.IGNORECASE):
+                key = (toc_idx, "old_term", old_tr.lower())
+                if key not in seen:
+                    seen.add(key)
+                    out.append({
+                        "toc_idx": toc_idx, "page": page, "title": tr_title, "orig_title": orig_title,
+                        "kind": "old_term", "term_orig": orig, "expected": active, "source": "kol. 3", "found": old_tr,
+                    })
+
+        for tw_raw in _TOC_WORD_RE.findall(tr_title):
+            tw = tw_raw.lower()
+            if len(tw) < 5 or tw in vocab:
+                continue
+            for vw, (active, orig) in vocab.items():
+                if tw[0] != vw[0] or tw.startswith(_term_stem(vw)) or vw.startswith(_term_stem(tw)):
+                    continue
+                cut = tw[: len(vw)]
+                if abs(len(cut) - len(vw)) > 1:
+                    continue
+                if difflib.SequenceMatcher(None, cut, vw).ratio() >= 0.80:
+                    key = (toc_idx, "misspelling", tw)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append({
+                            "toc_idx": toc_idx, "page": page, "title": tr_title, "orig_title": orig_title,
+                            "kind": "misspelling", "term_orig": orig, "expected": active, "source": "", "found": tw_raw,
+                        })
+                    break
+    misspelled = {(h["toc_idx"], h["term_orig"].lower()) for h in out if h["kind"] == "misspelling"}
+    out = [
+        h for h in out
+        if not (h["kind"] == "missing_term" and (h["toc_idx"], h["term_orig"].lower()) in misspelled)
+    ]
+    return out
+
+
 def check_chunk_glossary_compliance(
     soup: BeautifulSoup,
     human_rules: list[tuple[re.Pattern, str, str, str]],
@@ -798,7 +998,7 @@ def check_chunk_glossary_compliance(
         if tag.find_parent(id="glossary-appendix"):
             continue
         t = tag.get_text(" ", strip=True)
-        if t:
+        if t and not _is_citation_text(t):  # v1.7.6: tytuły dzieł w bibliografii zostają w oryginale
             texts.append(t)
     if not texts:
         return [], []
@@ -1101,6 +1301,252 @@ def _extract_pdf_outline_flat(pdf_path: str) -> list[tuple[str, int]]:
     return out
 
 
+# ============================================================
+# v1.7.5: RZECZYWISTY AUDYT WYRENDEROWANEGO PLIKU .PDF (pypdf)
+# ============================================================
+PDF_READER_BAR_RE = re.compile(r"(?:^|\s)A\s?[-+−](?=\s|$)")
+PDF_IMAGE_WORD_LINE_RE = re.compile(r"^\s*image(?:\s+image)*\s*$", flags=re.IGNORECASE)
+PDF_SINGLE_LETTER_RE = re.compile(r"^[^\W\d_]$")
+
+
+def _empty_pdf_audit() -> dict:
+    return {
+        "checked": False,
+        "pdf_path": "",
+        "source": "",
+        "pages": 0,
+        "cover_file_present": False,
+        "page1_images": None,
+        "page1_reader_bar": False,
+        "cover_issue": False,
+        "glossary_vertical_runs": 0,
+        "image_word_leaks": 0,
+        "bookmarks_total": 0,
+        "bookmarks_missing": False,
+        "bookmarks_blank_targets": 0,
+        "bookmarks_out_of_order": 0,
+        "error": "",
+    }
+
+
+def _find_backup_root_sibling_pdf_out(book_dir: str) -> str:
+    """Zwraca ścieżkę katalogu pdf_out/ leżącego obok najbliższego nadrzędnego backup/ (lub '' jeśli brak)."""
+    cur = os.path.abspath(book_dir)
+    for _ in range(6):
+        parent = os.path.dirname(cur)
+        if os.path.basename(cur).lower() == "backup":
+            cand = os.path.join(parent, "pdf_out")
+            return cand if os.path.isdir(cand) else ""
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return ""
+
+
+def locate_final_book_pdf(book_dir: str, final_html_file: str = "") -> tuple[str, str]:
+    """
+    Szuka gotowego PDF książki: najpierw w skanowanym folderze backupu, potem po tej samej nazwie w pdf_out/ obok backup/.
+    Zwraca (ścieżka, źródło: 'backup' | 'pdf_out' | '').
+    """
+    try:
+        local = [
+            os.path.join(book_dir, fn) for fn in os.listdir(book_dir)
+            if fn.lower().endswith(".pdf") and "_chunk_" not in fn.lower() and os.path.isfile(os.path.join(book_dir, fn))
+        ]
+    except OSError:
+        local = []
+    if local:
+        local.sort(key=lambda p: os.path.getsize(p), reverse=True)
+        return local[0], "backup"
+
+    out_dir = _find_backup_root_sibling_pdf_out(book_dir)
+    if not out_dir:
+        return "", ""
+    folder_name = os.path.basename(os.path.normpath(book_dir))
+    stems: list[str] = []
+    if final_html_file:
+        stems.append(os.path.splitext(os.path.basename(final_html_file))[0])
+    stems.append(folder_name)
+    for stem in stems:
+        for cand in (os.path.join(out_dir, f"{stem}.pdf"), os.path.join(out_dir, stem, f"{stem}.pdf")):
+            if os.path.isfile(cand):
+                return cand, "pdf_out"
+    sub = os.path.join(out_dir, folder_name)
+    if os.path.isdir(sub):
+        try:
+            subs = [
+                os.path.join(sub, fn) for fn in os.listdir(sub)
+                if fn.lower().endswith(".pdf") and "_chunk_" not in fn.lower()
+            ]
+        except OSError:
+            subs = []
+        if subs:
+            subs.sort(key=lambda p: os.path.getsize(p), reverse=True)
+            return subs[0], "pdf_out"
+    return "", ""
+
+
+def _pdf_page_image_count(page) -> int:
+    """Liczy obrazy (XObject /Image, także zagnieżdżone w /Form) na stronie PDF bez dekodowania pikseli."""
+    def _count(res, depth: int) -> int:
+        if res is None or depth > 3:
+            return 0
+        try:
+            res = res.get_object()
+            xobjs = res.get("/XObject")
+            if xobjs is None:
+                return 0
+            xobjs = xobjs.get_object()
+        except Exception:
+            return 0
+        cnt = 0
+        for key in list(xobjs.keys()):
+            try:
+                xo = xobjs[key].get_object()
+                sub = xo.get("/Subtype")
+                if sub == "/Image":
+                    cnt += 1
+                elif sub == "/Form":
+                    cnt += _count(xo.get("/Resources"), depth + 1)
+            except Exception:
+                continue
+        return cnt
+    try:
+        return _count(page.get("/Resources"), 0)
+    except Exception:
+        return 0
+
+
+def _pdf_page_text(page) -> str:
+    try:
+        return page.extract_text() or ""
+    except Exception:
+        return ""
+
+
+def audit_rendered_pdf(
+    pdf_path: str,
+    book_dir: str,
+    outline: list[tuple[str, int]],
+    expects_toc: bool,
+    issues: list[dict],
+) -> dict:
+    """
+    Audyt gotowego .pdf: 1) okładka / wyciek paska czytnika na str. 1, 2) pionowe łamanie liter w tabeli Glosariusza
+    (ostatnie 5 stron), 3) pozostałości napisu 'image', 4) zakładki Outline (obecność, puste strony docelowe, kolejność).
+    """
+    aud = _empty_pdf_audit()
+    aud["pdf_path"] = pdf_path
+    try:
+        reader = PdfReader(pdf_path)
+        pages = reader.pages
+        n_pages = len(pages)
+    except Exception as e:
+        aud["error"] = str(e)
+        _add_snippet(issues, "warning", "pdf_io", f"Nie można odczytać finalnego PDF: {e}", os.path.basename(pdf_path))
+        return aud
+    aud["checked"] = True
+    aud["pages"] = n_pages
+    if n_pages == 0:
+        return aud
+
+    texts: dict[int, str] = {}
+
+    def _txt(i: int) -> str:
+        if i not in texts:
+            texts[i] = _pdf_page_text(pages[i])
+        return texts[i]
+
+    # 1. Strona 1: okładka i wyciek paska UI czytnika (A- / A+)
+    try:
+        cover_present = any(
+            re.search(r"_cover\.[a-z0-9]{2,5}$", fn, flags=re.IGNORECASE)
+            for fn in os.listdir(book_dir)
+            if os.path.isfile(os.path.join(book_dir, fn))
+        )
+    except OSError:
+        cover_present = False
+    aud["cover_file_present"] = cover_present
+    p1_txt = _txt(0)
+    p1_imgs = _pdf_page_image_count(pages[0])
+    aud["page1_images"] = p1_imgs
+    aud["page1_reader_bar"] = bool(PDF_READER_BAR_RE.search(p1_txt))
+    if cover_present and (aud["page1_reader_bar"] or p1_imgs == 0):
+        aud["cover_issue"] = True
+        why = []
+        if aud["page1_reader_bar"]:
+            why.append("tekst paska czytnika A-/A+")
+        if p1_imgs == 0:
+            why.append("0 grafik na str. 1")
+        _add_snippet(
+            issues, "critical", "pdf_cover",
+            "PDF str. 1: wyciek paska czytnika / brak okładki na 1. stronie",
+            f"{', '.join(why)} | {_clip(p1_txt, 120)}",
+        )
+
+    # 2. Tabela Glosariusza: pionowe łamanie liter (≥ 5 kolejnych jednoliterowych wierszy) na ostatnich 5 stronach
+    for pi in range(max(0, n_pages - 5), n_pages):
+        lines_p = [ln.strip() for ln in _txt(pi).splitlines()]
+        lines_p = [ln for ln in lines_p if ln]
+        run: list[str] = []
+        for ln in lines_p + [""]:
+            if PDF_SINGLE_LETTER_RE.match(ln):
+                run.append(ln)
+                continue
+            if len(run) >= 5:
+                aud["glossary_vertical_runs"] += 1
+                _add_snippet(
+                    issues, "critical", "pdf_gloss_layout",
+                    f"PDF str. {pi + 1}: błąd układu tabeli Glosariusza (pionowe łamanie liter, {len(run)} wierszy)",
+                    "\\n".join(run[:14]),
+                )
+            run = []
+
+    # 3. Pozostałości napisu 'image' / 'image image' w tekście stron
+    first_img_hit = ""
+    for pi in range(n_pages):
+        for ln in _txt(pi).splitlines():
+            if PDF_IMAGE_WORD_LINE_RE.match(ln):
+                aud["image_word_leaks"] += 1
+                if not first_img_hit:
+                    first_img_hit = f"str. {pi + 1}: „{ln.strip()}”"
+    if aud["image_word_leaks"]:
+        _add_snippet(
+            issues, "warning", "pdf_image_word",
+            f"Pozostałe napisy 'image' w wyrenderowanym PDF ({aud['image_word_leaks']}x)",
+            first_img_hit,
+        )
+
+    # 4. Zakładki PDF (Outline): obecność, puste strony docelowe, kolejność stron
+    aud["bookmarks_total"] = len(outline)
+    if expects_toc and not outline:
+        aud["bookmarks_missing"] = True
+        _add_snippet(
+            issues, "critical", "pdf_toc_missing",
+            "Finalny PDF nie ma wbudowanych zakładek (Outline), choć książka ma spis treści",
+            os.path.basename(pdf_path),
+        )
+    prev_pg = 0
+    blank_seen: set[int] = set()
+    for b_title, b_pg in outline:
+        if prev_pg > 0 and b_pg < prev_pg:
+            aud["bookmarks_out_of_order"] += 1
+        else:
+            prev_pg = b_pg
+        pi = b_pg - 1
+        if 0 <= pi < n_pages and pi not in blank_seen:
+            body = re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", _txt(pi))
+            if len(body) < 3 and _pdf_page_image_count(pages[pi]) == 0:
+                blank_seen.add(pi)
+                aud["bookmarks_blank_targets"] += 1
+                _add_snippet(
+                    issues, "warning", "pdf_toc_blank",
+                    "Zakładka PDF prowadzi na pustą stronę",
+                    f"„{b_title}” → str. {b_pg}",
+                )
+    return aud
+
+
 def audit_final_book_files(
     book_dir: str,
     running_headers: set[str],
@@ -1133,6 +1579,7 @@ def audit_final_book_files(
         "toc_out_of_order": 0,
         "pdf_bookmarks_total": 0,
         "pdf_bookmarks_out_of_order": 0,
+        "pdf_audit": _empty_pdf_audit(),
         "duplicate_toc_blocks": 0,
         "running_header_leaks": 0,
         "json_leak_final": False,
@@ -1380,12 +1827,23 @@ def audit_final_book_files(
 
             img_stats["ocr_noise_near_img"] = detect_photo_ocr_noise(soup_fin, snippets_out=issues)
 
-    # 7. Audyt zakładek w finalnym pliku PDF (monotoniczność numerów stron)
+    # 7. Audyt finalnego pliku PDF (backup/ → fallback pdf_out/ obok backup/): okładka, Glosariusz, 'image', zakładki
+    fpdf_src = "backup" if final_pdfs else ""
+    if not final_pdfs:
+        alt_pdf, alt_src = locate_final_book_pdf(book_dir, res.get("final_html_file") or "")
+        if alt_pdf:
+            final_pdfs = [alt_pdf]
+            fpdf_src = alt_src
     if final_pdfs:
         fpdf_path = final_pdfs[0]
         res["has_final_pdf"] = True
         res["final_pdf_file"] = os.path.basename(fpdf_path)
         outline = _extract_pdf_outline_flat(fpdf_path)
+        expects_toc = bool(res.get("toc_total_links")) or bool(
+            prog_data and isinstance(prog_data.get("toc_translated"), list) and prog_data["toc_translated"]
+        )
+        res["pdf_audit"] = audit_rendered_pdf(fpdf_path, book_dir, outline, expects_toc, issues)
+        res["pdf_audit"]["source"] = fpdf_src
         res["pdf_bookmarks_total"] = len(outline)
         prev_pg = 0
         prev_t = ""
@@ -1575,6 +2033,8 @@ def compute_book_quality_score(
     final_audit: dict,
     glossary_human_violations: int,
     sqlite_outdated_count: int,
+    glossary_untranslated_violations: int = 0,
+    toc_glossary_mismatches: int = 0,
 ) -> tuple[int, str, dict]:
     """Oblicza czytelną ocenę jakości 0–100 z podziałem na 4 filary."""
     if total_chunks <= 0:
@@ -1606,6 +2066,17 @@ def compute_book_quality_score(
             pen_final += min(4.0, final_audit["running_header_leaks"] * 0.5)
     if final_audit.get("pdf_bookmarks_out_of_order", 0) > 0:
         pen_final += min(8.0, final_audit["pdf_bookmarks_out_of_order"] * 3.0)
+    # v1.7.5: rzeczywisty audyt wyrenderowanego PDF
+    pdf_aud = final_audit.get("pdf_audit") or {}
+    if pdf_aud.get("checked"):
+        if pdf_aud.get("cover_issue"):
+            pen_final += 6.0
+        if pdf_aud.get("glossary_vertical_runs", 0) > 0:
+            pen_final += 4.0
+        if pdf_aud.get("bookmarks_missing"):
+            pen_final += 4.0
+        if pdf_aud.get("bookmarks_blank_targets", 0) > 0:
+            pen_final += min(4.0, pdf_aud["bookmarks_blank_targets"] * 1.0)
     pen_final = round(min(25.0, pen_final), 1)
 
     # 3. Grafiki i podpisy AI — max kara 10 pkt
@@ -1616,10 +2087,19 @@ def compute_book_quality_score(
     pen_img += imgs.get("debug_captions", 0) * 1.0
     pen_img += imgs.get("caption_collisions", 0) * 2.0
     pen_img += imgs.get("ocr_noise_near_img", 0) * 0.6
+    pen_img += min(3.0, ((final_audit.get("pdf_audit") or {}).get("image_word_leaks", 0) or 0) * 0.5)
     pen_img = round(min(10.0, pen_img), 1)
 
     # 4. Glosariusz i SQLite — max kara 10 pkt
-    pen_gloss = round(min(10.0, glossary_human_violations * 1.5 + sqlite_outdated_count * 0.5), 1)
+    # v1.7.5: dynamiczny glosariusz AI dopisuje pojęcia w locie i naturalnie zmienia hash SQLite —
+    # gdy faktycznych błędów terminologii (stare terminy kol. 2 + nieprzetłumaczone) jest 0,
+    # licznik nieaktualnych paczek SQLite jest wyłącznie informacją w raporcie (bez kary).
+    real_term_errors = int(glossary_human_violations or 0) + int(glossary_untranslated_violations or 0)
+    # v1.7.6: historia SQLite karze najwyżej -2 (sam hash zmienia się w locie); błędy terminów karane osobno
+    sqlite_pen = min(2.0, sqlite_outdated_count * 0.5) if real_term_errors > 0 else 0.0
+    untr_pen = min(4.0, max(0, int(glossary_untranslated_violations or 0)) * 0.3)
+    toc_gl_pen = min(3.0, max(0, int(toc_glossary_mismatches or 0)) * 0.5)
+    pen_gloss = round(min(10.0, glossary_human_violations * 1.5 + untr_pen + sqlite_pen + toc_gl_pen), 1)
 
     score = int(round(max(0.0, min(100.0, 100.0 - pen_chunks - pen_final - pen_img - pen_gloss))))
     if score >= 95:
@@ -1840,6 +2320,7 @@ def analyze_book_dir(
     book_dir: str,
     reset_bad: bool = False,
     progress_cb=None,
+    reset_truncated: bool = False,
 ) -> dict:
     """Przeprowadza pełną diagnostykę jednego folderu książki (paczki + plik końcowy + grafiki + glosariusz + SQLite + Score 0–100)."""
     book_dir = os.path.abspath(book_dir)
@@ -1864,6 +2345,7 @@ def analyze_book_dir(
         "final_pdf_file": "", "toc_total_links": 0, "toc_dead_links": 0,
         "toc_heading_targets": 0, "toc_p_targets": 0, "toc_fallback_targets": 0,
         "toc_out_of_order": 0, "pdf_bookmarks_total": 0, "pdf_bookmarks_out_of_order": 0,
+        "pdf_audit": _empty_pdf_audit(),
         "duplicate_toc_blocks": 0, "running_header_leaks": 0, "json_leak_final": False,
         "think_leak_final": 0,
         "images": {
@@ -1889,6 +2371,7 @@ def analyze_book_dir(
             "warning_count": 0,
             "ok_count": 0,
             "critical_chunks": [],
+            "truncated_chunks": [],
             "warning_chunks": [],
             "status": "empty",
             "score": 0,
@@ -1942,6 +2425,10 @@ def analyze_book_dir(
     total_gloss_human_viol = 0
     total_gloss_untr_viol = 0
     gloss_violated_chunks: list[int] = []
+    toc_syn_msgs_by_chunk: dict[int, list[str]] = {}
+    final_fix_data: dict[int, dict] = {}
+    toc_unf_msgs_by_chunk: dict[int, list[str]] = {}
+    line_idx_by_chunk: dict[int, int] = {}
 
     lines.append(f"{'Paczka':<8} | {'HTML zn.':>8} | {'PDF zn.':>8} | {'Stosunek':>8} | {'Status / Wykryte problemy'}")
     lines.append("-" * 88)
@@ -2028,18 +2515,23 @@ def analyze_book_dir(
 
         # 2. Brakujące i nieformatowane nagłówki rozdziałów z TOC
         is_low_vol = (ratio is not None and ratio < 0.88)
+        # v1.7.5: paczka o pełnej objętości (≥ 90%) — brakujące/synonimiczne tytuły TOC to nie ucięty rozdział
+        is_full_vol = (ratio is not None and ratio >= 0.90)
         if idx in missing_toc_map:
-            if is_low_vol or len(missing_toc_map[idx]) >= 2:
+            if (is_low_vol or len(missing_toc_map[idx]) >= 2) and not is_full_vol:
                 msg_m = "BRAK ROZDZIAŁU Z TOC: " + ", ".join(missing_toc_map[idx])
                 crit_flags.append(msg_m)
                 _add_snippet(snippets, "critical", "toc_missing", msg_m, html_plain[:200])
             else:
                 msg_w = "niezgodny tytuł z TOC (możliwy synonim): " + ", ".join(missing_toc_map[idx])
                 warn_flags.append(msg_w)
+                toc_syn_msgs_by_chunk.setdefault(idx, []).append(msg_w)
                 _add_snippet(snippets, "warning", "toc_missing", msg_w, html_plain[:180])
         if idx in unformatted_toc_map:
             titles_only = [t for t, _ in unformatted_toc_map[idx]]
-            warn_flags.append("nieformatowany tytuł (<p> zamiast <h2>): " + ", ".join(titles_only))
+            msg_unf = "nieformatowany tytuł (<p> zamiast <h2>): " + ", ".join(titles_only)
+            warn_flags.append(msg_unf)
+            toc_unf_msgs_by_chunk.setdefault(idx, []).append(msg_unf)
             for t_lbl, raw_p_ex in unformatted_toc_map[idx]:
                 _add_snippet(snippets, "warning", "toc_unformatted", f"Tytuł w <p> zamiast <h2>: {t_lbl}", raw_p_ex)
 
@@ -2065,16 +2557,33 @@ def analyze_book_dir(
             crit_flags.append(f"DUBLE WIELOAKAPITOWE ({dup_cnt} akap., blok {max_dup_blk})")
         elif dup_cnt > 0:
             warn_flags.append(f"zdublowane akapity: {dup_cnt}" + (f" (blok {max_dup_blk})" if max_dup_blk >= 2 else ""))
-        if dup_hdrs > 0:
+        if dup_hdrs > 0 and idx == 1:
+            # v1.7.6: tytuł książki / serii powtarza się na stronach tytułowych — informacja, nie błąd
+            snippets[:] = [sn for sn in snippets if sn.get("category") != "dup_heading"]
+        elif dup_hdrs > 0:
             warn_flags.append(f"zdublowany nagłówek rozdziału: {dup_hdrs}")
 
         # 5. Ciągłość zdań wewnątrz paczki
-        orph_lower, mid_trunc = check_sentence_continuity(soup, snippets_out=snippets)
+        cont_pairs: list[dict] = []
+        orph_lower, mid_trunc = check_sentence_continuity(soup, pairs_out=cont_pairs, snippets_out=snippets)
         total_cont = orph_lower + mid_trunc
         if (total_cont >= 2 and is_low_vol) or total_cont >= 5:
-            crit_flags.append(f"URWANY TEKST / BRAK CIĄGŁOŚCI (mała litera: {orph_lower}, urwane: {mid_trunc})")
+            cont_msg = f"URWANY TEKST / BRAK CIĄGŁOŚCI (mała litera: {orph_lower}, urwane: {mid_trunc})"
+            crit_flags.append(cont_msg)
         elif total_cont >= 1:
-            warn_flags.append(f"drobne przerwania akapitów / OCR (mała lit.: {orph_lower}, urwane: {mid_trunc})")
+            cont_msg = f"drobne przerwania akapitów / OCR (mała lit.: {orph_lower}, urwane: {mid_trunc})"
+            warn_flags.append(cont_msg)
+        else:
+            cont_msg = ""
+        if cont_msg:
+            final_fix_data[idx] = {"cont_msg": cont_msg, "pairs": cont_pairs}
+        dup_msg_now = next((m for m in warn_flags + crit_flags if m.startswith("zdublowane akapity") or m.startswith("DUBLE WIELOAKAPITOWE")), "")
+        if dup_msg_now:
+            final_fix_data.setdefault(idx, {})
+            final_fix_data[idx]["dup_msg"] = dup_msg_now
+            final_fix_data[idx]["dup_texts"] = [
+                sn.get("excerpt", "") for sn in snippets if sn.get("category") == "duplicate"
+            ]
 
         # 6. Artefakty HTML, OCR LaTeX, zbita poezja, śmieci OCR ze zdjęć, etykiety i dialogi-listy
         art_html_hits = list(ARTIFACT_HTML_RE.finditer(raw_html))
@@ -2154,6 +2663,7 @@ def analyze_book_dir(
             ratio_str = f"{ratio * 100:6.1f}%" if ratio is not None else "    n/d"
             p_str = str(p_len) if p_len else "n/d"
             all_msgs = [f"❌ {m}" for m in crit_flags] + [f"⚠️ {m}" for m in warn_flags]
+            line_idx_by_chunk[idx] = len(lines)
             lines.append(f"#{idx:<7} | {h_len:>8} | {p_str:>8} | {ratio_str:>8} | " + " ; ".join(all_msgs))
 
         rows.append({
@@ -2183,6 +2693,147 @@ def analyze_book_dir(
         prog_data=prog_data,
     )
 
+    # v1.7.5: problemy TOC w SUROWYCH paczkach, które finalny HTML już naprawił, są tylko informacją (ℹ️), bez kary:
+    #   - synonimy / brakujące tytuły TOC   → gdy finalny HTML ma 0 martwych linków TOC,
+    #   - tytuł w <p> zamiast <h2>          → gdy finalny HTML ma 0 zakładek prowadzących do <p>.
+    fin_toc_ok = bool(final_audit.get("has_final_html")) and final_audit.get("toc_total_links", 0) > 0
+    info_rules: list[tuple[dict[int, list[str]], str, bool]] = [
+        (toc_syn_msgs_by_chunk, "toc_missing", fin_toc_ok and final_audit.get("toc_dead_links", 0) == 0),
+        (toc_unf_msgs_by_chunk, "toc_unformatted", fin_toc_ok and final_audit.get("toc_p_targets", 0) == 0),
+    ]
+    toc_syn_info_chunks: list[int] = []
+    toc_unf_info_chunks: list[int] = []
+    for row in rows:
+        r_idx = row["idx"]
+        moved: list[str] = []
+        for msg_map, cat, active in info_rules:
+            if not active:
+                continue
+            msgs_r = msg_map.get(r_idx) or []
+            if not msgs_r:
+                continue
+            row["warn_flags"] = [m for m in row["warn_flags"] if m not in msgs_r]
+            row["snippets"] = [
+                sn for sn in row["snippets"]
+                if not (sn.get("category") == cat and sn.get("severity") == "warning")
+            ]
+            moved.extend(msgs_r)
+            (toc_syn_info_chunks if cat == "toc_missing" else toc_unf_info_chunks).append(r_idx)
+        if not moved:
+            continue
+        row["info_flags"] = list(row.get("info_flags") or []) + moved
+        if row["status"] == "warning" and not row["warn_flags"]:
+            row["status"] = "ok"
+            if r_idx in warning_chunks:
+                warning_chunks.remove(r_idx)
+            ok_count += 1
+        if r_idx in line_idx_by_chunk:
+            ratio_v = row.get("ratio")
+            ratio_str = f"{ratio_v:6.1f}%" if ratio_v is not None else "    n/d"
+            p_str = str(row["pdf_len"]) if row["pdf_len"] else "n/d"
+            msgs = (
+                [f"❌ {m}" for m in row["crit_flags"]]
+                + [f"⚠️ {m}" for m in row["warn_flags"]]
+                + [f"ℹ️ {m}" for m in row["info_flags"]]
+            )
+            lines[line_idx_by_chunk[r_idx]] = (
+                f"#{r_idx:<7} | {row['html_len']:>8} | {p_str:>8} | {ratio_str:>8} | " + " ; ".join(msgs)
+            )
+
+    # v1.7.6: przerwania zdań i duble z surowych paczek, które składanie (--rebuild) naprawiło w finalnym HTML,
+    # są tylko informacją (ℹ️) — paczki w backup/ się nie zmieniają, ale gotowa książka jest poprawna.
+    fixed_in_final: dict[int, list[str]] = {}
+    fin_name = final_audit.get("final_html_file") or ""
+    fin_path = os.path.join(book_dir, fin_name) if fin_name else ""
+    if final_fix_data and fin_path and os.path.isfile(fin_path):
+        try:
+            with open(fin_path, "r", encoding="utf-8", errors="replace") as fh_fix:
+                fin_soup_fix = BeautifulSoup(fh_fix.read(), "html.parser")
+
+            def _nf(t: str) -> str:
+                t = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", t or "")
+                return re.sub(r"\s+", " ", t).strip().lower().rstrip("…").strip()
+
+            fin_ps = [_nf(x.get_text(" ", strip=True)) for x in fin_soup_fix.find_all(["p", "li"])]
+            fin_ps = [x for x in fin_ps if x]
+            fin_all = "\n".join(fin_ps)
+
+            def _pair_still_broken(pr: dict) -> bool:
+                tail = _nf(pr["prev"])[-45:]
+                head = _nf(pr["cur"])[:35]
+                if not tail or tail not in fin_all:
+                    return True  # nie da się potwierdzić naprawy — zostaje ostrzeżenie
+                for i_f, ptxt in enumerate(fin_ps[:-1]):
+                    if ptxt.endswith(tail) and fin_ps[i_f + 1].startswith(head):
+                        return True
+                return False
+
+            for row in rows:
+                r_idx = row["idx"]
+                fd = final_fix_data.get(r_idx)
+                if not fd:
+                    continue
+                notes: list[str] = []
+                if fd.get("cont_msg") and fd.get("pairs"):
+                    left = [pr for pr in fd["pairs"] if _pair_still_broken(pr)]
+                    n_fixed = len(fd["pairs"]) - len(left)
+                    if n_fixed > 0:
+                        old_m = fd["cont_msg"]
+                        row["warn_flags"] = [m for m in row["warn_flags"] if m != old_m]
+                        row["crit_flags"] = [m for m in row["crit_flags"] if m != old_m]
+                        fixed_tails = [_nf(pr["prev"])[-40:] for pr in fd["pairs"] if pr not in left]
+                        row["snippets"] = [
+                            sn for sn in row["snippets"]
+                            if not (sn.get("category") == "continuity" and any(ft and ft in _nf(sn.get("excerpt", "")) for ft in fixed_tails))
+                        ]
+                        if left:
+                            lo = sum(1 for pr in left if pr["kind"] == "lower")
+                            tr = len(left) - lo
+                            row["warn_flags"].append(f"drobne przerwania akapitów / OCR (mała lit.: {lo}, urwane: {tr})")
+                        notes.append(f"przerwania zdań naprawione w pliku końcowym: {n_fixed}")
+                if fd.get("dup_msg") and fd.get("dup_texts"):
+                    dup_ok = all(fin_all.count(_nf(t)[:110]) <= 1 for t in fd["dup_texts"] if _nf(t)[:110])
+                    if dup_ok:
+                        row["warn_flags"] = [m for m in row["warn_flags"] if m != fd["dup_msg"]]
+                        row["crit_flags"] = [m for m in row["crit_flags"] if m != fd["dup_msg"]]
+                        row["snippets"] = [sn for sn in row["snippets"] if sn.get("category") != "duplicate"]
+                        notes.append("duble usunięte w pliku końcowym")
+                if not notes:
+                    continue
+                fixed_in_final[r_idx] = notes
+                row["info_flags"] = list(row.get("info_flags") or []) + notes
+                if row["status"] == "critical" and not row["crit_flags"]:
+                    row["status"] = "warning" if row["warn_flags"] else "ok"
+                    if r_idx in critical_chunks:
+                        critical_chunks.remove(r_idx)
+                    if row["status"] == "warning":
+                        warning_chunks.append(r_idx)
+                    else:
+                        ok_count += 1
+                elif row["status"] == "warning" and not row["warn_flags"]:
+                    row["status"] = "ok"
+                    if r_idx in warning_chunks:
+                        warning_chunks.remove(r_idx)
+                    ok_count += 1
+                if r_idx in line_idx_by_chunk:
+                    ratio_v = row.get("ratio")
+                    ratio_str = f"{ratio_v:6.1f}%" if ratio_v is not None else "    n/d"
+                    p_str = str(row["pdf_len"]) if row["pdf_len"] else "n/d"
+                    msgs = (
+                        [f"❌ {m}" for m in row["crit_flags"]]
+                        + [f"⚠️ {m}" for m in row["warn_flags"]]
+                        + [f"ℹ️ {m}" for m in row["info_flags"]]
+                    )
+                    lines[line_idx_by_chunk[r_idx]] = (
+                        f"#{r_idx:<7} | {row['html_len']:>8} | {p_str:>8} | {ratio_str:>8} | " + " ; ".join(msgs)
+                    )
+            warning_chunks.sort()
+        except Exception as e_fix:
+            lines.append(f"⚠️ Weryfikacja napraw w pliku końcowym nieudana: {e_fix}")
+
+    # v1.7.5 (etap 2): tytuły spisu treści vs glosariusz
+    toc_gloss_hits = check_toc_titles_vs_glossary(prog_data, glossary_entries)
+
     score, grade, score_breakdown = compute_book_quality_score(
         total_chunks=total_chunks,
         critical_count=len(critical_chunks),
@@ -2190,6 +2841,8 @@ def analyze_book_dir(
         final_audit=final_audit,
         glossary_human_violations=total_gloss_human_viol,
         sqlite_outdated_count=len(sqlite_audit.get("outdated_chunks") or []),
+        glossary_untranslated_violations=total_gloss_untr_viol,
+        toc_glossary_mismatches=len(toc_gloss_hits),
     )
 
     # Podsumowanie tekstowe do raportu
@@ -2233,6 +2886,23 @@ def analyze_book_dir(
             f"📕 Finalny PDF ({final_audit['final_pdf_file']}): zakładki Outline={final_audit['pdf_bookmarks_total']}, "
             f"poza kolejnością={final_audit['pdf_bookmarks_out_of_order']}"
         )
+        pa = final_audit.get("pdf_audit") or {}
+        if pa.get("checked"):
+            src_lbl = " [z pdf_out/]" if pa.get("source") == "pdf_out" else ""
+            p1_lbl = (
+                "❌ wyciek paska / brak okładki" if pa.get("cover_issue")
+                else ("OK" if pa.get("cover_file_present") else "n/d (brak pliku *_cover.*)")
+            )
+            lines.append(
+                f"🔎 Audyt PDF{src_lbl}: stron={pa['pages']} | str. 1: {p1_lbl} (grafik={pa.get('page1_images')}, "
+                f"pasek A-/A+={'TAK' if pa.get('page1_reader_bar') else 'NIE'}) | "
+                f"Glosariusz pionowe litery={pa['glossary_vertical_runs']} | napisy 'image'={pa['image_word_leaks']} | "
+                f"zakładki: {pa['bookmarks_total']}"
+                + (" (❌ BRAK)" if pa.get("bookmarks_missing") else "")
+                + f", na puste strony={pa['bookmarks_blank_targets']}, cofnięte={pa['bookmarks_out_of_order']}"
+            )
+        elif pa.get("error"):
+            lines.append(f"⚠️ Audyt PDF nieudany: {pa['error']}")
 
     if glossary_entries:
         h_cnt = sum(1 for e in glossary_entries if e.get("human_edit"))
@@ -2245,23 +2915,104 @@ def analyze_book_dir(
         m_str = ", ".join(f"{k} ({v})" for k, v in list(sqlite_audit["models_used"].items())[:4]) or "brak"
         lines.append(
             f"🗄️ Historia SQLite ({sqlite_audit['tracked_chunks']} paczek): nieaktualnych={len(sqlite_audit['outdated_chunks'])} | modele: {m_str}"
+            + (
+                " | ℹ️ tylko informacyjnie (0 błędów terminologii — glosariusz AI zmienia hash w locie)"
+                if sqlite_audit["outdated_chunks"] and (total_gloss_human_viol + total_gloss_untr_viol) == 0
+                else ""
+            )
         )
 
     if pending_pdf_chunks:
         lines.append(f"🔧 Paczki czekające na dogranie (zresetowane / brak HTML): {len(pending_pdf_chunks)} -> {pending_pdf_chunks}")
+    if toc_gloss_hits:
+        kind_lbl = {"missing_term": "brak terminu", "old_term": "stary termin kol. 2", "misspelling": "literówka terminu"}
+        lines.append(f"🔤 Spis treści vs glosariusz: {len(toc_gloss_hits)} niezgodności")
+        for h in toc_gloss_hits:
+            if h["kind"] == "misspelling":
+                detail = f"„{h['found']}” ≈ „{h['expected']}” ({h['term_orig']})"
+            elif h["kind"] == "old_term":
+                detail = f"„{h['found']}” → oczekiwano „{h['expected']}” ({h['term_orig']}, kol. 3)"
+            else:
+                detail = f"„{h['term_orig']}” → oczekiwano „{h['expected']}” ({h['source']})"
+            lines.append(f"   ⚠️ str. {h['page']}: „{h['title']}” — {kind_lbl.get(h['kind'], h['kind'])}: {detail}")
+    elif glossary_entries and prog_data and prog_data.get("toc_translated"):
+        lines.append("🔤 Spis treści vs glosariusz: 0 niezgodności")
+    if fixed_in_final:
+        lines.append(
+            f"ℹ️ Naprawione przy składaniu (finalny HTML) — bez kary: {len(fixed_in_final)} paczek -> {sorted(fixed_in_final)}"
+        )
+    if toc_syn_info_chunks:
+        lines.append(
+            f"ℹ️ Synonimy tytułów TOC w surowych paczkach bez kary (finalny HTML: 0 martwych linków): "
+            f"{len(toc_syn_info_chunks)} -> {toc_syn_info_chunks}"
+        )
+    if toc_unf_info_chunks:
+        lines.append(
+            f"ℹ️ Tytuły <p> zamiast <h2> w surowych paczkach bez kary (finalny HTML: <p>=0): "
+            f"{len(toc_unf_info_chunks)} -> {toc_unf_info_chunks}"
+        )
     if skipped_absent_toc:
         lines.append(f"ℹ️ Pominięto kontrolę {skipped_absent_toc} rozdziałów TOC należących do brakujących/zresetowanych paczek.")
     lines.append(f"❌ Krytyczne (ucięte / język / brak TOC / duże duble): {len(critical_chunks)} -> {critical_chunks}")
     lines.append(f"⚠️ Ostrzeżenia (drobne duble / nagłówki <p> / artefakty / glosariusz): {len(warning_chunks)} -> {warning_chunks}")
 
+    # v1.7.6: paczki z urwanym tekstem, którego składanie NIE naprawiło (do ponownego tłumaczenia)
+    truncated_chunks = sorted(
+        r["idx"] for r in rows
+        if any(m.startswith("drobne przerwania akapitów") or m.startswith("URWANY TEKST") for m in r["warn_flags"] + r["crit_flags"])
+    )
+    if truncated_chunks:
+        lines.append(
+            f"✂️ Urwany tekst (do ponownego tłumaczenia, --reset-truncated): {len(truncated_chunks)} -> {truncated_chunks}"
+        )
+
     reset_info = None
+    to_reset: list[int] = []
+    reset_lbl: list[str] = []
     if reset_bad and critical_chunks:
-        reset_info = reset_chunks_in_book_dir(book_dir, critical_chunks)
+        to_reset.extend(critical_chunks)
+        reset_lbl.append("--reset-bad")
+    if reset_truncated and truncated_chunks:
+        to_reset.extend(truncated_chunks)
+        reset_lbl.append("--reset-truncated")
+    to_reset = sorted(set(to_reset))
+    if to_reset:
+        reset_info = reset_chunks_in_book_dir(book_dir, to_reset)
+        lbl = " + ".join(reset_lbl)
         if reset_info.get("ok"):
-            lines.append(f"🔧 --reset-bad: {reset_info['message']}")
+            lines.append(f"🔧 {lbl}: {reset_info['message']}")
             lines.append("💡 Skopiuj zawartość tego folderu do pdf_out/ i uruchom ponownie książkę — dogra TYLKO te brakujące paczki.")
         else:
-            lines.append(f"⚠️ --reset-bad: {reset_info['message']}")
+            lines.append(f"⚠️ {lbl}: {reset_info['message']}")
+
+    # v1.7.5: pełne cytaty wykrytych problemów (to samo, co okno podglądu paczki w GUI) — do skopiowania z raportu
+    sev_icon = {"critical": "❌", "warning": "⚠️", "info": "ℹ️"}
+    detail_rows = [r for r in rows if r.get("snippets") or r.get("info_flags")]
+    fin_issues = final_audit.get("issues") or []
+    if detail_rows or fin_issues:
+        lines.append("")
+        lines.append("-" * 88)
+        lines.append("📝 SZCZEGÓŁY — CYTATY Z PACZEK (jak w podglądzie paczki)")
+        lines.append("-" * 88)
+        for r in detail_rows:
+            st_lbl = {"critical": "❌ KRYTYCZNA", "warning": "⚠️ OSTRZEŻENIE", "ok": "✅ OK"}.get(r["status"], r["status"])
+            ratio_v = r.get("ratio")
+            lines.append(
+                f"▶ Paczka #{r['idx']} [{st_lbl}] — {r.get('html_file', '')} | "
+                f"{r['html_len']} / {r['pdf_len'] or 'n/d'} zn. ({f'{ratio_v:.1f}%' if ratio_v is not None else 'n/d'})"
+            )
+            for sn in r.get("snippets") or []:
+                lines.append(f"   {sev_icon.get(sn.get('severity'), '•')} [{sn.get('category', '')}] {sn.get('message', '')}")
+                if sn.get("excerpt"):
+                    lines.append(f"      » {sn['excerpt']}")
+            for im in r.get("info_flags") or []:
+                lines.append(f"   ℹ️ {im}")
+        if fin_issues:
+            lines.append("▶ Plik końcowy (HTML / PDF)")
+            for sn in fin_issues:
+                lines.append(f"   {sev_icon.get(sn.get('severity'), '•')} [{sn.get('category', '')}] {sn.get('message', '')}")
+                if sn.get("excerpt"):
+                    lines.append(f"      » {sn['excerpt']}")
 
     lines.append("")
 
@@ -2280,6 +3031,7 @@ def analyze_book_dir(
         "warning_count": len(warning_chunks),
         "ok_count": ok_count,
         "critical_chunks": critical_chunks,
+        "truncated_chunks": truncated_chunks,
         "warning_chunks": warning_chunks,
         "status": book_status,
         "score": score,
@@ -2299,10 +3051,79 @@ def analyze_book_dir(
             "violated_chunks": sorted(set(gloss_violated_chunks)),
         },
         "sqlite_audit": sqlite_audit,
+        "toc_glossary_audit": toc_gloss_hits,
         "rows": rows,
         "reset_info": reset_info,
         "text_lines": lines,
     }
+
+
+def _final_html_metrics(book_dir: str, final_html_file: str) -> dict:
+    """v1.7.6: metryki finalnego pliku .html (gotowej książki) — do porównywarki A vs B."""
+    out = {"file": final_html_file or "", "exists": False, "chars": 0, "paras": [], "p_count": 0,
+           "cont_lower": 0, "cont_trunc": 0, "dup_paras": 0, "dup_block": 0}
+    path = os.path.join(book_dir, final_html_file) if final_html_file else ""
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            soup = extract_visible_body_soup(fh.read())
+    except Exception:
+        return out
+    for tag in soup.find_all(["nav"]):
+        tag.decompose()
+    for tag in soup.select("#cover-page, #glossary-appendix, #toc-page"):
+        tag.decompose()
+
+    def _nz(t: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", t or "")).strip()
+
+    paras = [_nz(x.get_text(" ", strip=True)) for x in soup.find_all(["p", "li", "h1", "h2", "h3", "h4"])]
+    paras = [x for x in paras if x]
+    lo, tr = check_sentence_continuity(soup)
+    dup_p, dup_blk, _ = detect_duplicate_blocks(soup)
+    out.update({
+        "exists": True,
+        "chars": len(" ".join(paras)),
+        "paras": paras,
+        "p_count": len(paras),
+        "cont_lower": lo,
+        "cont_trunc": tr,
+        "dup_paras": dup_p,
+        "dup_block": dup_blk,
+    })
+    return out
+
+
+def _compare_final_htmls(fa: dict, fb: dict, max_examples: int = 8) -> dict:
+    """v1.7.6: różnice akapit po akapicie między finalnymi HTML A i B."""
+    res = {"available": fa.get("exists") and fb.get("exists"), "similarity_pct": None,
+           "changed": 0, "only_a": 0, "only_b": 0, "examples": [], "winner": "tie"}
+    if not res["available"]:
+        return res
+    pa, pb = fa["paras"], fb["paras"]
+    sm = difflib.SequenceMatcher(None, [x.lower() for x in pa], [x.lower() for x in pb], autojunk=False)
+    res["similarity_pct"] = round(sm.ratio() * 100.0, 2)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        if op == "replace":
+            res["changed"] += max(i2 - i1, j2 - j1)
+        elif op == "delete":
+            res["only_a"] += i2 - i1
+        elif op == "insert":
+            res["only_b"] += j2 - j1
+        if len(res["examples"]) < max_examples:
+            res["examples"].append({
+                "op": op,
+                "a": [_clip(x, 220) for x in pa[i1:i2][:2]],
+                "b": [_clip(x, 220) for x in pb[j1:j2][:2]],
+            })
+    issues_a = fa["cont_lower"] + fa["cont_trunc"] + fa["dup_paras"]
+    issues_b = fb["cont_lower"] + fb["cont_trunc"] + fb["dup_paras"]
+    res["issues_a"], res["issues_b"] = issues_a, issues_b
+    res["winner"] = "A" if issues_a < issues_b else ("B" if issues_b < issues_a else "tie")
+    return res
 
 
 def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
@@ -2368,6 +3189,13 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
 
     overall_winner = "A" if res_a["score"] > res_b["score"] else ("B" if res_b["score"] > res_a["score"] else "tie")
 
+    # v1.7.6: porównanie GOTOWYCH plików .html (po --rebuild paczki są identyczne, zmienia się tylko książka)
+    fin_a = _final_html_metrics(dir_a, (res_a.get("final_audit") or {}).get("final_html_file", ""))
+    fin_b = _final_html_metrics(dir_b, (res_b.get("final_audit") or {}).get("final_html_file", ""))
+    fin_cmp = _compare_final_htmls(fin_a, fin_b)
+    if overall_winner == "tie" and fin_cmp.get("winner") in ("A", "B"):
+        overall_winner = fin_cmp["winner"]
+
     def _compact_side(r: dict) -> dict:
         return {
             "folder_name": r["folder_name"],
@@ -2393,7 +3221,8 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
         "=" * 88,
         f"A: {res_a['folder_name']}  →  ⭐ {res_a['score']}/100 ({res_a['grade']}) | paczki: {res_a['total_chunks']} | ❌ {res_a['critical_count']} | ⚠️ {res_a['warning_count']} | objętość: {res_a['overall_ratio'] or 'n/d'}%",
         f"B: {res_b['folder_name']}  →  ⭐ {res_b['score']}/100 ({res_b['grade']}) | paczki: {res_b['total_chunks']} | ❌ {res_b['critical_count']} | ⚠️ {res_b['warning_count']} | objętość: {res_b['overall_ratio'] or 'n/d'}%",
-        f"🏆 Zwycięzca ogólny: {'REMIS' if overall_winner == 'tie' else overall_winner}",
+        f"🏆 Zwycięzca ogólny: {'REMIS' if overall_winner == 'tie' else overall_winner}"
+        + (" (rozstrzygnięty plikiem końcowym .html)" if res_a["score"] == res_b["score"] and overall_winner != "tie" else ""),
         "-" * 88,
         f"{'Paczka':<7} | {'A (zn. / % / st.)':<22} | {'B (zn. / % / st.)':<22} | {'Zbieżn.':>7} | {'Lepszy'}",
         "-" * 88,
@@ -2405,12 +3234,47 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
         report_lines.append(f"#{d['idx']:<6} | {sa:<22} | {sb:<22} | {sim_s:>7} | {d['winner']}")
     report_lines.append("")
 
+    report_lines.append("-" * 88)
+    report_lines.append("📘 PLIK KOŃCOWY .HTML — A vs B (gotowa książka, także po --rebuild)")
+    report_lines.append("-" * 88)
+    if not fin_cmp.get("available"):
+        report_lines.append(
+            f"ℹ️ Brak finalnego .html w {'A' if not fin_a.get('exists') else 'B'} — porównanie pliku końcowego pominięte."
+        )
+    else:
+        for lbl, fm in (("A", fin_a), ("B", fin_b)):
+            report_lines.append(
+                f"{lbl}: {fm['file']} | {fm['chars']:,} zn. | akapitów: {fm['p_count']} | "
+                f"urwane zdania: {fm['cont_trunc']} | mała litera: {fm['cont_lower']} | "
+                f"zdublowane akapity: {fm['dup_paras']}" + (f" (blok {fm['dup_block']})" if fm["dup_block"] >= 2 else "")
+            )
+        report_lines.append(
+            f"Zbieżność akapitów: {fin_cmp['similarity_pct']}% | zmienione: {fin_cmp['changed']} | "
+            f"tylko w A: {fin_cmp['only_a']} | tylko w B: {fin_cmp['only_b']} | "
+            f"🏆 lepszy plik końcowy: {'REMIS' if fin_cmp['winner'] == 'tie' else fin_cmp['winner']}"
+        )
+        if fin_cmp["examples"]:
+            report_lines.append("Przykłady różnic (A → B):")
+            for ex in fin_cmp["examples"]:
+                op_lbl = {"replace": "zmiana", "delete": "tylko w A", "insert": "tylko w B"}.get(ex["op"], ex["op"])
+                report_lines.append(f"  • [{op_lbl}]")
+                for t in ex["a"]:
+                    report_lines.append(f"      A: {t}")
+                for t in ex["b"]:
+                    report_lines.append(f"      B: {t}")
+    report_lines.append("")
+
     return {
         "compared_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "overall_winner": overall_winner,
         "a": _compact_side(res_a),
         "b": _compact_side(res_b),
         "chunk_diffs": chunk_diffs,
+        "final_compare": {
+            "a": {k: v for k, v in fin_a.items() if k != "paras"},
+            "b": {k: v for k, v in fin_b.items() if k != "paras"},
+            **fin_cmp,
+        },
         "wins_a": sum(1 for d in chunk_diffs if d["winner"] == "A"),
         "wins_b": sum(1 for d in chunk_diffs if d["winner"] == "B"),
         "ties": sum(1 for d in chunk_diffs if d["winner"] == "tie"),
@@ -2418,11 +3282,11 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
     }
 
 
-def diagnose_book_dir(book_dir: str, reset_bad: bool = False) -> list[str]:
-    return analyze_book_dir(book_dir, reset_bad=reset_bad)["text_lines"]
+def diagnose_book_dir(book_dir: str, reset_bad: bool = False, reset_truncated: bool = False) -> list[str]:
+    return analyze_book_dir(book_dir, reset_bad=reset_bad, reset_truncated=reset_truncated)["text_lines"]
 
 
-def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None) -> dict:
+def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None, reset_truncated: bool = False) -> dict:
     target = os.path.abspath(target_path)
     book_dirs = discover_book_dirs(target)
     books: list[dict] = []
@@ -2440,7 +3304,7 @@ def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None) 
                 pct = int((((_bi - 1) + (cur_c / max(1, tot_c))) / max(1, _tb)) * 100)
                 progress_cb(pct, f"[{_bi}/{_tb}] {fname} · paczka {cur_c}/{tot_c}")
 
-        res = analyze_book_dir(bdir, reset_bad=reset_bad, progress_cb=_inner_cb)
+        res = analyze_book_dir(bdir, reset_bad=reset_bad, progress_cb=_inner_cb, reset_truncated=reset_truncated)
         books.append(res)
         all_lines.extend(res["text_lines"])
 
@@ -2457,12 +3321,28 @@ def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None) 
         "total_chunks": sum(b["total_chunks"] for b in books),
         "chunks_with_pdf": sum(b["chunks_with_pdf"] for b in books),
         "total_critical": sum(b["critical_count"] for b in books),
+        "total_truncated": sum(len(b.get("truncated_chunks") or []) for b in books),
         "total_warnings": sum(b["warning_count"] for b in books),
         "avg_score": avg_score,
         "books": books,
         "report_text": "\n".join(all_lines),
     }
     return summary
+
+
+REPORTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Raports")
+
+
+def _report_out_path(user_path: str, name_hint: str) -> str:
+    """v1.7.6: raporty trafiają do Aquarius Codex PRO\\Raports (sama nazwa pliku → do Raports; brak nazwy → automatyczna)."""
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    if not user_path:
+        safe = re.sub(r'[\\/*?:"<>|\s]+', "_", name_hint or "raport").strip("._") or "raport"
+        return os.path.join(REPORTS_DIR, f"{safe[:90]}_raport_{ts}.txt")
+    if not os.path.isabs(user_path) and not os.path.dirname(user_path):
+        return os.path.join(REPORTS_DIR, user_path)
+    return os.path.abspath(user_path)
 
 
 def main():
@@ -2478,12 +3358,17 @@ def main():
     parser.add_argument(
         "--report",
         default="",
-        help="Opcjonalna ścieżka pliku .txt do zapisania pełnego raportu.",
+        help="Plik .txt raportu (sama nazwa → zapis do Raports\\; domyślnie raport zapisuje się automatycznie w Raports\\).",
     )
     parser.add_argument(
         "--reset-bad",
         action="store_true",
         help="Usuwa krytycznie uszkodzone paczki HTML i odpina je w progress.json do ponownego wygenerowania.",
+    )
+    parser.add_argument(
+        "--reset-truncated",
+        action="store_true",
+        help="Usuwa paczki z urwanym tekstem (którego składanie nie naprawiło) i odpina je w progress.json do ponownego tłumaczenia.",
     )
     parser.add_argument(
         "--compare",
@@ -2496,10 +3381,11 @@ def main():
     if args.compare:
         comp = compare_book_dirs(args.compare[0], args.compare[1])
         print(comp["report_text"])
-        if args.report:
-            with open(args.report, "w", encoding="utf-8") as f:
-                f.write(comp["report_text"])
-            print(f"\n💾 Raport porównawczy zapisany do: {os.path.abspath(args.report)}")
+        hint = "compare_" + os.path.basename(os.path.normpath(args.compare[0])) + "_VS_" + os.path.basename(os.path.normpath(args.compare[1]))
+        out_p = _report_out_path(args.report, hint)
+        with open(out_p, "w", encoding="utf-8") as f:
+            f.write(comp["report_text"])
+        print(f"\n💾 Raport porównawczy zapisany do: {out_p}")
         sys.exit(0)
 
     target = os.path.abspath(args.target)
@@ -2507,17 +3393,18 @@ def main():
         print(f"[!] Nie znaleziono folderu: {target}")
         sys.exit(1)
 
-    result = analyze_target(target, reset_bad=args.reset_bad)
+    result = analyze_target(target, reset_bad=args.reset_bad, reset_truncated=args.reset_truncated)
     if not result["books"]:
         print(f"[!] Brak podfolderów z paczkami w: {target}")
         sys.exit(0)
 
     print(result["report_text"])
 
-    if args.report:
-        with open(args.report, "w", encoding="utf-8") as f:
-            f.write(result["report_text"])
-        print(f"\n💾 Raport zapisany do: {os.path.abspath(args.report)}")
+    hint = os.path.basename(os.path.normpath(target)) if len(result["books"]) == 1 else f"{os.path.basename(os.path.normpath(target))}_{len(result['books'])}_ksiazki"
+    out_p = _report_out_path(args.report, hint)
+    with open(out_p, "w", encoding="utf-8") as f:
+        f.write(result["report_text"])
+    print(f"\n💾 Raport zapisany do: {out_p}")
 
 
 if __name__ == "__main__":

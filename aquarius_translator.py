@@ -3422,6 +3422,10 @@ def extract_pdf_markdown_docling(
                     continue
             kept_lines.append(ln)
         md_out = "\n".join(kept_lines).strip()
+    if md_out:
+        md_out, n_ft = strip_repeating_copyright_footers_md(md_out, running_headers)
+        if n_ft:
+            print(f"  🧽 Usunięto stopki Copyright ze źródła paczki: {n_ft}")
     return md_out
 
 def _escape_standalone_ordinals(md_text: str) -> str:
@@ -3482,6 +3486,12 @@ def translate_chunk_fallback_llm(
 
     is_index = is_index_text(raw_text)
     translated_text = ""
+    if not is_index:
+        # v1.7.5 (P1/P2): całe zdania przed tłumaczeniem — stopki Copyright out, akapity rozcięte granicą strony sklejone
+        raw_text, _n_ft = strip_repeating_copyright_footers_md(raw_text, running_headers)
+        raw_text, n_heal = heal_split_paragraphs_md(raw_text)
+        if n_heal or _n_ft:
+            print(f"  🩹 Ciągłość źródła: sklejono {n_heal} akapit(ów) rozciętych granicą strony, usunięto {_n_ft} stopek.")
 
     if use_google_free:
         print("  🌐 Tłumaczenie paczki PDF przez Google Translate...")
@@ -4051,6 +4061,330 @@ def _replace_image_placeholders_with_slots(soup: BeautifulSoup) -> None:
                         target_anchor.insert_after(soup.new_tag("div", attrs={"class": "docling-image-slot"}))
 
 
+# ============================================================
+# v1.7.5: CIĄGŁOŚĆ ZDAŃ NA GRANICY STRON (P1/P2) — źródło Markdown i HTML paczki
+# ============================================================
+_SENT_END_CHARS = ('.', '!', '?', '…', ':', ';', '"', '”', '»', ')', ']', "'", '’', '“')
+_SRC_COPYRIGHT_FOOTER_RE = re.compile(
+    r"^\W*(?:copyright|prawa\s+autorskie|©|\(c\)).{0,90}?\b(?:1[89]|20)\d{2}\b[\W\d]{0,8}$",
+    flags=re.IGNORECASE,
+)
+_MD_IMAGE_BLOCK_RE = re.compile(r"^\s*(?:<!--\s*image\s*-->|\[\[IMG:[^\]]+\]\]|ACXIMG\d+END)\s*$", flags=re.IGNORECASE)
+_MD_NON_TEXT_START_RE = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d{1,3}[\.\)]\s|\||>|```|\$\$|<)")
+
+
+def _text_ends_sentence(txt: str) -> bool:
+    t = (txt or "").rstrip()
+    return (not t) or t.endswith(_SENT_END_CHARS)
+
+
+def _text_starts_lowercase(txt: str) -> bool:
+    t = (txt or "").lstrip(" \t​ „\"'«(—–-")
+    return bool(t) and t[0].isalpha() and t[0].islower()
+
+
+def _is_copyright_footer_line(line: str) -> bool:
+    t = (line or "").strip()
+    return 0 < len(t) <= 120 and bool(_SRC_COPYRIGHT_FOOTER_RE.match(t))
+
+
+def strip_repeating_copyright_footers_md(md_text: str, running_headers: set[str] | None = None) -> tuple[str, int]:
+    """
+    P2: usuwa ze źródła stopki stron typu 'Copyright Scott Baker 2000' (żywa pagina BEZ myślnika i numeru strony).
+    Bezpiecznik: linia znika tylko, gdy powtarza się w paczce ≥ 2 razy albo jest znaną żywą paginą —
+    jednorazowa nota copyright na stronie redakcyjnej zostaje.
+    """
+    if not md_text:
+        return md_text, 0
+    rh = running_headers or set()
+    lines = md_text.splitlines()
+    counts: dict[str, int] = {}
+    for ln in lines:
+        st = re.sub(r"^#+\s*", "", ln).strip()
+        if _is_copyright_footer_line(st):
+            key = _normalize_text(_strip_running_header_digits(st))
+            counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return md_text, 0
+    removed = 0
+    kept: list[str] = []
+    for ln in lines:
+        st = re.sub(r"^#+\s*", "", ln).strip()
+        if _is_copyright_footer_line(st):
+            key = _normalize_text(_strip_running_header_digits(st))
+            if counts.get(key, 0) >= 2 or key in rh:
+                removed += 1
+                continue
+        kept.append(ln)
+    return "\n".join(kept), removed
+
+
+_FOOTNOTE_HINT_RE = re.compile(
+    r"\b(?:Vide|Veja|Ver|See|Cf\.?|Patrz|Zob\.?|Nota|Note|Notatka|N\.\s?[TAEd]\.?|autor\w*|author|Ibid\.?|ibidem|op\.\s?cit)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_footnote_block(txt: str) -> bool:
+    """v1.7.6: przypis z dołu strony (np. '1 Vide „MISSIONÁRIOS DA LUZ” — Nota do Autor espiritual.') lub sam numer przypisu."""
+    t = re.sub(r"</?sup>", "", (txt or "")).strip()
+    if not t:
+        return False
+    if re.fullmatch(r"\[?\d{1,3}\]?", t):
+        return True
+    if len(t) > 320:
+        return False
+    starts_num = bool(re.match(r"^\s*(?:\[\d{1,3}\]|\d{1,3})\s*\S", t))
+    starts_hint = bool(re.match(r"^\s*(?:Vide|Veja|See|Cf\.?|Patrz|Zob\.?)\b", t, flags=re.IGNORECASE))
+    return (starts_num or starts_hint) and bool(_FOOTNOTE_HINT_RE.search(t))
+
+
+def _is_dialog_list_item_md(b: str) -> bool:
+    """v1.7.6: Docling zamienia kwestię dialogową '— Tekst…' w punkt listy '- Tekst…' — to nadal akapit tekstu."""
+    return bool(re.match(r"^\s*[-*+]\s+\S", b)) and "\n" not in b.strip() and len(b.strip()) >= 60
+
+
+def heal_split_paragraphs_md(md_text: str) -> tuple[str, int]:
+    """
+    P1: skleja akapity Markdown rozcięte granicą strony PRZED tłumaczeniem (Google/LLM dostaje całe zdania):
+    akapit bez końcowej interpunkcji + następny akapit tekstowy od małej litery → jeden akapit.
+    Grafiki <!-- image --> i stopki Copyright stojące pomiędzy: grafika ląduje za sklejonym akapitem, stopka znika.
+    """
+    if not md_text or "\n" not in md_text:
+        return md_text, 0
+    blocks = re.split(r"\n[ \t]*\n", md_text)
+    out: list[str] = []
+    last_txt: int | None = None
+    joined = 0
+    for blk in blocks:
+        b = blk.strip("\n")
+        if not b.strip():
+            continue
+        if _MD_IMAGE_BLOCK_RE.match(b):
+            out.append(b)
+            continue
+        if _is_copyright_footer_line(b) or _is_footnote_block(b):
+            out.append(b)  # stopka / przypis: nie przerywa zdania, zostanie ZA sklejonym akapitem
+            continue
+        is_text = (not _MD_NON_TEXT_START_RE.match(b)) or _is_dialog_list_item_md(b)
+        if not is_text:
+            out.append(b)
+            last_txt = None
+            continue
+        if last_txt is not None:
+            prev = out[last_txt].rstrip()
+            if len(prev) >= 15 and not _text_ends_sentence(prev) and _text_starts_lowercase(b):
+                if re.search(r"[^\W\d_]-$", prev):
+                    merged = prev[:-1] + b.lstrip()
+                else:
+                    merged = prev + " " + b.lstrip()
+                out[last_txt] = re.sub(r"[ \t]*\n[ \t]*", " ", merged)
+                tail = [x for x in out[last_txt + 1:] if not _is_copyright_footer_line(x)]
+                out = out[: last_txt + 1] + tail
+                joined += 1
+                continue
+        out.append(b)
+        last_txt = len(out) - 1
+    return "\n\n".join(out), joined
+
+
+def _heal_split_paragraphs_soup(root) -> int:
+    """
+    P1 (HTML): skleja <p> rozcięte granicą strony: <p> bez końcowej interpunkcji + następny <p> od małej litery.
+    Pomiędzy mogą stać grafiki/sloty (zostają ZA sklejonym akapitem) i stopki Copyright (usuwane).
+    """
+    from bs4 import Comment, NavigableString, Tag
+
+    def _movable(node) -> str:
+        if isinstance(node, Comment):
+            return "img" if re.fullmatch(r"\s*image\s*", str(node), flags=re.IGNORECASE) else ""
+        if not isinstance(node, Tag):
+            return ""
+        cls = node.get("class") or []
+        if node.name in ("figure", "img") or "docling-image-slot" in cls or "image-zone" in cls:
+            return "img"
+        if node.name == "p":
+            t = node.get_text(" ", strip=True)
+            if re.fullmatch(r"ACXIMGSLOT\d+END|ACXIMG\d+END", t):
+                return "img"
+            if node.find("img") is not None and len(t) <= 3:
+                return "img"
+            if _is_copyright_footer_line(t):
+                return "footer"
+            if _is_footnote_block(t):
+                return "img"  # przypis zostaje, ale ZA sklejonym akapitem
+        return ""
+
+    def _eligible_p(node) -> bool:
+        if not isinstance(node, Tag) or node.name != "p":
+            return False
+        if node.get("id") or node.find(["img", "svg", "math", "table"]) is not None:
+            return False
+        cls = node.get("class") or []
+        if any(c in cls for c in ("index-entry", "index-note", "toc-silent-anchor", "scene-break")):
+            return False
+        return True
+
+    def _eligible_a(node) -> bool:
+        if _eligible_p(node):
+            return True
+        # v1.7.6: ostatni punkt listy (kwestia dialogowa zamieniona przez Doclinga w <li>)
+        if isinstance(node, Tag) and node.name == "li" and node.parent is not None and node.parent.name in ("ul", "ol"):
+            return node.find_next_sibling("li") is None and node.find(["img", "table", "ul", "ol"]) is None
+        return False
+
+    joined = 0
+    for p in list(root.find_all(["p", "li"])):
+        if p.parent is None or not _eligible_a(p):
+            continue
+        while True:
+            txt = p.get_text(" ", strip=True)
+            if len(txt) < 15 or _text_ends_sentence(txt):
+                break
+            between: list = []
+            nxt = p.parent.next_sibling if p.name == "li" else p.next_sibling
+            cand = None
+            while nxt is not None and len(between) <= 4:
+                if isinstance(nxt, NavigableString) and not isinstance(nxt, Comment) and not str(nxt).strip():
+                    nxt = nxt.next_sibling
+                    continue
+                kind = _movable(nxt)
+                if kind:
+                    between.append((kind, nxt))
+                    nxt = nxt.next_sibling
+                    continue
+                if _eligible_p(nxt):
+                    cand = nxt
+                break
+            if cand is None or not _text_starts_lowercase(cand.get_text(" ", strip=True)):
+                break
+            last_str = None
+            for d in p.descendants:
+                if isinstance(d, NavigableString) and not isinstance(d, Comment) and str(d).strip():
+                    last_str = d
+            sep = " "
+            if last_str is not None:
+                ls = str(last_str).rstrip()
+                if re.search(r"[^\W\d_]-$", ls):
+                    last_str.replace_with(ls[:-1])
+                    sep = ""
+            if sep:
+                p.append(sep)
+            for ch in list(cand.contents):
+                p.append(ch.extract())
+            cand.decompose()
+            for kind, node in between:
+                if kind == "footer":
+                    node.extract()
+            joined += 1
+    return joined
+
+
+def heal_split_paragraphs_html(html_fragment: str) -> tuple[str, int]:
+    if not html_fragment or "<p" not in html_fragment:
+        return html_fragment, 0
+    soup = BeautifulSoup(html_fragment, "html.parser")
+    n = _heal_split_paragraphs_soup(soup)
+    return (str(soup), n) if n else (html_fragment, 0)
+
+
+def _block_ends_sentence(node) -> bool:
+    """P3: czy węzeł najwyższego poziomu kończy zdanie (bezpieczna granica pod-bloku korekty)."""
+    name = getattr(node, "name", None)
+    if name != "p":
+        return True
+    t = node.get_text(" ", strip=True)
+    if re.fullmatch(r"ACXIMGSLOT\d+END", t or ""):
+        return True
+    return _text_ends_sentence(t)
+
+
+def _trim_block_boundary_overlap(prev_html: str, next_html: str) -> tuple[str, bool]:
+    """
+    P4: AI dokończyło w bloku k zdanie, którego reszta nadal otwiera blok k+1 (np. '…to znaczy, że się rozszerzyłeś.' ¶
+    'część, z którą nawiązałeś kontakt, a następnie rozszerzyłeś. Ćwiczenie…') → wycina powtórzony fragment z bloku k+1.
+    """
+    if not prev_html or not next_html:
+        return next_html, False
+    nsoup = BeautifulSoup(next_html, "html.parser")
+    first_p = nsoup.find("p")
+    if first_p is None or first_p.find(True) is not None:
+        return next_html, False
+    ftxt = first_p.get_text(" ", strip=True)
+    if not _text_starts_lowercase(ftxt):
+        return next_html, False
+    m = re.search(r"[.!?…](?:[\"”»])?(?:\s|$)", ftxt)
+    if not m:
+        return next_html, False
+    frag = ftxt[: m.end()].strip()
+    rest = ftxt[m.end():].strip()
+    frag_words = [w[:5] for w in _normalize_text(frag).split() if len(w) >= 3]
+    if len(frag_words) < 3:
+        return next_html, False
+    psoup = BeautifulSoup(prev_html, "html.parser")
+    p_ps = [x for x in psoup.find_all("p") if x.get_text(strip=True)]
+    if not p_ps:
+        return next_html, False
+    ptxt = p_ps[-1].get_text(" ", strip=True)[-400:]
+    sents = re.split(r"(?<=[.!?…])\s+", ptxt)
+    last_sent = sents[-1] if sents else ptxt
+    prev_stems = {w[:5] for w in _normalize_text(last_sent).split() if len(w) >= 3}
+    overlap = sum(1 for w in frag_words if w in prev_stems) / max(1, len(frag_words))
+    if overlap < 0.6:
+        return next_html, False
+    if rest:
+        first_p.string = rest
+    else:
+        first_p.decompose()
+    return str(nsoup), True
+
+
+def fix_toc_title_term_misspellings(toc_translated: list[list], glossary: dict[str, str]) -> list[tuple[str, str]]:
+    """
+    v1.7.5 (P6): poprawia w tytułach TOC literówki terminów z glosariusza z zachowaniem końcówki fleksyjnej
+    (np. 'Manikinem' → 'Manekinem', 'Przekraczanie Manikina' → 'Przekraczanie Manekina').
+    Zmienia wyłącznie słowa ≥ 6 liter bardzo podobne (≥ 0.84) do słowa z aktywnego tłumaczenia glosariusza,
+    o tej samej pierwszej literze i innym rdzeniu. Zwraca listę (stary tytuł, nowy tytuł).
+    """
+    if not toc_translated or not glossary:
+        return []
+    vocab: dict[str, str] = {}
+    for active in glossary.values():
+        for w in re.findall(r"[^\W\d_]+", active or ""):
+            if len(w) >= 6:
+                vocab.setdefault(w.lower(), w)
+
+    def _stem(w: str) -> str:
+        return w[: max(4, len(w) - 3)] if len(w) > 4 else w
+
+    def _fix_word(m) -> str:
+        tw = m.group(0)
+        low = tw.lower()
+        if len(low) < 6 or low in vocab:
+            return tw
+        for vw in vocab:
+            if low[0] != vw[0] or low.startswith(_stem(vw)) or vw.startswith(_stem(low)):
+                continue
+            cut = low[: len(vw)]
+            if len(cut) != len(vw):
+                continue
+            if difflib.SequenceMatcher(None, cut, vw).ratio() >= 0.84:
+                new_core = vw.upper() if tw.isupper() else (vw[0].upper() + vw[1:] if tw[0].isupper() else vw)
+                return new_core + tw[len(vw):]
+        return tw
+
+    changes: list[tuple[str, str]] = []
+    for item in toc_translated:
+        if not isinstance(item, list) or len(item) < 2 or not isinstance(item[1], str):
+            continue
+        old_t = item[1]
+        new_t = re.sub(r"[^\W\d_]+", _fix_word, old_t)
+        if new_t != old_t:
+            item[1] = new_t
+            changes.append((old_t, new_t))
+    return changes
+
+
 def clean_and_convert_chunk(
     raw_html_text: str,
     page_range: tuple[int, int] = (0, 0),
@@ -4185,6 +4519,12 @@ def clean_and_convert_chunk(
                 if _is_running_header_element(tag.get_text(" ", strip=True), page_range, header_refs, prot):
                     tag.decompose()
             _strip_inline_running_headers_from_soup(soup.body, header_refs)
+        # v1.7.5 (P1): sklejanie akapitów rozciętych granicą strony / stopką (także przy --rebuild)
+        try:
+            _heal_split_paragraphs_soup(soup.body)
+            _merge_restarted_paragraphs_soup(soup.body)  # v1.7.6 (T3)
+        except Exception:
+            pass
         for ul in list(soup.body.find_all("ul")):
             lis = ul.find_all("li", recursive=False)
             if not lis or ul.find("a"):
@@ -5516,7 +5856,119 @@ def _capitalize_toc_title(title: str) -> str:
     return (t[0].upper() + t[1:]) if t else t
 
 
-def apply_toc_numbering(toc_translated: list[list], book_titles: list[str] | None = None) -> list[list]:
+_ORIG_CHAPTER_LINE_RE = re.compile(
+    r"^(?:(?:cap[ií]tulo|chapter|rozdzia[łl]|kapitel|chapitre|capitolo|глава)\s+)?(\d(?:\s?\d){0,2}|[IVXLC]{1,7})\.?$",
+    flags=re.IGNORECASE,
+)
+
+
+def _roman_to_int(s: str) -> int:
+    vals = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
+    s = s.upper()
+    total = 0
+    for i, ch in enumerate(s):
+        v = vals.get(ch, 0)
+        total += -v if i + 1 < len(s) and vals.get(s[i + 1], 0) > v else v
+    return total
+
+
+def _orig_line_number(ln: str) -> int | None:
+    """Samodzielna liczba w linii ('14', '1 0' rozbite przez pypdf, 'CAPÍTULO 14', 'XIV') → int."""
+    m = _ORIG_CHAPTER_LINE_RE.match((ln or "").strip())
+    if not m:
+        return None
+    tok = re.sub(r"\s+", "", m.group(1))
+    num = int(tok) if tok.isdigit() else _roman_to_int(tok)
+    return num if 0 < num < 400 else None
+
+
+def _page_top_numbers(reader, page_idx: int, max_lines: int = 4) -> list[int]:
+    """Liczby z samodzielnych linii na górze strony (po żywej paginie)."""
+    try:
+        lines = [ln.strip() for ln in (reader.pages[page_idx].extract_text() or "").splitlines() if ln.strip()]
+    except Exception:
+        return []
+    out: list[int] = []
+    for ln in lines[:max_lines]:
+        n = _orig_line_number(ln)
+        if n is not None:
+            out.append(n)
+    return out
+
+
+def detect_original_chapter_numbers(pdf_path: str, toc_translated: list[list]) -> dict[int, int]:
+    """
+    v1.7.6: czyta numery rozdziałów z ORYGINAŁU — strona rozdziału zaczyna się od samodzielnej liczby
+    ('14' / 'CAPÍTULO 14' / 'XIV') nad tytułem. Zwraca {indeks wpisu TOC: numer}. Przedmowy bez numeru zostają bez numeru.
+    v1.7.7: pomija numer STRONY drukowany u góry (np. '8' nad '1 / Imperativos Cristãos'), skleja liczby rozbite
+    przez pypdf ('1 0' → 10), uzupełnia pojedynczą lukę (9 → ? → 11) i odrzuca ciągi, które nie idą kolejno (to nie rozdziały).
+    """
+    out: dict[int, int] = {}
+    if not pdf_path or not pdf_path.lower().endswith(".pdf") or not toc_translated:
+        return out
+    try:
+        reader = PdfReader(pdf_path)
+        n_pages = len(reader.pages)
+    except Exception:
+        return out
+    lvl1 = []
+    for i, item in enumerate(toc_translated):
+        try:
+            lvl, pg = int(item[0]), int(item[2])
+        except Exception:
+            continue
+        if lvl == 1 and 1 <= pg <= n_pages:
+            lvl1.append((i, pg))
+    if not lvl1:
+        return out
+
+    # 1. Czy książka drukuje numer strony u góry? (strona ZA początkiem rozdziału: pierwsza samodzielna liczba = nr strony + stała)
+    diffs: dict[int, int] = {}
+    samples = 0
+    for _i, pg in lvl1:
+        if pg + 1 > n_pages:
+            continue
+        nums_next = _page_top_numbers(reader, pg)  # strona pg+1 (indeks pg)
+        samples += 1
+        if nums_next:
+            d = nums_next[0] - (pg + 1)
+            diffs[d] = diffs.get(d, 0) + 1
+    page_off = None
+    if diffs and samples >= 3:
+        d_best, d_cnt = max(diffs.items(), key=lambda kv: kv[1])
+        if d_cnt >= max(3, int(samples * 0.6)):
+            page_off = d_best
+
+    # 2. Numer rozdziału = pierwsza samodzielna liczba, która NIE jest numerem strony
+    for i, pg in lvl1:
+        nums = _page_top_numbers(reader, pg - 1)
+        if page_off is not None and nums and nums[0] == pg + page_off:
+            nums = nums[1:]
+        if nums:
+            out[i] = nums[0]
+
+    # 3. Pojedyncza luka między k-1 a k+1 → k (np. '1 0' nieczytelne w PDF)
+    lvl1_idx = [i for i, _pg in lvl1]
+    for a, b, c in zip(lvl1_idx, lvl1_idx[1:], lvl1_idx[2:]):
+        if b not in out and a in out and c in out and out[c] - out[a] == 2:
+            out[b] = out[a] + 1
+
+    nums = [out[k] for k in sorted(out)]
+    if len(nums) < 2 or any(b <= a for a, b in zip(nums, nums[1:])):
+        return {}
+    steps = [b - a for a, b in zip(nums, nums[1:])]
+    if sum(1 for st in steps if st == 1) < len(steps) * 0.5:
+        return {}  # numery skaczą co 2–3 — to numery stron, nie rozdziałów
+    if len(out) < max(2, int(len(lvl1) * 0.6)):
+        return {}
+    return out
+
+
+def apply_toc_numbering(
+    toc_translated: list[list],
+    book_titles: list[str] | None = None,
+    orig_numbers: dict[int, int] | None = None,
+) -> list[list]:
     """Nadaje spójną hierarchiczną numerację (1., 2., 2.1.) wpisom TOC — pomija nienumerowane przedmowy i wymusza wielką literę."""
     if not toc_translated:
         return []
@@ -5527,12 +5979,33 @@ def apply_toc_numbering(toc_translated: list[list], book_titles: list[str] | Non
     ]
     counters = [0, 0, 0, 0]
     numbered: list[list] = []
-    for item in toc_translated:
+    use_orig = bool(orig_numbers)
+    parent_has_num = False
+    for item_i, item in enumerate(toc_translated):
         lvl = max(1, min(int(item[0]), 4))
         raw_tr = _clean_toc_title(item[1])
         orig_page = item[2]
         orig_title = item[3] if len(item) > 3 else raw_tr
         clean_base = _capitalize_toc_title(_strip_existing_toc_number(raw_tr) or raw_tr)
+
+        # v1.7.6: numery z oryginału (np. przedmowa bez numeru, '14 Proteção' → '14. Ochrona')
+        if use_orig:
+            if lvl == 1:
+                n_orig = orig_numbers.get(item_i)
+                if n_orig is None:
+                    parent_has_num = False
+                    numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])
+                    continue
+                parent_has_num = True
+                counters = [n_orig, 0, 0, 0]
+                if _ORIG_CHAPTER_LINE_RE.match(clean_base) or re.match(r"^(?:rozdzia[łl]|chapter|cap[ií]tulo|kapitel)\s+\d", clean_base, flags=re.IGNORECASE):
+                    numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])  # 'ROZDZIAŁ 1' — numer już jest w tytule
+                else:
+                    numbered.append([lvl, f"{n_orig}. {clean_base}", orig_page, orig_title, raw_tr])
+                continue
+            if not parent_has_num:
+                numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])
+                continue
 
         if lvl == 1 and counters[0] == 0:
             is_title_preface = any(
@@ -5666,6 +6139,50 @@ def _try_split_glued_heading_p(
     return False
 
 
+_TOC_NUMBERS_FROM_ORIGINAL = False  # v1.7.7: True, gdy numery spisu treści pochodzą z oryginału (tylko wtedy porównujemy numery)
+
+
+def _toc_expected_chapter_num(tr_title: str) -> int | None:
+    """'6. W twoim interesie' → 6 (numer z oryginału); bez numeru lub numeracja kolejna programu → None."""
+    if not _TOC_NUMBERS_FROM_ORIGINAL:
+        return None
+    m = re.match(r"^(\d{1,3})\.\s+\S", (tr_title or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _foreign_chapter_number(text: str, tr_title: str) -> bool:
+    """
+    v1.7.7: element zaczyna się INNYM numerem rozdziału niż oczekiwany ('5' / '6 Na Twoją korzyść' dla '7. …') —
+    nie wolno go dopasować ani podmienić (inaczej zakładka trafia do sąsiedniego rozdziału).
+    """
+    exp = _toc_expected_chapter_num(tr_title)
+    if exp is None:
+        return False
+    m = re.match(r"^(\d{1,3})(?:\.|\s|$)", (text or "").strip())
+    if not m:
+        return False
+    lead = int(m.group(1))
+    if lead == exp:
+        return False
+    base = re.sub(r"^\d{1,3}\.\s+", "", tr_title.strip())
+    return not base.startswith(m.group(1))  # tytuł sam zaczyna się liczbą ('100 lat …') — to nie numer rozdziału
+
+
+def _drop_chapter_number_remnant(heading_el, tr_title: str) -> bool:
+    """v1.7.7: osobna linia z samym numerem rozdziału tuż przed nagłówkiem ('1' nad '1. Chrześcijańskie imperatywy') — dubel numeru."""
+    exp = _toc_expected_chapter_num(tr_title)
+    if exp is None or heading_el is None:
+        return False
+    prev = heading_el.find_previous_sibling()
+    if prev is None or prev.name not in ("h1", "h2", "h3", "h4", "p") or prev.get("id"):
+        return False
+    m = re.fullmatch(r"(\d{1,3})\.?", prev.get_text(" ", strip=True))
+    if not m or int(m.group(1)) != exp:
+        return False
+    prev.decompose()
+    return True
+
+
 def sync_headings_with_toc(
     html_str: str,
     chunk_toc_entries: list[tuple],
@@ -5689,6 +6206,17 @@ def sync_headings_with_toc(
     p_thresh = 0.78 if strict_mode else 0.62
     glued_thresh = 0.84 if strict_mode else 0.74
 
+    # v1.7.7: kotwice nadane już wcześniej (np. w Etapie 1c) też wyznaczają okno — wpis szukany pojedynczo
+    # nie może wylądować PRZED nagłówkiem poprzedniego rozdziału.
+    entry_ids = {e[0] for e in chunk_toc_entries}
+    for el_anc in soup.find_all(id=re.compile(r"^toc-anchor-\d+$")):
+        try:
+            k_anc = int(str(el_anc.get("id")).rsplit("-", 1)[1])
+        except Exception:
+            continue
+        if k_anc not in entry_ids:
+            matched_dom_pos.setdefault(k_anc, dom_pos.get(id(el_anc), 0))
+
     def _valid_window(toc_idx: int) -> tuple[int, int]:
         lo = max((pos for k, pos in matched_dom_pos.items() if k < toc_idx), default=-1)
         hi = min((pos for k, pos in matched_dom_pos.items() if k > toc_idx), default=10**9)
@@ -5710,8 +6238,9 @@ def sync_headings_with_toc(
             pos = dom_pos.get(id(h), 0)
             if not (lo_pos < pos < hi_pos):
                 continue
-            h_text = _normalize_text(h.get_text(" ", strip=True))
-            if not h_text:
+            raw_h = h.get_text(" ", strip=True)
+            h_text = _normalize_text(raw_h)
+            if not h_text or _foreign_chapter_number(raw_h, tr_title):
                 continue
             score = _heading_match_score(h_text, norm_tr, norm_orig)
             if score > best_score:
@@ -5754,7 +6283,7 @@ def sync_headings_with_toc(
                     continue
                 raw_p = p.get_text(" ", strip=True)
                 p_text = _normalize_text(raw_p)
-                if not p_text:
+                if not p_text or _foreign_chapter_number(raw_p, tr_title):
                     continue
                 score = _heading_match_score(p_text, norm_tr, norm_orig)
                 req_sc = max(0.84, p_thresh) if raw_p.endswith(".") else p_thresh
@@ -5822,13 +6351,67 @@ def sync_headings_with_toc(
                 t_idx = max(0, min(int(round(ratio * len(cand_ps))), len(cand_ps) - 1))
                 target_p = cand_ps[t_idx]
                 matched_dom_pos[toc_idx] = dom_pos.get(id(target_p), lo_pos + 1)
-            silent = soup.new_tag("span", id=anchor_id, attrs={"class": "toc-silent-anchor"})
-            silent.string = "\u200b"
-            if target_p is not None:
-                target_p.insert_before(silent)
+            # v1.7.6: odzyskanie WIDOCZNEGO nagłówka rozdziału (tytuł ze spisu treści, zgodny z glosariuszem):
+            #  a) resztka nagłówka z numerem rozdziału ('19 przepustek', '14', <h2>14</h2>) w pobliżu → podmiana,
+            #  b) pusty slot grafiki z Doclinga (tytuł złożony dużą czcionką uznany za obraz) w pobliżu → podmiana,
+            #  c) w ostateczności nagłówek wstawiony przed akapitem wskazanym przez pozycję strony.
+            heading_el = None
+            if target_p is not None and cand_ps:
+                try:
+                    t_pos = cand_ps.index(target_p)
+                except ValueError:
+                    t_pos = 0
+                near = cand_ps[max(0, t_pos - 8): t_pos + 9]
+                near_ids = {id(x) for x in near}
+                for hcand in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
+                    if id(hcand) in used_nodes or hcand.get("id"):
+                        continue
+                    if hcand.name == "p" and id(hcand) not in near_ids:
+                        continue
+                    if hcand.name != "p":
+                        hp = dom_pos.get(id(hcand), -1)
+                        if not (lo_pos < hp < hi_pos):
+                            continue
+                    htxt = hcand.get_text(" ", strip=True)
+                    if _foreign_chapter_number(htxt, tr_title):
+                        continue  # v1.7.7: numer INNEGO rozdziału ('5' nad 'Leki…') — nie podmieniaj
+                    if 0 < len(htxt) <= 70 and re.match(r"^\d{1,3}\.?(?:\s+\S.*)?$", htxt) and not _text_ends_sentence(htxt.rstrip(".")):
+                        heading_el = hcand
+                        nxt_h = hcand.find_next_sibling()
+                        if (
+                            re.fullmatch(r"\d{1,3}\.?", htxt)
+                            and nxt_h is not None and nxt_h.name in ("h1", "h2", "h3", "h4", "p")
+                            and not nxt_h.get("id")
+                            and 0 < len(nxt_h.get_text(" ", strip=True)) <= 60
+                            and not _text_ends_sentence(nxt_h.get_text(" ", strip=True))
+                        ):
+                            nxt_h.decompose()  # sam numer + osobna linia tytułu → jeden nagłówek
+                        break
+                if heading_el is None:
+                    for p_near in near:
+                        prev_sl = p_near.find_previous_sibling()
+                        if prev_sl is not None and prev_sl.name == "div" and "docling-image-slot" in (prev_sl.get("class") or []) and not prev_sl.find("img"):
+                            target_p = p_near  # nagłówek ZA slotem (prawdziwa ilustracja zostaje, pusty slot zniknie)
+                            break
+            new_h = soup.new_tag("h2", id=anchor_id)
+            new_h.string = tr_title
+            _add_heading_class(new_h)
+            _add_heading_class(new_h, "toc-recovered-heading")
+            if heading_el is not None:
+                heading_el.replace_with(new_h)
+                used_nodes.add(id(new_h))
+            elif target_p is not None:
+                target_p.insert_before(new_h)
             else:
-                soup.append(silent)
+                soup.append(new_h)
             matched_anchors[toc_idx] = anchor_id
+
+    # v1.7.7: sam numer rozdziału w osobnej linii nad nagłówkiem, który już ma ten numer w tytule → usuń dubel
+    tr_by_idx = {e[0]: e[1] for e in chunk_toc_entries}
+    for k_m, anc in matched_anchors.items():
+        h_el = soup.find(id=anc)
+        if h_el is not None:
+            _drop_chapter_number_remnant(h_el, tr_by_idx.get(k_m, ""))
 
     return str(soup), matched_anchors
 
@@ -5882,6 +6465,296 @@ def build_html_toc(
         + "\n    </ul>\n</nav>\n"
     )
     return nav_html, toc_meta
+
+
+def _render_toc_nav_html(toc_meta: list[tuple[int, str, str]], toc_heading: str) -> str:
+    """Renderuje <nav id="toc-page"> 1:1 w formacie build_html_toc() na podstawie (już uporządkowanego) toc_meta."""
+    if not toc_meta:
+        return ""
+    items_html = []
+    for lvl, title, target_id in toc_meta:
+        lvl_clamped = max(1, min(int(lvl), 4))
+        items_html.append(f'<li class="toc-level-{lvl_clamped}"><a href="#{target_id}">{html_lib.escape(title)}</a></li>')
+    return (
+        '<nav id="toc-page" class="toc-page">\n'
+        f'    <h1 class="toc-main-title">{html_lib.escape(toc_heading)}</h1>\n'
+        '    <ul class="toc-list">\n'
+        + "\n".join(f"        {li}" for li in items_html)
+        + "\n    </ul>\n</nav>\n"
+    )
+
+
+_TOC_SPECIAL_TARGETS = ("cover-page", "glossary-appendix")
+
+
+def enforce_global_toc_monotonic(
+    chunk_sections: list[str],
+    toc_meta: list[tuple[int, str, str]],
+    toc_heading: str,
+    max_local_reorder: int = 2,
+) -> tuple[list[str], str, list[tuple[int, str, str]], dict]:
+    """
+    v1.7.5: GLOBALNA kontrola monotoniczności zakładek TOC w całym złożonym dokumencie (wszystkie paczki naraz).
+
+    Gwarantuje, że kolejne zakładki spisu treści prowadzą do elementów w ściśle niemalejącej
+    kolejności DOM całej książki (sekcja paczki, pozycja w sekcji):
+      0) zakładki na całą paczkę (#chunk-N) zamieniane na ciche kotwice na początku sekcji,
+         zdublowane id kotwic usuwane (zostaje wystąpienie pasujące do kolejności),
+         cele <p> zamieniane na <h2> (krótki tytuł) lub cichą kotwicę przed akapitem;
+      1) najdłuższy niemalejący podciąg pozycji (LNDS) zostaje bez zmian;
+      2) lokalne przestawienia (np. zamienione numery stron w oryginalnym TOC PDF) z realnym nagłówkiem
+         H1–H4 → przestawienie wpisu w spisie treści na właściwe miejsce (≤ max_local_reorder pozycji);
+      3) pozostałe cofnięte / martwe kotwice → id zdjęte z błędnego elementu i nowa cicha kotwica
+         wstawiona bezpośrednio za poprzednią zakładką (albo przed następną).
+    Zwraca: (chunk_sections, nav_html, toc_meta, stats).
+    """
+    import bisect
+    stats = {"reordered": 0, "relocated": 0, "dead_fixed": 0, "p_fixed": 0, "dups_removed": 0, "chunk_targets": 0, "remaining": 0}
+    if not toc_meta or not chunk_sections:
+        return chunk_sections, _render_toc_nav_html(toc_meta, toc_heading), toc_meta, stats
+
+    soups: list[BeautifulSoup | None] = []
+    for sec in chunk_sections:
+        try:
+            soups.append(BeautifulSoup(sec, "html.parser"))
+        except Exception:
+            soups.append(None)
+    dirty: set[int] = set()
+
+    def _find_sec_of(el) -> int:
+        top = el
+        while top.parent is not None:
+            top = top.parent
+        for si, sp in enumerate(soups):
+            if sp is top:
+                return si
+        return -1
+
+    def _index_ids() -> tuple[dict[str, list], dict[int, tuple[int, int]]]:
+        occ: dict[str, list] = {}
+        pos_of: dict[int, tuple[int, int]] = {}
+        for si, sp in enumerate(soups):
+            if sp is None:
+                continue
+            for di, el in enumerate(sp.find_all(True)):
+                pos_of[id(el)] = (si, di)
+                tid = el.get("id")
+                if tid:
+                    occ.setdefault(str(tid), []).append(el)
+        return occ, pos_of
+
+    def _new_silent(si: int, anchor_id: str):
+        sp = soups[si]
+        span = sp.new_tag("span", id=anchor_id, attrs={"class": "toc-silent-anchor"})
+        span.string = "​"
+        return span
+
+    meta = [list(m) for m in toc_meta]
+    movable = [i for i, m in enumerate(meta) if m[2] not in _TOC_SPECIAL_TARGETS]
+    if not movable:
+        return chunk_sections, _render_toc_nav_html(toc_meta, toc_heading), toc_meta, stats
+
+    # Krok 0a: #chunk-N → cicha kotwica toc-anchor-* na początku sekcji (żeby każda zakładka miała własny punkt w DOM)
+    occ, _ = _index_ids()
+    used_ids = set(occ.keys())
+    for i in movable:
+        tid = meta[i][2]
+        if not tid.startswith("chunk-"):
+            continue
+        els = occ.get(tid) or []
+        if not els:
+            continue
+        sec_el = els[0]
+        si = _find_sec_of(sec_el)
+        if si < 0:
+            continue
+        new_id = f"toc-anchor-g{i}"
+        while new_id in used_ids:
+            new_id += "x"
+        used_ids.add(new_id)
+        span = _new_silent(si, new_id)
+        # kolejne zakładki na tę samą paczkę: po już wstawionych kotwicach (zachowanie kolejności)
+        last_silent = None
+        for ch in sec_el.find_all("span", class_="toc-silent-anchor", recursive=False):
+            if str(ch.get("id") or "").startswith("toc-anchor-g"):
+                last_silent = ch
+        if last_silent is not None:
+            last_silent.insert_after(span)
+        else:
+            sec_el.insert(0, span)
+        meta[i][2] = new_id
+        dirty.add(si)
+        stats["chunk_targets"] += 1
+
+    # Krok 0b: zdublowane id + cele <p>
+    occ, pos_of = _index_ids()
+    last_pos = (-1, -1)
+    chosen: dict[int, object] = {}
+    for i in movable:
+        tid = meta[i][2]
+        els = occ.get(tid) or []
+        if not els:
+            continue
+        el = els[0]
+        if len(els) > 1:
+            fit = [e for e in els if pos_of.get(id(e), (-1, -1)) >= last_pos]
+            el = fit[0] if fit else els[0]
+            for other in els:
+                if other is not el:
+                    del other["id"]
+                    dirty.add(_find_sec_of(other))
+                    stats["dups_removed"] += 1
+        chosen[i] = el
+        last_pos = max(last_pos, pos_of.get(id(el), last_pos))
+
+    for i, el in list(chosen.items()):
+        if (el.name or "").lower() != "p":
+            continue
+        si = _find_sec_of(el)
+        txt = el.get_text(" ", strip=True)
+        if 0 < len(txt) <= 110 and not el.find(["img", "svg", "math", "table"]) and not txt.endswith((".", ",", ";", ":")):
+            el.name = "h2"
+            _add_heading_class(el)
+        else:
+            anchor_id = el["id"]
+            del el["id"]
+            span = _new_silent(si, anchor_id)
+            el.insert_before(span)
+            chosen[i] = span
+        dirty.add(si)
+        stats["p_fixed"] += 1
+
+    # Krok 1: LNDS po pozycjach globalnych
+    _, pos_of = _index_ids()
+    seq = [(i, pos_of.get(id(chosen[i]))) for i in movable if i in chosen and id(chosen[i]) in pos_of]
+    n = len(seq)
+    keep_set: set[int] = set()
+    if n:
+        tails_pos: list[tuple[int, int]] = []
+        tails_idx: list[int] = []
+        prev_link = [-1] * n
+        for k, (_, p) in enumerate(seq):
+            j = bisect.bisect_right(tails_pos, p)
+            if j > 0:
+                prev_link[k] = tails_idx[j - 1]
+            if j == len(tails_pos):
+                tails_pos.append(p)
+                tails_idx.append(k)
+            else:
+                tails_pos[j] = p
+                tails_idx[j] = k
+        k = tails_idx[-1] if tails_idx else -1
+        while k != -1:
+            keep_set.add(seq[k][0])
+            k = prev_link[k]
+
+    kept_sorted = [i for i in movable if i in keep_set]
+    kept_pos = [pos_of[id(chosen[i])] for i in kept_sorted]
+
+    # Krok 2: lokalne przestawienia wpisów z realnym nagłówkiem
+    reorder_set: set[int] = set()
+    for i, p in seq:
+        if i in keep_set:
+            continue
+        el = chosen[i]
+        if (el.name or "").lower() not in ("h1", "h2", "h3", "h4"):
+            continue
+        r_orig = sum(1 for k_i in kept_sorted if k_i < i)
+        r_new = bisect.bisect_right(kept_pos, p)
+        if abs(r_new - r_orig) <= max_local_reorder:
+            reorder_set.add(i)
+
+    placed = [i for i in movable if i in keep_set or i in reorder_set]
+    placed.sort(key=lambda i: (pos_of[id(chosen[i])], i))
+    stats["reordered"] = len(reorder_set)
+
+    # Krok 3: relokacja pozostałych (cofnięte lub martwe) — ciche kotwice za poprzednią zakładką
+    relocate = [i for i in movable if i not in keep_set and i not in reorder_set]
+    for i in relocate:
+        preds = [j for j in placed if j < i]
+        if preds:
+            best_pred = max(preds)
+            ins_at = placed.index(best_pred) + 1
+            while ins_at < len(placed) and placed[ins_at] in relocate and placed[ins_at] < i:
+                ins_at += 1
+        else:
+            ins_at = 0
+        placed.insert(ins_at, i)
+
+    for i in relocate:
+        anchor_id = meta[i][2]
+        old_el = chosen.get(i)
+        if old_el is None:
+            stats["dead_fixed"] += 1
+        else:
+            stats["relocated"] += 1
+            o_si = _find_sec_of(old_el)
+            if "toc-silent-anchor" in (old_el.get("class") or []):
+                old_el.decompose()
+            elif old_el.get("id") is not None:
+                del old_el["id"]
+            if o_si >= 0:
+                dirty.add(o_si)
+        k = placed.index(i)
+        pred_el = chosen.get(placed[k - 1]) if k > 0 else None
+        succ_el = None
+        for j in placed[k + 1:]:
+            if j in relocate and j > i:
+                continue  # jeszcze nieprzeniesiona — jej stary element leży w złym miejscu
+            cand = chosen.get(j)
+            if cand is not None and cand.parent is not None:
+                succ_el = cand
+                break
+        if pred_el is not None and pred_el.parent is not None:
+            si = _find_sec_of(pred_el)
+            span = _new_silent(si, anchor_id)
+            pred_el.insert_after(span)
+        elif succ_el is not None and succ_el.parent is not None:
+            si = _find_sec_of(succ_el)
+            span = _new_silent(si, anchor_id)
+            succ_el.insert_before(span)
+        else:
+            si = next((s for s, sp in enumerate(soups) if sp is not None and sp.find("section")), -1)
+            if si < 0:
+                continue
+            span = _new_silent(si, anchor_id)
+            soups[si].find("section").insert(0, span)
+        chosen[i] = span
+        dirty.add(si)
+
+    specials_front = []
+    specials_back = []
+    first_mov = movable[0]
+    for i, m in enumerate(meta):
+        if m[2] in _TOC_SPECIAL_TARGETS:
+            (specials_front if i < first_mov else specials_back).append(i)
+    new_order = specials_front + placed + specials_back
+    new_meta = [(int(meta[i][0]), meta[i][1], meta[i][2]) for i in new_order]
+
+    # Weryfikacja końcowa (ta sama reguła co analizator: pozycja < poprzedniej = poza kolejnością)
+    _, pos_of = _index_ids()
+    occ, _ = _index_ids()
+    prev_p = None
+    remaining = 0
+    for _lvl, _t, tid in new_meta:
+        if tid in _TOC_SPECIAL_TARGETS:
+            continue
+        els = occ.get(tid) or []
+        if not els:
+            remaining += 1
+            continue
+        p = pos_of.get(id(els[0]))
+        if prev_p is not None and p < prev_p:
+            remaining += 1
+        else:
+            prev_p = p
+    stats["remaining"] = remaining
+
+    out_sections = list(chunk_sections)
+    for si in dirty:
+        if 0 <= si < len(soups) and soups[si] is not None:
+            out_sections[si] = str(soups[si])
+    return out_sections, _render_toc_nav_html(new_meta, toc_heading), new_meta, stats
 
 
 def build_fallback_toc_from_html(
@@ -6268,6 +7141,17 @@ def _resolve_annot_target_page(reader: PdfReader, annot_obj) -> int | None:
     return None
 
 
+def _pdf_open_with_bookmarks_panel(writer) -> None:
+    """v1.7.7: PDF otwiera się z panelem zakładek po lewej (PageMode /UseOutlines), jeśli ma zakładki."""
+    try:
+        from pypdf.generic import NameObject
+        root = writer._root_object
+        if "/Outlines" in root:
+            root[NameObject("/PageMode")] = NameObject("/UseOutlines")
+    except Exception:
+        pass
+
+
 def inject_pdf_bookmarks(pdf_path: str, toc_meta: list[tuple[int, str, str]], has_cover: bool) -> bool:
     if not toc_meta or not os.path.exists(pdf_path):
         return False
@@ -6304,6 +7188,7 @@ def inject_pdf_bookmarks(pdf_path: str, toc_meta: list[tuple[int, str, str]], ha
 
         parent_stack: dict[int, object] = {}
         prev_lvl = 0
+        last_tgt_pg = 0
         for idx, (lvl, title, _) in enumerate(toc_meta):
             if idx >= len(link_targets):
                 break
@@ -6315,9 +7200,15 @@ def inject_pdf_bookmarks(pdf_path: str, toc_meta: list[tuple[int, str, str]], ha
             prev_lvl = norm_lvl
 
             parent = parent_stack.get(norm_lvl - 1) if norm_lvl > 1 else None
-            ref = writer.add_outline_item(title=title, page_number=max(0, link_targets[idx] - 1), parent=parent)
+            # v1.7.5: strony docelowe zakładek ściśle niemalejące (zabezpieczenie przed cofnięciem w panelu PDF)
+            tgt_pg = max(0, link_targets[idx] - 1)
+            if tgt_pg < last_tgt_pg:
+                tgt_pg = last_tgt_pg
+            last_tgt_pg = tgt_pg
+            ref = writer.add_outline_item(title=title, page_number=tgt_pg, parent=parent)
             parent_stack[norm_lvl] = ref
 
+        _pdf_open_with_bookmarks_panel(writer)
         temp_pdf = pdf_path + ".toc_tmp.pdf"
         with open(temp_pdf, "wb") as f_out:
             writer.write(f_out)
@@ -6353,6 +7244,69 @@ def _to_xhtml_safe(fragment: str) -> str:
         flags=re.IGNORECASE,
     )
     return fragment
+
+def mark_chapter_starts(chunk_sections: list[str], toc_meta: list[tuple[int, str, str]]) -> tuple[list[str], int]:
+    """
+    v1.7.6: oznacza początki rozdziałów (wpisy TOC poziomu 1) klasą 'chapter-start' →
+    w PDF każdy rozdział zaczyna się od nowej strony, a EPUB dzieli się na osobne pliki rozdziałów.
+    """
+    targets = {t for lvl, _ti, t in toc_meta if int(lvl) == 1 and t not in ("cover-page", "glossary-appendix")}
+    if not targets:
+        return chunk_sections, 0
+    out = list(chunk_sections)
+    marked = 0
+    for i, sec in enumerate(out):
+        if "id=" not in sec:
+            continue
+        sp = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for el in sp.find_all(id=True):
+            if el.get("id") not in targets:
+                continue
+            blk = el
+            if blk.name in ("span", "a", "b", "i", "em", "strong"):
+                par = blk.find_parent(["p", "h1", "h2", "h3", "h4", "div", "li"])
+                if par is not None:
+                    blk = par
+                else:
+                    nxt = blk.find_next_sibling()
+                    if nxt is not None:
+                        blk = nxt
+            _add_heading_class(blk, "chapter-start")
+            marked += 1
+            changed = True
+        if changed:
+            out[i] = str(sp)
+    return out, marked
+
+
+def _split_epub_chapters(soup: BeautifulSoup) -> list[str]:
+    """v1.7.6: dzieli treść EPUB na fragmenty: nowy plik przed każdym rozdziałem ('chapter-start') i przed Glosariuszem."""
+    for sec in list(soup.find_all("section")):
+        cls = " ".join(sec.get("class") or [])
+        if "glossary-appendix" in cls:
+            continue
+        sec_id = sec.get("id")
+        if sec_id:
+            keep = soup.new_tag("span", id=sec_id)
+            sec.insert(0, keep)
+        sec.unwrap()
+    split_nodes: set[int] = set()
+    for el in soup.find_all(class_="chapter-start"):
+        top = el
+        while top.parent is not None and top.parent is not soup:
+            top = top.parent
+        split_nodes.add(id(top))
+    for el in soup.find_all("section", class_="glossary-appendix"):
+        split_nodes.add(id(el))
+    parts: list[list] = [[]]
+    for node in list(soup.contents):
+        if id(node) in split_nodes and any(str(x).strip() for x in parts[-1]):
+            parts.append([])
+        parts[-1].append(node)
+    out = ["".join(str(n) for n in grp) for grp in parts]
+    return [frag for frag in out if frag.strip()]
+
 
 def export_html_to_epub(
     epub_path: str,
@@ -6395,6 +7349,7 @@ figure.image-zone {{ text-align: center; margin: 1em auto; page-break-inside: av
 figure.image-zone img {{ max-width: 100%; height: auto; }}
 figure.image-zone figcaption {{ font-size: 0.85em; color: #555; margin-top: 0.4em; }}
 section.glossary-appendix {{ page-break-before: always; margin-top: 1.5em; }}
+.chapter-start {{ page-break-before: always; break-before: page; margin-top: 1.5em; }}
 table, table.glossary-table {{ width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.9em; table-layout: fixed; }}
 table.glossary-table th, table.glossary-table td {{ width: 50%; word-break: normal; overflow-wrap: break-word; }}
 th, td {{ border: 1px solid #bbb; padding: 6px 8px; text-align: left; }}
@@ -6433,8 +7388,20 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
                         mtype, _ = mimetypes.guess_type(abs_img)
                         embedded_images.append((f"images/{img_name}", abs_img, mtype or "image/png"))
 
-        content_body = _to_xhtml_safe(str(soup))
-        content_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+        # v1.7.6: osobny plik XHTML na każdy rozdział — czytniki zawsze zaczynają rozdział od nowej strony
+        try:
+            epub_parts = _split_epub_chapters(soup)
+        except Exception:
+            epub_parts = [str(soup)]
+        if not epub_parts:
+            epub_parts = [str(soup)]
+        part_files = ["content.xhtml"] if len(epub_parts) == 1 else [f"chapter_{n:03d}.xhtml" for n in range(1, len(epub_parts) + 1)]
+        id_to_file: dict[str, str] = {}
+        content_docs: list[tuple[str, str]] = []
+        for fname, frag in zip(part_files, epub_parts):
+            for el_id in re.findall(r'\sid="([^"]+)"', frag):
+                id_to_file.setdefault(el_id, fname)
+            content_docs.append((fname, f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{target_lang}" lang="{target_lang}"{dir_attr}>
 <head>
@@ -6442,20 +7409,21 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
   <link rel="stylesheet" type="text/css" href="style.css" />
 </head>
 <body>
-{content_body}
+{_to_xhtml_safe(frag)}
 </body>
 </html>
-"""
+"""))
+        first_file = part_files[0]
 
         nav_items = []
         if toc_meta:
             for lvl, title, target_id in toc_meta:
-                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"content.xhtml#{target_id}"
+                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"{id_to_file.get(target_id, first_file)}#{target_id}"
                 lvl_c = max(1, min(int(lvl), 4))
                 prefix = "– " if lvl_c >= 2 else ""
                 nav_items.append(f'      <li class="toc-lvl-{lvl_c}"><a href="{href}">{prefix}{html_lib.escape(title)}</a></li>')
         else:
-            nav_items.append(f'      <li class="toc-lvl-1"><a href="content.xhtml">{safe_title}</a></li>')
+            nav_items.append(f'      <li class="toc-lvl-1"><a href="{first_file}">{safe_title}</a></li>')
 
         nav_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
@@ -6478,7 +7446,7 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
         ncx_points = []
         if toc_meta:
             for p_order, (_, title, target_id) in enumerate(toc_meta, start=1):
-                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"content.xhtml#{target_id}"
+                href = "cover.xhtml" if (target_id == "cover-page" and has_cover) else f"{id_to_file.get(target_id, first_file)}#{target_id}"
                 ncx_points.append(
                     f'    <navPoint id="navPoint-{p_order}" playOrder="{p_order}">\n'
                     f'      <navLabel><text>{html_lib.escape(title)}</text></navLabel>\n'
@@ -6489,7 +7457,7 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
             ncx_points.append(
                 '    <navPoint id="navPoint-1" playOrder="1">\n'
                 f'      <navLabel><text>{safe_title}</text></navLabel>\n'
-                '      <content src="content.xhtml" />\n'
+                f'      <content src="{first_file}" />\n'
                 '    </navPoint>'
             )
 
@@ -6512,8 +7480,9 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
             '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />',
             '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />',
             '    <item id="css" href="style.css" media-type="text/css" />',
-            '    <item id="content" href="content.xhtml" media-type="application/xhtml+xml" />',
         ]
+        for n_doc, (fname, _doc) in enumerate(content_docs, start=1):
+            manifest_items.append(f'    <item id="content{n_doc}" href="{fname}" media-type="application/xhtml+xml" />')
         spine_items = []
 
         if has_cover and os.path.exists(cover_png):
@@ -6522,7 +7491,8 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
             spine_items.append('    <itemref idref="cover" />')
 
         spine_items.append('    <itemref idref="nav" />')
-        spine_items.append('    <itemref idref="content" />')
+        for n_doc in range(1, len(content_docs) + 1):
+            spine_items.append(f'    <itemref idref="content{n_doc}" />')
 
         for idx_img, (zip_rel, _, mtype) in enumerate(embedded_images, start=1):
             manifest_items.append(f'    <item id="img_{idx_img}" href="{zip_rel}" media-type="{mtype}" />')
@@ -6560,7 +7530,8 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
             zf.writestr("OEBPS/style.css", epub_css, compress_type=zipfile.ZIP_DEFLATED)
             zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
             zf.writestr("OEBPS/toc.ncx", toc_ncx, compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("OEBPS/content.xhtml", content_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+            for fname, doc in content_docs:
+                zf.writestr(f"OEBPS/{fname}", doc, compress_type=zipfile.ZIP_DEFLATED)
 
             if has_cover and os.path.exists(cover_png):
                 cover_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -6813,6 +7784,7 @@ img {{ width: 58%; height: auto; opacity: {opacity}; }}
                 stamped_count += 1
 
         if stamped_count > 0:
+            _pdf_open_with_bookmarks_panel(writer)
             with open(tmp_out_pdf, "wb") as f_out:
                 writer.write(f_out)
             os.replace(tmp_out_pdf, pdf_path)
@@ -6889,6 +7861,7 @@ def apply_pdf_invisible_signature(pdf_path: str, tag: str = FINGERPRINT_TAG) -> 
         for page in writer.pages:
             page[NameObject("/ACX_ID")] = TextStringObject(sig_b64)
 
+        _pdf_open_with_bookmarks_panel(writer)
         with open(tmp_out, "wb") as f_out:
             writer.write(f_out)
         os.replace(tmp_out, pdf_path)
@@ -7552,11 +8525,41 @@ _LANG_STOPWORDS = {
 }
 
 
+_CITATION_SIGNAL_RES = [
+    re.compile(r"\b(?:1[5-9]|20)\d{2}\b"),
+    re.compile(r"\b(?:Press|Publishing|Publications?|Publishers?|Ltd|Inc|Co\.|Company|University|Verlag|Uitgewers|Books|Editora|Edições|Review|Journal|Magazine)\b"),
+    re.compile(r"\b(?:op\.?\s?cit|Ibid|ibidem|Tamże|tamże|loc\.?\s?cit|vol\.|tom\.|s\.\s?\d|pp?\.\s?\d)", re.IGNORECASE),
+    re.compile(r"^\s*(?:\[\d{1,4}\]|\d{1,4}[.)]\s)"),
+    re.compile(r"(?:^|[\s,;(])(?:[A-Z]\.\s?){1,3}[A-Z][a-zà-ÿ'’-]+,"),
+    re.compile(r"https?://|www\.", re.IGNORECASE),
+]
+
+
+def _is_citation_text(txt: str) -> bool:
+    """v1.7.6 (T5): akapit bibliograficzny / przypis źródłowy — tytuły dzieł zostają w oryginale."""
+    t = (txt or "").strip()
+    if len(t) < 12:
+        return False
+    return sum(1 for r in _CITATION_SIGNAL_RES if r.search(t)) >= 2
+
+
+def _is_bibliography_block(plain: str) -> bool:
+    """T5: blok tekstu gęsto wypełniony odwołaniami bibliograficznymi (lata + wydawcy/op. cit./[n])."""
+    t = plain or ""
+    if len(t) < 120:
+        return False
+    years = len(_CITATION_SIGNAL_RES[0].findall(t))
+    pubs = len(_CITATION_SIGNAL_RES[1].findall(t)) + len(_CITATION_SIGNAL_RES[2].findall(t)) + len(re.findall(r"\[\d{1,4}\]", t))
+    return years >= max(3, len(t) // 400) and pubs >= 2
+
+
 def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "") -> tuple[bool, str]:
     """Odrzuca blok, jeśli korektor przełączył się na angielski lub oddał oryginał (np. portugalski)."""
     plain = re.sub(r"\s+", " ", (text or "")).strip()
     if len(plain) < 90:
         return True, ""
+    if _is_bibliography_block(plain):
+        return True, ""  # v1.7.6 (T5): bibliografia/przypisy — oryginalne tytuły dzieł to nie wyciek języka
 
     words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
     if len(words) < 15:
@@ -7582,6 +8585,194 @@ def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "")
             return False, "brak polskich znaków i słów funkcyjnych"
 
     return True, ""
+
+
+def reflow_pdf_source_text(text: str) -> str:
+    """
+    v1.7.6 (T1): pypdf łamie tekst co linię druku (~70–80 zn.). Korektor AI dostawał źródło pocięte w pół zdania,
+    a wycinek dla pod-bloku kończył się na końcu LINII — AI dopisywało wtedy niedokończony akapit albo ucinało zdanie.
+    Ta funkcja odtwarza akapity: linie są łączone, a nowy akapit zaczyna się tylko po zdaniu zakończonym w krótszej
+    linii (koniec akapitu w druku) lub przed kwestią dialogową. Strony (\n\n) rozcięte w pół zdania też są sklejane.
+    """
+    if not text or "\n" not in text:
+        return text or ""
+    blocks = [b for b in re.split(r"\n[ \t]*\n", text) if b.strip()]
+    all_lens = sorted(len(ln.strip()) for b in blocks for ln in b.splitlines() if ln.strip())
+    if not all_lens:
+        return text
+    typical = all_lens[int(len(all_lens) * 0.8)] if len(all_lens) >= 5 else max(all_lens)
+    short_lim = max(20, int(typical * 0.85))
+
+    def _join(prev: str, nxt: str) -> str:
+        if re.search(r"[^\W\d_]-$", prev) and nxt[:1].isalpha():
+            return prev + nxt          # dzielenie wyrazu / enklityka (dando-me)
+        return prev + " " + nxt
+
+    heading_lim = max(60, int(typical * 0.6))
+
+    def _is_heading_line(t: str) -> bool:
+        """v1.7.6: krótka samodzielna linia tytułu / numeru rozdziału (bez kropki) — nie wolno jej sklejać z tekstem."""
+        t = t.strip()
+        if not t or len(t) > heading_lim or t.endswith((",", ";", "-", "–", ":")):
+            return False
+        if re.fullmatch(r"(?:\d{1,3}|[IVXLC]{1,7})\.?", t):
+            return True
+        return t[:1].isupper() or t[:1].isdigit()
+
+    paras: list[str] = []
+    for b in blocks:
+        cur = ""
+        prev_len = 0
+        cur_lines = 0
+        for raw_ln in b.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if not cur:
+                cur, prev_len, cur_lines = ln, len(ln), 1
+                continue
+            starts_dialog = ln[:1] in ("–", "—", "-", "«", "„", '"', "“")
+            starts_upper = ln[:1].isupper() or ln[:1].isdigit() or starts_dialog
+            new_para = _text_ends_sentence(cur) and (prev_len < short_lim or starts_dialog)
+            # tytuł rozdziału: pojedyncza krótka linia bez kropki, po której zaczyna się nowe zdanie
+            if not new_para and cur_lines == 1 and starts_upper and _is_heading_line(cur):
+                new_para = True
+            if new_para:
+                paras.append(cur)
+                cur, cur_lines = ln, 1
+            else:
+                cur = _join(cur, ln)
+                cur_lines += 1
+            prev_len = len(ln)
+        if cur:
+            # granica strony w pół zdania → sklej z poprzednim akapitem
+            if paras and not _text_ends_sentence(paras[-1]) and _text_starts_lowercase(cur):
+                paras[-1] = _join(paras[-1], cur)
+            else:
+                paras.append(cur)
+    return "\n\n".join(paras)
+
+
+_SENT_BOUNDARY_RE = re.compile(r"[.!?…][\"”»’)]*\s+|\n\n")
+
+
+def _snap_excerpt_start(src: str, pos: int, max_back: int = 400) -> int:
+    """T1: początek wycinka źródła cofnięty do początku zdania/akapitu (nigdy w pół zdania)."""
+    if pos <= 0:
+        return 0
+    lo = max(0, pos - max_back)
+    best = -1
+    for m in _SENT_BOUNDARY_RE.finditer(src, lo, pos):
+        best = m.end()
+    return best if best >= 0 else lo if lo == 0 else pos
+
+
+def _snap_excerpt_end(src: str, pos: int, max_fwd: int = 500) -> int:
+    """T1: koniec wycinka źródła przesunięty do końca zdania (nigdy w pół zdania)."""
+    if pos >= len(src):
+        return len(src)
+    m = _SENT_BOUNDARY_RE.search(src, pos, min(len(src), pos + max_fwd))
+    return m.end() if m else min(len(src), pos + max_fwd)
+
+
+def _p_word_stems(txt: str) -> list[str]:
+    return [w[:4] for w in re.findall(r"[^\W\d_]{2,}", (txt or "").lower())]
+
+
+def _merge_restarted_pair(a_txt: str, b_txt: str) -> tuple[str | None, str]:
+    """
+    T3: rozpoznaje parę akapitów, w której B zaczyna od nowa zdanie, którym urwał się A
+    (np. 'jego wątroba była głęboko zmieniona. Inna chmura… pokrywała dużą' ¶ 'Głęboko zmieniony. Kolejna chmura…').
+    Zwraca (scalony_tekst, tryb) albo (None, '').
+    """
+    a_words = a_txt.split()
+    if len(a_words) < 4 or not b_txt:
+        return None, ""
+    b_st = _p_word_stems(b_txt)
+    if len(b_st) < 4:
+        return None, ""
+    a_ends = _text_ends_sentence(a_txt)
+    a_st_all = _p_word_stems(a_txt)
+    # 1) cały A to (prawie) początek B — A jest zbędnym, wcześniejszym duplikatem
+    if len(a_st_all) >= 6:
+        head = b_st[: len(a_st_all) + 3]
+        sm = difflib.SequenceMatcher(None, a_st_all, head, autojunk=False)
+        if sum(bl.size for bl in sm.get_matching_blocks()) / len(a_st_all) >= (0.80 if a_ends else 0.65):
+            return b_txt, "drop_a"
+    if a_ends:
+        return None, ""
+    # 2) ogon A pokrywa się z początkiem B — przytnij A przed powtórzeniem i dołącz B
+    word_stems = [(_p_word_stems(w) or [""])[0] for w in a_words]
+    best_i = None
+    for i in range(max(1, len(a_words) - 60), len(a_words) - 4):
+        seg = [x for x in word_stems[i:] if x]
+        if len(seg) < 5:
+            continue
+        head = b_st[: len(seg) + 3]
+        sm = difflib.SequenceMatcher(None, seg, head, autojunk=False)
+        if sum(bl.size for bl in sm.get_matching_blocks()) / len(seg) >= 0.60 and seg[0] in b_st[:5]:
+            best_i = i
+            break
+    if best_i is None:
+        return None, ""
+    keep = " ".join(a_words[:best_i]).rstrip()
+    if keep and _text_ends_sentence(keep):
+        return keep, "trim_a"  # A kończy się pełnym zdaniem przed powtórzeniem — B zostaje osobnym akapitem
+    b_join = b_txt.lstrip(" –—-")
+    if keep and not _text_ends_sentence(keep) and b_join[:1].isupper() and not b_join[:2].isupper():
+        b_join = b_join[:1].lower() + b_join[1:]
+    return (keep + " " + b_join).strip(), "merge_tail"
+
+
+def _merge_restarted_paragraphs_soup(root) -> int:
+    """T3: scala/usuwa akapity 'zaczęte od nowa' wewnątrz jednego dokumentu (paczki lub sekcji)."""
+    n = 0
+    for a in list(root.find_all("p")):
+        if a.parent is None or a.get("id") or a.find(True) is not None:
+            continue
+        b = a.find_next_sibling()
+        if b is None or b.name != "p" or b.get("id") or b.find(True) is not None:
+            continue
+        merged, mode = _merge_restarted_pair(a.get_text(" ", strip=True), b.get_text(" ", strip=True))
+        if merged is None:
+            continue
+        if mode == "trim_a":
+            a.string = merged
+        else:
+            b.string = merged
+            a.decompose()
+        n += 1
+    return n
+
+
+def merge_restarted_paragraphs_across_sections(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """T3: to samo na styku sąsiednich paczek (ostatni <p> sekcji N + pierwszy <p> sekcji N+1)."""
+    out = list(chunk_sections)
+    total = 0
+    for i in range(len(out) - 1):
+        if "<p" not in out[i] or "<p" not in out[i + 1]:
+            continue
+        sa = BeautifulSoup(out[i], "html.parser")
+        sb = BeautifulSoup(out[i + 1], "html.parser")
+        pa = [x for x in sa.find_all("p") if x.get_text(strip=True)]
+        pb = [x for x in sb.find_all("p") if x.get_text(strip=True)]
+        if not pa or not pb:
+            continue
+        a, b = pa[-1], pb[0]
+        if a.get("id") or b.get("id") or a.find(True) is not None or b.find(True) is not None:
+            continue
+        a_txt, b_txt = a.get_text(" ", strip=True), b.get_text(" ", strip=True)
+        merged, mode = _merge_restarted_pair(a_txt, b_txt)
+        if merged is None and not _text_ends_sentence(a_txt) and _text_starts_lowercase(b_txt) and len(a_txt) >= 15:
+            merged, mode = a_txt + " " + b_txt, "join_lower"
+        if merged is None:
+            continue
+        a.string = merged
+        if mode != "trim_a":
+            b.decompose()
+        out[i], out[i + 1] = str(sa), str(sb)
+        total += 1
+    return out, total
 
 
 def _trim_to_sentence_boundary(text: str, max_chars: int) -> str:
@@ -7647,6 +8838,13 @@ def proofread_html_chunk(
         return f"\n<p>{tok}</p>\n"
     body_html = re.sub(r"<!--\s*image\s*-->|<div[^>]*class=[\"']docling-image-slot[\"'][^>]*>\s*</div>", _mask_slot, body_html, flags=re.IGNORECASE)
     body_soup = BeautifulSoup(body_html, "html.parser")
+    try:
+        n_heal_pr = _heal_split_paragraphs_soup(body_soup)
+        if n_heal_pr:
+            body_html = str(body_soup)
+            print(f"  🩹 Szkic: sklejono {n_heal_pr} akapit(ów) rozciętych granicą strony przed korektą.")
+    except Exception:
+        pass
     orig_txt_len = len(body_soup.get_text(" ", strip=True))
     if orig_txt_len < 15:
         return False
@@ -7669,10 +8867,14 @@ def proofread_html_chunk(
     else:
         cur_nodes: list[str] = []
         cur_txt_len = 0
+        last_node = None
         for node in top_nodes:
             n_html = str(node)
             n_txt_len = len(node.get_text(" ", strip=True)) if hasattr(node, "get_text") else len(str(node).strip())
-            if cur_nodes and (cur_txt_len + n_txt_len > max_block_chars):
+            # v1.7.5 (P3): nie tnij pod-bloku w środku zdania (chyba że blok urósłby ponad 1,6× limitu)
+            safe_cut = last_node is None or _block_ends_sentence(last_node) or cur_txt_len > int(max_block_chars * 1.6)
+            last_node = node
+            if cur_nodes and (cur_txt_len + n_txt_len > max_block_chars) and safe_cut:
                 blocks.append(("\n".join(cur_nodes), max(1, cur_txt_len)))
                 cur_nodes = []
                 cur_txt_len = 0
@@ -7682,6 +8884,10 @@ def proofread_html_chunk(
             blocks.append(("\n".join(cur_nodes), max(1, cur_txt_len)))
 
     src_clean = re.sub(r"\n{3,}", "\n\n", (source_text or "")).strip()
+    try:
+        src_clean = reflow_pdf_source_text(src_clean)  # v1.7.6 (T1): akapity zamiast linii druku
+    except Exception:
+        pass
     has_source = len(src_clean) >= 20
 
     gloss_rule = f"\n6. GLOSSARY ENFORCEMENT (HIGHEST PRIORITY): {glossary_prompt}" if glossary_prompt else ""
@@ -7779,14 +8985,9 @@ def proofread_html_chunk(
             else:
                 s_pos = max(0, int(start_ratio * len(src_clean)))
                 e_pos = min(len(src_clean), int(end_ratio * len(src_clean)))
-                if s_pos > 0:
-                    nl_prev = src_clean.rfind("\n", 0, s_pos)
-                    if nl_prev != -1 and (s_pos - nl_prev) <= 180:
-                        s_pos = nl_prev + 1
-                if e_pos < len(src_clean):
-                    nl_next = src_clean.find("\n", e_pos)
-                    if nl_next != -1 and (nl_next - e_pos) <= 180:
-                        e_pos = nl_next
+                # v1.7.6 (T1): granice wycinka na początku/końcu ZDANIA, nie na końcu linii druku
+                s_pos = _snap_excerpt_start(src_clean, s_pos)
+                e_pos = _snap_excerpt_end(src_clean, e_pos)
                 max_blk_src = max(1000, int(blk_txt_len * 1.45) + 250)
                 src_excerpt = _trim_to_sentence_boundary(src_clean[s_pos:e_pos].strip(), max_blk_src)
             user_msg = f"<SOURCE_TEXT>\n{src_excerpt}\n</SOURCE_TEXT>\n\n<DRAFT_HTML>\n{blk_html}\n</DRAFT_HTML>"
@@ -7885,6 +9086,21 @@ def proofread_html_chunk(
                         and corr_txt_len < int(blk_txt_len * 0.90)
                     )
                     lang_ok, lang_reason = _passes_language_guard(corr_plain, target_lang_name, src_excerpt if has_source else "")
+                    # v1.7.6 (T2): blok szkicu kończył się pełnym zdaniem, a korekta kończy się w pół zdania
+                    # (AI dopisało niedokończony akapit ze źródła albo ucięło koniec) → odrzuć
+                    if lang_ok:
+                        d_last = [x.get_text(" ", strip=True) for x in blk_soup.find_all("p")]
+                        d_last = [t for t in d_last if t and not re.fullmatch(r"ACXIMGSLOT\d+END", t)]
+                        c_last = [x.get_text(" ", strip=True) for x in corr_soup.find_all("p")]
+                        c_last = [t for t in c_last if t and not re.fullmatch(r"ACXIMGSLOT\d+END", t)]
+                        if d_last and c_last and _text_ends_sentence(d_last[-1]) and not _text_ends_sentence(c_last[-1]):
+                            lang_ok, lang_reason = False, "urwany koniec bloku (zdanie bez zakończenia — dopisek/ucięcie ze źródła)"
+                    # v1.7.5 (P4): blok zaczyna się kontynuacją zdania (mała litera) — AI nie może jej wyciąć
+                    if lang_ok and _text_starts_lowercase(blk_plain):
+                        d_first = (_normalize_text(blk_plain).split() or [""])[0][:4]
+                        c_first = _normalize_text(corr_plain)[:120]
+                        if d_first and d_first not in c_first:
+                            lang_ok, lang_reason = False, "zgubiony początek bloku (kontynuacja zdania z poprzedniej strony)"
 
                     m_sig = _eng_sig(eng["api_url"], eng["model_id"])
                     if not corrected or not (min_len <= corr_txt_len <= max_len) or not p_ratio_ok or suspicious_ellipsis or not lang_ok:
@@ -7933,7 +9149,25 @@ def proofread_html_chunk(
     if not any_block_improved:
         return False
 
+    # v1.7.5 (P4): powtórzona końcówka zdania na styku pod-bloków korekty
+    for k_b in range(1, len(final_blocks)):
+        try:
+            trimmed, did_trim = _trim_block_boundary_overlap(final_blocks[k_b - 1], final_blocks[k_b])
+            if did_trim:
+                final_blocks[k_b] = trimmed
+                print(f"  ✂️ Usunięto powtórzony fragment zdania na styku bloków {k_b}/{k_b + 1}.")
+        except Exception:
+            pass
+
     merged_corrected = "\n".join(final_blocks)
+    try:
+        mc_soup = BeautifulSoup(merged_corrected, "html.parser")
+        n_rs = _merge_restarted_paragraphs_soup(mc_soup)
+        if n_rs:
+            merged_corrected = str(mc_soup)
+            print(f"  🧵 Scalono {n_rs} akapit(ów) z powtórzonym/urwanym zdaniem.")
+    except Exception:
+        pass
     for tok, orig_b64 in b64_map.items():
         merged_corrected = re.sub(re.escape(tok), lambda _, v=orig_b64: v, merged_corrected, flags=re.IGNORECASE)
     for tok, orig_slot in slot_map.items():
@@ -8033,7 +9267,9 @@ def _qg_check_language_by_paragraphs(
     target_lang: str,
 ) -> list[str]:
     issues: list[str] = []
-    if len(html_plain) >= 90:
+    all_p_qg = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    cit_share = (sum(1 for t in all_p_qg if _is_citation_text(t)) / len(all_p_qg)) if all_p_qg else 0.0
+    if len(html_plain) >= 90 and cit_share < 0.5:  # v1.7.6 (T5): paczka-bibliografia pomija miarę całościową
         words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
         if len(words) >= 15:
             if target_lang == "pl":
@@ -8056,7 +9292,7 @@ def _qg_check_language_by_paragraphs(
                         issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({ov:.0%} zbieżności)")
 
     src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", (src_plain or "").lower()))
-    p_texts = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    p_texts = [t for t in all_p_qg if not _is_citation_text(t)]
     if not p_texts:
         return issues
 
@@ -9499,8 +10735,18 @@ if __name__ == "__main__":
             base_name,
             extract_source_book_title(input_pdf, epub_data["title"] if epub_data else ""),
         ]
-        toc_translated = apply_toc_numbering(toc_translated, book_titles=book_title_refs)
-        print(f"🔢 Numerowanie spisu treści: AKTYWNE ({len(toc_translated)} pozycji — spójne w spisie i rozdziałach).")
+        orig_nums = {}
+        if not is_epub:
+            try:
+                orig_nums = detect_original_chapter_numbers(input_pdf, toc_translated)
+            except Exception:
+                orig_nums = {}
+        toc_translated = apply_toc_numbering(toc_translated, book_titles=book_title_refs, orig_numbers=orig_nums)
+        globals()["_TOC_NUMBERS_FROM_ORIGINAL"] = bool(orig_nums)
+        if orig_nums:
+            print(f"🔢 Numerowanie spisu treści: z ORYGINAŁU ({len(orig_nums)} numerów rozdziałów, wpisy bez numeru w oryginale — bez numeru).")
+        else:
+            print(f"🔢 Numerowanie spisu treści: AKTYWNE ({len(toc_translated)} pozycji — spójne w spisie i rozdziałach).")
     if is_epub:
         print(f"✓ EPUB przygotowany: {epub_data['img_count']} grafik w {images_dir}.")
     else:
@@ -10418,6 +11664,10 @@ if __name__ == "__main__":
         .toc-synced-heading {
             font-weight: 700 !important;
         }
+        .chapter-start {
+            page-break-before: always;
+            break-before: page;
+        }
         .toc-main-title {
             font-size: 16pt;
             border-bottom: 2px solid #2b4c7e;
@@ -10718,6 +11968,15 @@ if __name__ == "__main__":
             f"podkreślenie={'TAK' if BOOK_HEADING_UNDERLINE else 'NIE'})"
         )
 
+        # v1.7.5 (P6): literówki terminów glosariusza w tytułach spisu treści (z zachowaniem odmiany)
+        if toc_translated and use_glossary:
+            try:
+                toc_term_fixes = fix_toc_title_term_misspellings(toc_translated, load_glossary_dict(glossary_file))
+                for old_t, new_t in toc_term_fixes:
+                    print(f"🔤 TOC ↔ glosariusz: „{old_t}” → „{new_t}”")
+            except Exception as e_tf:
+                print(f"[!] Ostrzeżenie: korekta terminów w tytułach TOC nie powiodła się: {e_tf}")
+
         chunk_sections = []
         section_meta: list[tuple[int, int, int, bool]] = []
         matched_anchors: dict[int, str] = {}
@@ -10907,6 +12166,39 @@ if __name__ == "__main__":
             chunk_sections, removed_dup_tocs = strip_duplicate_toc_from_html(chunk_sections, toc_titles=known_toc_titles)
             if removed_dup_tocs:
                 print(f"✂️ Usunięto zduplikowany oryginalny Spis treści z treści książki ({removed_dup_tocs} blok).")
+
+        # v1.7.6 (T3): zdania urwane / zaczęte od nowa na styku paczek
+        try:
+            chunk_sections, n_cross = merge_restarted_paragraphs_across_sections(chunk_sections)
+            if n_cross:
+                print(f"🧵 Scalono {n_cross} zdań rozciętych na styku paczek.")
+        except Exception as e_cross:
+            print(f"[!] Ostrzeżenie: scalanie zdań na styku paczek nie powiodło się: {e_cross}")
+
+        # v1.7.5: GLOBALNA monotoniczność zakładek TOC w całym dokumencie (nie tylko w obrębie paczki)
+        if toc_html and toc_meta:
+            try:
+                chunk_sections, toc_html, toc_meta, mono_stats = enforce_global_toc_monotonic(
+                    chunk_sections, toc_meta, toc_heading
+                )
+                if any(mono_stats.get(k) for k in ("reordered", "relocated", "dead_fixed", "p_fixed", "dups_removed")):
+                    print(
+                        "🧭 Kolejność zakładek TOC (globalnie): "
+                        f"przestawione wpisy={mono_stats['reordered']}, przeniesione kotwice={mono_stats['relocated']}, "
+                        f"naprawione martwe={mono_stats['dead_fixed']}, <p>→<h2>/kotwica={mono_stats['p_fixed']}, "
+                        f"zdublowane id={mono_stats['dups_removed']} | pozostało poza kolejnością: {mono_stats['remaining']}"
+                    )
+            except Exception as e_mono:
+                print(f"[!] Ostrzeżenie: globalna kontrola kolejności zakładek TOC nie powiodła się: {e_mono}")
+
+        # v1.7.6: każdy rozdział (wpis TOC poziomu 1) od nowej strony w PDF i w osobnym pliku EPUB
+        if toc_meta:
+            try:
+                chunk_sections, n_ch = mark_chapter_starts(chunk_sections, toc_meta)
+                if n_ch:
+                    print(f"📄 Rozdziały od nowej strony (PDF) i w osobnych plikach (EPUB): {n_ch}")
+            except Exception as e_ch:
+                print(f"[!] Ostrzeżenie: oznaczanie początków rozdziałów nie powiodło się: {e_ch}")
 
         if AI_IMAGE_CAPTIONING and not SHOW_IMAGE_DEBUG_CAPTIONS:
             loc_vis_eng = (
