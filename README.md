@@ -13,13 +13,17 @@
 
 **Aquarius Codex Pro** is a privacy-first AI desktop application for translating, proofreading, auditing, and maintaining full-length **PDF** and **EPUB** books across **27 target languages (including RTL)** into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats.
 
-Built for long, complex books (even 2,000+ pages), it splits documents into resilient chunks, preserves layout and formulas via **Docling**, runs parallel bilingual AI proofreading, includes a companion **Backup Analyzer** (0–100 quality score, PDF audit & cloud sync), and offers a zero-token **Quick Rebuild** & **Instant Cover Swap** toolkit. Works **100% offline** after one-time activation of a free Non-Commercial key.
+Built for long, complex books (even 2,400+ pages), it splits documents into resilient chunks, preserves layout, images, and formulas via **Docling**, runs parallel bilingual AI proofreading, includes a companion **Backup Analyzer** (0–100 quality score, PDF audit & cloud sync), and offers a zero-token **Quick Rebuild** & **Instant Cover Swap** toolkit. Works **100% offline** after one-time activation of a free Non-Commercial key.
 
 ---
 
 ## 🖥️ Interface Preview
 
-![Aquarius Codex Pro GUI](assets/Aquarius_GUI3.png)
+### Main Translator HUD (`v1.7.9`)
+![Aquarius Codex Pro GUI](assets/EN_GUI.jpg)
+
+### Companion Backup Diagnostics & Quality Analyzer (`v1.7.9`)
+![Aquarius Codex Pro Backup Analyzer](assets/BA_EN_GUI.jpg)
 
 ---
 
@@ -31,7 +35,7 @@ Built for long, complex books (even 2,000+ pages), it splits documents into resi
   - **⚡ Hybrid Mode (`HY_`):** Combines fast drafts (**Google Translate** or local LLM, with optional official **Google Cloud Translation** backup on `HTTP 429`) with parallel cloud/local **#4 AI Proofreading ("Language Teacher")** and automatic failover.
   - **☁️ Cloud Only (`CL_` — 3-Engine Cascade):** Chains up to 3 cloud engines with automatic failover on rate limits (`HTTP 429/503`), per-key RPM limiter, and smart health/cooldown supervision.
 - **🆕 One-Click "Update Free Models":** Syncs curated free models (`models.json`) from `aquariuscodex.com` directly into your Hybrid and Cloud lists (shows API key status, never overwrites selected or custom models, and works offline via cache).
-- **AI Creativity & Reasoning Controls:** Dedicated **AI Creativity (temperature)** slider and **⚡ Disable Reasoning / Thinking** toggle for fast, timeout-free runs on Gemma 4, Qwen 3, and GLM Flash.
+- **AI Creativity, Reasoning & Vision Captions:** Dedicated **AI Creativity (temperature)** slider, **⚡ No Think (Disable Reasoning)** toggle for Gemma 4 / Qwen 3 / GLM Flash, and optional **🖼️ AI Captions** for illustrations.
 - **▶ Continue from Backup & Wrong-File Guard:** Clicking **START TRANSLATION** automatically detects an existing saved backup and offers to continue, start over keeping a backup copy, overwrite, or pick another folder (`📂`)—no manual restore needed. A built-in guard also stops the run if you accidentally drop an already-translated or mismatched file.
 - **Native PDF & EPUB Input + Safe Pause/Resume:** Pause or recover safely from interruptions—completed chunks, Docling Markdown cache, and proofread states are preserved in `progress.json`.
 
@@ -46,16 +50,16 @@ Built for long, complex books (even 2,000+ pages), it splits documents into resi
 - **🎓 AI Proofread (`CO_`, formerly `PR_`):** Standalone style, inflection, and error proofreading of an already translated PDF/EPUB using the **#4 AI Teacher**, with sentence-boundary reflow and anti-truncation guards.
 - **🖼️ Full-Bleed A4 Custom Cover & ⚡ Instant Cover Swap:** Replace or prepend a custom cover (`PNG/JPG/WEBP`) at full A4 size—or click **⚡** to swap page 1 of a finished PDF (and matching EPUB) in **2 seconds with 0 AI**.
 
-### 🔍 Backup Analyzer & Quality Assurance (`Backup_Analyzer.vbs`)
-- **Dedicated Companion App (`Backup_Analyzer.vbs` / `Analiza.bat` / `analiza_backup.py`):** Audits entire `backup/` libraries or single books without spending AI tokens.
-- **⭐ 0–100 Quality Score (`A+` / `A` / `B`) & PDF Audit:** Compares every chunk 1:1 against the original to detect truncated text, duplicates, and language leaks, plus audits the **rendered PDF** (cover, bookmarks, images, glossary) and saves reports to `Raports/`.
-- **Targeted Chunk Repair:** Reset only critical (`--reset-bad`), truncated (`✂️ --reset-truncated`), or specific chunks (`--reset-chunks 197,389`) so only those chunks are re-translated on resume.
-- **⚖️ Compare A vs B:** Compare two backup folders (e.g., two AI models or before/after edits) side by side on the final `.html`.
-- **📑 Local Backup Copies & ☁️ Cloud Backup Sync:** Create one-click `… — kopia N` snapshots before edits, and sync `backup/` (and reports) with a cloud folder (e.g., Google Drive) via **⬆️ Upload / ⬇️ Download / 🔄 Both ways** across multiple computers without deleting books.
+### 🔍 Backup Analyzer & Quality Diagnostics (`Backup_Analyzer.vbs`)
+- **Dedicated Companion App (`Backup_Analyzer.vbs` / `Analiza.bat` / `analiza_backup.py`):** Audits the entire `backup/` directory, a single book folder, or **selected books** without spending AI tokens, with **LOAD SAVED** instant report loading.
+- **⭐ 0–100 Quality Score (`A+` / `A` / `B`) & Final Book Audit:** Compares every chunk 1:1 against the original to detect truncated text, duplicates, language leaks, and OCR artifacts, plus inspects the **Final Book (HTML + PDF)**—TOC/PDF outline order, images & visual duplicates (`dHash`), Vision captions, and 4-column Glossary / SQLite status.
+- **Targeted Chunk Repair:** One-click **RESET BAD CHUNKS** (`--reset-bad`), **✂️ RESET TRUNCATED** (`--reset-truncated`), **DAMAGED + TRUNCATED**, or CLI `--reset-chunks 197,389`—with optional auto-copy to `pdf_out/` so only damaged chunks are re-translated.
+- **⚖️ Compare A vs B & Saved Reports:** Compare two backup folders (e.g., two AI models or before/after edits) side by side on the final `.html`, and save/open full reports in `Raports/`.
+- **📑 Local Copies & ☁️ Cloud Backup Sync:** Create one-click `… — kopia N` snapshots before edits, and sync `backup/` (and reports) with a cloud folder (e.g., Google Drive) via **⬆️ Upload / ⬇️ Download / 🔄 Both ways** across multiple computers without deleting books.
 
 ### 🧪 Scientific Mode & 📚 4-Column Smart Glossary (+ SQLite)
 - **🧪 Scientific / Technical Mode:** Enables Docling formula enrichment, protects LaTeX and chemistry notation, auto-sets temperature to `0.05`, and renders crisp native **vector SVG (`ziamath`) / MathML** equations.
-- **📖 4-Column Smart Glossary (`Original | Translation | ✍️ Human Edit | Notes`):** Auto-detects key terms before translation, updates every 25 pages, generates a formatted **Glossary Appendix**, supports **Hot-Reload** for `rules.txt` & Teacher prompt, **🛡️ Terminology Guardian**, **🗄️ SQLite Version History** (tracks which glossary/rules hash was used per chunk), and `🔧 Apply to HTML` for targeted fixes.
+- **📖 4-Column Smart Glossary (`Original | Translation | ✍️ Human Edit | Notes`):** Auto-detects key terms before translation, updates every 25 pages, generates a formatted **Glossary Appendix**, supports **Hot-Reload** for `rules.txt` & Teacher prompt, **🛡️ Terminology Guardian**, **🗄️ SQLite Version History** (tracks which glossary/rules hash and models were used per chunk), and `🔧 Apply to HTML` for targeted fixes.
 
 ### 📖 Document Structure, Export & UX
 - **Multi-Format Export:** Outputs ready-to-read **HTML**, **PDF** (opens with the bookmarks panel visible on the left, full-bleed 300 DPI A4 cover, every chapter on a new page, original chapter numbering via `TOC No.`, clickable bookmarks), and **EPUB 3** (one file per chapter + `toc.ncx` for older e-readers).
