@@ -9,11 +9,11 @@
   <a href="assets/ZH_README.md">🇨🇳 中文</a>
 </p>
 
-# Aquarius Codex Pro v1.6.5 | Hybrid AI Book Translator
+# Aquarius Codex Pro v1.7.9 | Hybrid AI Book Translator
 
-**Aquarius Codex Pro** is a privacy-first AI desktop application for translating, proofreading, and maintaining full-length **PDF** and **EPUB** books into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats.
+**Aquarius Codex Pro** is a privacy-first AI desktop application for translating, proofreading, auditing, and maintaining full-length **PDF** and **EPUB** books across **27 target languages (including RTL)** into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats.
 
-Built for long, complex books (even 2,000+ pages), it splits documents into resilient chunks, preserves layout and formulas via **Docling**, runs parallel bilingual AI proofreading, and includes a zero-token **Quick Rebuild** & **Instant Cover Swap** toolkit for maintaining your digital library.
+Built for long, complex books (even 2,000+ pages), it splits documents into resilient chunks, preserves layout and formulas via **Docling**, runs parallel bilingual AI proofreading, includes a companion **Backup Analyzer** (0–100 quality score, PDF audit & cloud sync), and offers a zero-token **Quick Rebuild** & **Instant Cover Swap** toolkit. Works **100% offline** after one-time activation of a free Non-Commercial key.
 
 ---
 
@@ -25,34 +25,42 @@ Built for long, complex books (even 2,000+ pages), it splits documents into resi
 
 ## ✨ Key Features
 
-### 🤖 Multi-Engine AI & Parallel Pipeline
-- **3 Operating Modes (HUD Hexagonal Engine Cards):**
-  - **🏠 Local Only:** 100% offline via OpenAI-compatible APIs (e.g., **LM Studio**) for complete privacy.
-  - **⚡ Hybrid Mode:** Combine fast drafts (**Google Translate** or local LLM) with parallel cloud/local **#4 AI Proofreading ("Language Teacher")** and automatic failover.
-  - **☁️ Cloud Only (3-Engine Cascade):** Chain up to 3 cloud engines with automatic failover on rate limits (`HTTP 429/503`) and smart health/cooldown supervision.
+### 🤖 Multi-Engine AI, Profiles & Parallel Pipeline
+- **3 Operating Modes with Per-Mode Profiles (`🌱 ECO` · `⚖️ STANDARD` · `💎 PREMIUM`):**
+  - **🏠 Local Only (`LO_`):** 100% offline via OpenAI-compatible APIs (**LM Studio / Ollama**), with an optional **Google Translate draft + local LLM proofreading** mode for faster runs on modest hardware.
+  - **⚡ Hybrid Mode (`HY_`):** Combines fast drafts (**Google Translate** or local LLM, with optional official **Google Cloud Translation** backup on `HTTP 429`) with parallel cloud/local **#4 AI Proofreading ("Language Teacher")** and automatic failover.
+  - **☁️ Cloud Only (`CL_` — 3-Engine Cascade):** Chains up to 3 cloud engines with automatic failover on rate limits (`HTTP 429/503`), per-key RPM limiter, and smart health/cooldown supervision.
+- **🆕 One-Click "Update Free Models":** Syncs curated free models (`models.json`) from `aquariuscodex.com` directly into your Hybrid and Cloud lists (shows API key status, never overwrites selected or custom models, and works offline via cache).
 - **AI Creativity & Reasoning Controls:** Dedicated **AI Creativity (temperature)** slider and **⚡ Disable Reasoning / Thinking** toggle for fast, timeout-free runs on Gemma 4, Qwen 3, and GLM Flash.
-- **Low-Spec PC Support (`Docling → Google Translate`):** Translate full books without a dedicated GPU or paid API limits while keeping clean paragraphs, headings, and clickable PDF bookmarks.
-- **Native PDF & EPUB Input + Pause/Resume:** Safely pause or recover from power outages—completed chunks and proofread states are cached in `progress.json`.
+- **▶ Continue from Backup & Wrong-File Guard:** Clicking **START TRANSLATION** automatically detects an existing saved backup and offers to continue, start over keeping a backup copy, overwrite, or pick another folder (`📂`)—no manual restore needed. A built-in guard also stops the run if you accidentally drop an already-translated or mismatched file.
+- **Native PDF & EPUB Input + Safe Pause/Resume:** Pause or recover safely from interruptions—completed chunks, Docling Markdown cache, and proofread states are preserved in `progress.json`.
 
-### 🎓 Standalone Proofreading & 🔧 Zero-Token Maintenance (`--rebuild`)
-- **🎓 Dedicated Proofread Tab (`PR_`):** Proofread already translated PDF or EPUB files without re-translating, with independent **Local / Hybrid / Cloud** mode selection and parallel multi-engine workers.
-- **🔧 Quick Rebuild (`--rebuild` · 0 AI Tokens):** Restore finished HTML chunks from `backup/` (auto-detected or manually picked via **📦 Folder**) to rebuild clean PDF/EPUB in minutes with 6 toggleable repair filters:
+### 🎓 Standalone Proofreading (`CO_`) & 🔧 Zero-Token Quick Rebuild (`RE_`)
+- **🔧 Repair (No AI / `--rebuild` · 0 AI Tokens):** Re-assembles finished HTML chunks from `backup/` (auto-detected or picked via **📂 Folder**, with batch queue support) into clean PDF/EPUB in ~1 minute. Each rebuild saves as a **new version** (`RE_`, `RE1_`, `RE2_…`) so your original translation stays untouched, with 6 toggleable repair filters:
   - **🧹 Deduplicate:** Removes repeated adjacent paragraphs and visually duplicate images (`dHash`).
-  - **📑 Fix TOC:** Validates PDF bookmarks via PDFium and rebuilds clean TOC from `H1/H2` headings if source bookmarks are broken.
+  - **📑 Fix TOC:** Validates PDF bookmarks via PDFium (including page-number bookmarks) and rebuilds clean TOC from `H1/H2` headings when source bookmarks are broken.
   - **✨ Clean `$...$`:** Strips spurious LaTeX artifacts around quotes in non-scientific books.
-  - **🖼️ Clean Images:** Hides debug image filenames in final exports.
-  - **✂️ Headers & Old TOC:** Strips repeating running headers and duplicated printed tables of contents.
+  - **🖼️ Clean Images:** Hides debug image filenames and replaces stray `"image"` placeholders with proper image slots.
+  - **✂️ Headers & Old TOC:** Strips repeating running headers, footers, and duplicated printed tables of contents (optimized for huge 1,000+ entry TOCs).
   - **🧠 AI Translate TOC (optional):** Translates only the original bookmark titles (~3 sec) without touching book text.
+- **🎓 AI Proofread (`CO_`, formerly `PR_`):** Standalone style, inflection, and error proofreading of an already translated PDF/EPUB using the **#4 AI Teacher**, with sentence-boundary reflow and anti-truncation guards.
 - **🖼️ Full-Bleed A4 Custom Cover & ⚡ Instant Cover Swap:** Replace or prepend a custom cover (`PNG/JPG/WEBP`) at full A4 size—or click **⚡** to swap page 1 of a finished PDF (and matching EPUB) in **2 seconds with 0 AI**.
 
-### 🧪 Scientific Mode & 📚 3-Column Smart Glossary
-- **🧪 Scientific / Technical Mode:** Enables Docling formula enrichment, protects LaTeX and chemistry notation, auto-sets temperature to `0.05`, and renders crisp native **vector SVG (`ziamath`) / MathML** equations.
-- **📖 3-Column Glossary (`Original | Translation | Human Edit → AI Teacher`):** Auto-detects key terms before translation, updates every 25 pages, generates a formatted **Glossary Appendix**, and lets you apply human edits directly to existing HTML chunks (`🔧 Apply to HTML`) for targeted re-proofreading.
+### 🔍 Backup Analyzer & Quality Assurance (`Backup_Analyzer.vbs`)
+- **Dedicated Companion App (`Backup_Analyzer.vbs` / `Analiza.bat` / `analiza_backup.py`):** Audits entire `backup/` libraries or single books without spending AI tokens.
+- **⭐ 0–100 Quality Score (`A+` / `A` / `B`) & PDF Audit:** Compares every chunk 1:1 against the original to detect truncated text, duplicates, and language leaks, plus audits the **rendered PDF** (cover, bookmarks, images, glossary) and saves reports to `Raports/`.
+- **Targeted Chunk Repair:** Reset only critical (`--reset-bad`), truncated (`✂️ --reset-truncated`), or specific chunks (`--reset-chunks 197,389`) so only those chunks are re-translated on resume.
+- **⚖️ Compare A vs B:** Compare two backup folders (e.g., two AI models or before/after edits) side by side on the final `.html`.
+- **📑 Local Backup Copies & ☁️ Cloud Backup Sync:** Create one-click `… — kopia N` snapshots before edits, and sync `backup/` (and reports) with a cloud folder (e.g., Google Drive) via **⬆️ Upload / ⬇️ Download / 🔄 Both ways** across multiple computers without deleting books.
 
-### 📖 Document Structure, Protection & UX
-- **Multi-Format Export:** Outputs ready-to-read **HTML**, **PDF (300 DPI covers, clickable bookmarks, optional TOC numbering)**, and **EPUB 3**.
-- **Non-Commercial Attribution:** Localized colophon, subtle 4% logo watermark, Zero-Width fingerprint (EPUB/HTML), and per-page `/ACX_ID` PDF metadata signature.
-- **Futuristic HUD Interface (4 Languages):** English, Polish, Russian, and Chinese; live status LEDs, one-click model fetcher (`🔄`) and chat tester (`⚡`), per-provider API key memory, collapsible logs, and optional email notifications.
+### 🧪 Scientific Mode & 📚 4-Column Smart Glossary (+ SQLite)
+- **🧪 Scientific / Technical Mode:** Enables Docling formula enrichment, protects LaTeX and chemistry notation, auto-sets temperature to `0.05`, and renders crisp native **vector SVG (`ziamath`) / MathML** equations.
+- **📖 4-Column Smart Glossary (`Original | Translation | ✍️ Human Edit | Notes`):** Auto-detects key terms before translation, updates every 25 pages, generates a formatted **Glossary Appendix**, supports **Hot-Reload** for `rules.txt` & Teacher prompt, **🛡️ Terminology Guardian**, **🗄️ SQLite Version History** (tracks which glossary/rules hash was used per chunk), and `🔧 Apply to HTML` for targeted fixes.
+
+### 📖 Document Structure, Export & UX
+- **Multi-Format Export:** Outputs ready-to-read **HTML**, **PDF** (opens with the bookmarks panel visible on the left, full-bleed 300 DPI A4 cover, every chapter on a new page, original chapter numbering via `TOC No.`, clickable bookmarks), and **EPUB 3** (one file per chapter + `toc.ncx` for older e-readers).
+- **27 Target Languages (incl. RTL) & 4 GUI Languages:** Interface available in English (`EN`), Polish (`PL`), Russian (`RU`), and Chinese (`ZH`), with live status LEDs, one-click model fetcher (`🔄`) and chat tester (`⚡`), per-provider API key memory, collapsible logs, and optional email notifications.
+- **Built-In Support, Updates & Attribution:** In-app **📘 User Guide** (4 practical scenarios), quiet **🔄 Daily Update Check**, **🐞 Report a Bug** (auto-masks API keys, emails, and Windows username), **🔑 Free Non-Commercial Key Activation**, localized colophon, subtle 4% logo watermark, Zero-Width fingerprint (EPUB/HTML), and per-page `/ACX_ID` PDF metadata signature.
 
 ---
 
@@ -62,25 +70,30 @@ Built for long, complex books (even 2,000+ pages), it splits documents into resi
 | :--- | :---: | :--- | :--- |
 | **Google Gemini** | ✅ Yes | [Google AI Studio](https://aistudio.google.com/app/apikey) | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | **Groq** | ✅ Yes | [Groq Console](https://console.groq.com/keys) | `https://api.groq.com/openai/v1` |
-| **Z.ai (GLM Flash)** | ✅ Yes | [Z.ai Console](https://z.ai/) | `https://api.z.ai/api/paas/v4` |
+| **Cerebras** | ✅ Yes | [Cerebras Cloud](https://cloud.cerebras.ai/) | `https://api.cerebras.ai/v1` |
+| **Mistral AI** | ✅ Yes (Experiment) | [Mistral Console](https://console.mistral.ai/api-keys/) | `https://api.mistral.ai/v1` |
 | **NVIDIA NIM** | ✅ Yes | [NVIDIA Build](https://build.nvidia.com/) | `https://integrate.api.nvidia.com/v1` |
 | **Cohere** | ✅ Yes | [Cohere Dashboard](https://dashboard.cohere.com/api-keys) | `https://api.cohere.ai/compatibility/v1` |
-| **Mistral AI** | ✅ Yes | [Mistral Console](https://console.mistral.ai/api-keys/) | `https://api.mistral.ai/v1` |
+| **Z.ai (GLM Flash)** | ✅ Yes | [Z.ai Console](https://z.ai/) | `https://api.z.ai/api/paas/v4` |
 | **OpenRouter** | ✅ Yes (`:free`) | [OpenRouter Keys](https://openrouter.ai/keys) | `https://openrouter.ai/api/v1` |
-| **Google Translate** | ✅ Free (No key) | *No registration required* | `https://translate.googleapis.com/translate_a/single` |
+| **DeepSeek API** | 💳 Low-cost | [DeepSeek Platform](https://platform.deepseek.com/) | `https://api.deepseek.com/v1` |
+| **Google Translate** | ✅ Free (No key) | *No registration required* *(optional Google Cloud Translation key as 429 backup)* | `https://translate.googleapis.com/translate_a/single` |
 
 ### Quick Engine Configuration
 1. Get a free API key from any provider above and open **Aquarius Codex Pro → ⚙️ AI Engine**.
-2. Choose **🏠 Local Only**, **⚡ Hybrid**, or **☁️ Cloud Only** and click **⚙** on any hexagonal engine card.
-3. Pick a **Preset**, paste your API key (saved automatically per provider), and click **⚡** to test the model (`HTTP 200`).
+2. Choose **🏠 Local Only**, **⚡ Hybrid**, or **☁️ Cloud Only** (and an optional **ECO / STANDARD / PREMIUM** profile), then click **⚙** on any hexagonal engine card.
+3. Pick a **Preset** (or click **🆕 Update Free Models**), paste your API key (saved automatically per provider), and click **⚡** to test the model (`HTTP 200`).
 
 ---
 
 ## 🚀 Quick Start (Windows)
 
+**Requirements:** Windows 10/11 · **Python 3.10+** (3.12 recommended) · **Microsoft Edge or Google Chrome** (for PDF export) · **Microsoft WebView2 Runtime** (pre-installed on Windows 11).
+
 1. **Download or clone** this repository.
-2. Run **`install.bat`** to automatically create the Python virtual environment (`venv`) and install all dependencies.
-3. Launch the app, drag & drop your PDF or EPUB, choose your engines, and click **▶ START TRANSLATION**.
+2. Run **`Install.bat`** to verify requirements, create the Python virtual environment (`venv`), and install all dependencies.
+3. Launch the translator via **`START.bat`** *(or **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`** for a clean window without console)*, drop your PDF or EPUB, choose your engines, and click **▶ START TRANSLATION**.
+4. Audit finished books and repair individual chunks anytime via **`Backup_Analyzer.vbs`** *(or **`Analiza.bat`**)*.
 
 ---
 
