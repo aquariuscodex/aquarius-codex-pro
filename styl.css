@@ -1,0 +1,143 @@
+/* --- USTAWIENIA STRONY I DRUKU --- */
+@page {
+    size: A4;
+    margin: 1.5cm;
+}
+
+/* Pierwsza strona (okładka) bez marginesów, od krawędzi do krawędzi */
+@page :first {
+    margin: 0;
+}
+
+/* --- PODSTAWOWA TYPOGRAFIA KSIĄŻKI --- */
+body {
+    font-family: 'Georgia', 'Book Antiqua', 'Times New Roman', serif;
+    font-size: 11.5pt;
+    line-height: 1.55;
+    color: #1a1a1a;
+    background-color: #ffffff;
+    margin: 0;
+    padding: 0;
+    
+    /* Równe krawędzie akapitów i dzielenie wyrazów (wymaga <html lang="pl">) */
+    text-align: justify;
+    hyphens: auto;
+    -webkit-hyphens: auto;
+}
+
+/* --- OKŁADKA --- */
+.cover-page {
+    width: 100%;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    page-break-after: always;
+    break-after: page;
+    margin: 0;
+    padding: 0;
+    overflow: hidden; /* Gwarantuje, że okładka nie wypchnie tekstu */
+}
+
+.cover-page img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    margin: 0;
+}
+
+/* --- NAGŁÓWKI ROZDZIAŁÓW --- */
+h1, h2, h3, h4 {
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    color: #111111;
+    text-align: left;
+    line-height: 1.25;
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+    
+    /* Nagłówek nigdy nie zostanie sam na dole strony bez pierwszego akapitu */
+    page-break-after: avoid;
+    break-after: avoid;
+}
+
+h1 {
+    font-size: 18pt;
+    border-bottom: 1px solid #dddddd;
+    padding-bottom: 4pt;
+}
+
+h2 {
+    font-size: 14.5pt;
+}
+
+h3 {
+    font-size: 12.5pt;
+}
+
+/* --- AKAPITY I CYTATY --- */
+p {
+    margin-top: 0;
+    margin-bottom: 0.7em;
+    text-indent: 1.2em; /* Klasyczne wcięcie pierwszego wiersza akapitu */
+    
+    /* Ochrona przed tzw. bękartami i szewcami (pojedyncze linie na przełomie stron) */
+    orphans: 3;
+    widows: 3;
+}
+
+/* Pierwszy akapit zaraz po nagłówku bez wcięcia (standard typograficzny) */
+h1 + p, h2 + p, h3 + p, h4 + p {
+    text-indent: 0;
+}
+
+blockquote {
+    margin: 1em 1.5em;
+    padding-left: 1em;
+    border-left: 3px solid #cccccc;
+    font-style: italic;
+    color: #333333;
+}
+
+/* --- TABELE --- */
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.2em 0;
+    font-size: 9.5pt;
+    line-height: 1.35;
+    
+    /* Blokada przecięcia tabeli w połowie strony */
+    page-break-inside: avoid;
+    break-inside: avoid;
+}
+
+th, td {
+    border: 1px solid #bbbbbb;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+}
+
+th {
+    background-color: #f2f2f2;
+    font-weight: bold;
+}
+
+/* --- ILUSTRACJE I WYKRESY --- */
+img, figure {
+    max-width: 100%;
+    max-height: 85vh; /* NOWE: Zapobiega wychodzeniu obrazka poza stronę A4 */
+    object-fit: contain; /* NOWE: Skaluje obrazek z zachowaniem proporcji */
+    display: block;
+    margin: 1em auto;
+    page-break-inside: avoid;
+    break-inside: avoid;
+}
+
+figcaption {
+    font-size: 9pt;
+    color: #555555;
+    text-align: center;
+    margin-top: 4pt;
+    font-style: italic;
+}

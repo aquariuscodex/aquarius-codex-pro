@@ -1,13 +1,50 @@
+# Prywatne ustawienia i klucze
 gui_config.json
 .env
+.env.*
+
+# Wyniki, kopie, logi
 backup/
+BAK/
+_patch_backups/
+Claude outputs/
 pdf_out/
 logs/
+Raports/
+bug_reports/
 *.bak
 *.pdf
 *.epub
+*.sqlite
+*.sqlite3
+*_progress.json
+
+# Python
 __pycache__/
+*.pyc
+venv/
+.venv/
+venv_uszkodzony_*/
+
+# Środowisko / narzędzia
 WebView2Runtime/
 .vscode/
+.claudeignore
+Thumbs.db
+desktop.ini
+
+# Testy i robocze
 TEST/
-version/
+
+patch*.py
+glossary/private/
+analyzer_settings.json
+komendy.txt
+ideas.txt
+models_cache.json
+
+# Worker: lokalne pliki i kod backendu aktywacji (prywatne)
+cloudflare_worker/
+nfo.txt
+* — kopia.*
+AGENTS.md

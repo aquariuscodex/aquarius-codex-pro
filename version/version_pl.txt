@@ -1,0 +1,77 @@
+Aquarius Codex Pro v1.7.9
+════════════════════════════════════════════════════════════
+
+v1.7.9
++ ▶ Kontynuacja z backupu: przy ROZPOCZNIJ TŁUMACZENIE program sam wykrywa zapisane tłumaczenie i proponuje: kontynuuj z zaznaczonego backupu / zacznij od nowa z kopią starego / nadpisz / 📂 wskaż inny folder — nie trzeba już ręcznie przywracać do pdf_out/.
++ 🔁 Szybka przebudowa zapisuje NOWĄ wersję (RE_HY_…, potem RE1_, RE2_…) — pierwsze tłumaczenie zostaje nietknięte; przy kilku wersjach program pyta, którą przebudować. Korekta AI ma teraz prefiks CO_ (stare PR_ nadal rozpoznawane).
++ 🐞 Zgłoś błąd (menu Wsparcie, także w Analizatorze): opis + końcówka wybranego logu z automatycznie zamaskowanymi kluczami API, e-mailami i nazwą użytkownika; bez internetu raport zapisuje się w bug_reports/.
++ 🔄 Sprawdź aktualizacje (menu Informacje): raz na dobę cicho, znaczek 🆕 przy numerze wersji, gdy jest nowsza.
++ 🔑 Aktywacja darmowego klucza Non-Commercial (jednorazowo online, potem 100% offline) — okno w menu Informacje.
++ 🆕 „Aktualizuj darmowe modele”: lista models.json z aquariuscodex.com trafia jednym kliknięciem do list wyboru w trybach Hybryda i Tylko Chmura (z oznaczeniem, czy masz klucz API); wybrane i własne modele nie są ruszane. Działa też offline.
++ Języki interfejsu w kolejności kodów (EN, PL, RU, ZH).
++ Okładka zawsze na całą stronę A4 i normalny rozmiar tekstu w PDF — długie bloki <pre>/<code> z Doclinga zawijają się (wcześniej przeglądarka zmniejszała cały dokument).
++ Liczby rzymskie (CL, CLI…) nie są wysyłane do Google Translate (było „interfejs wiersza polecenia” zamiast CLI).
++ Lepszy tekst: cytaty z jednoelementowych list jako zwykłe akapity (prawdziwe wyliczenia zostają listą), usuwanie numerów stron PDF doklejonych na końcu akapitów, poprawny samotny cudzysłów „, zdania rozcięte podpisem/datą listu sklejane w całość.
++ Szybkość: wielkie spisy treści — wyszukiwanie stron drukowanego spisu ~70× szybsze (5 min → kilka s), szybsze czyszczenie pagin, postęp startu w logu; przy blokadzie Google (HTTP 429) program czeka ~65 s zamiast od razu przechodzić na wolny model lokalny; „Myślenie WYŁĄCZONE” działa też dla Gemmy na ścieżce zapasowej; odrzucona korekta nie wyłącza już sprawnego silnika na 10 min.
++ Naprawa: awaria składania przy książkach z ponad tysiącem rozdziałów (ValueError w synchronizacji nagłówków).
++ Analizator: przycisk ⏹ STOP, blokada resetu w trakcie kopiowania/synchronizacji, niepełna kopia oznaczana „(NIEPEŁNA)”, reset wybranych paczek z wiersza poleceń (--reset-chunks 197,389).
++ Analizator: mniej fałszywych alarmów (nazwy własne, bibliografia, transliteracja sanskrytu, daty w nagłówkach listów, streszczenia WIELKIMI LITERAMI, odmiana terminów w spisie treści) i nowy, opisany w raporcie wzór oceny — ostrzeżenia liczone proporcjonalnie do udziału paczek, błędy krytyczne bez zmian.
+
+v1.7.8
++ Analizator: przycisk „📑 Kopia” przy książce — kopia backupu obok oryginału (… — kopia 1, 2, 3…).
++ Analizator: „☁️ Kopia w chmurze” — ⬆️ Wyślij / ⬇️ Pobierz / 🔄 W obie strony: backup/ (i raporty) z folderem w chmurze, np. Dysk Google — praca na kilku komputerach. Po całych książkach, niczego nie usuwa; przy konflikcie lokalna wersja zostaje jako „… — kopia N”.
++ Analizator: przycisk „📑 Zrób kopię” przy wyborze folderu — kopia całego backup/ albo książki.
++ Zakładki PDF zapisane jako numer strony (np. PDF z konwersji HTML) są odczytywane poprawnie — wcześniej uznawano je za uszkodzone i spis budował się z ~1500 nagłówków.
++ Wielkie spisy treści (1000+ pozycji): składanie nie zawiesza się już na usuwaniu starego spisu; nagłówek przetłumaczony inaczej niż w spisie dostaje kotwicę zamiast dubla; bezpiecznik „rozdziały od nowej strony” (maks. 150).
+
+v1.7.7
++ PDF otwiera się od razu z panelem zakładek (spisem rozdziałów) po lewej stronie.
++ 📘 Instrukcja obsługi ze scenariuszami (tłumaczenie, naprawa bez AI, korekta AI, analiza i naprawa paczek, problemy) — w menu programu (Informacje) i analizatora.
++ Numery rozdziałów z oryginału: pomijanie numeru strony u góry, liczby rozbite przez PDF („1 0”), uzupełnianie pojedynczej luki; zakładki nie trafiają już do sąsiedniego rozdziału.
++ Blokada złego pliku: gotowe tłumaczenie z Aquarius w języku docelowym albo plik niepasujący do zapisanych paczek — program zatrzymuje książkę, zanim cokolwiek wyśle do AI.
+
+v1.7.6
++ 📄 Każdy rozdział zaczyna się od nowej strony w PDF, a EPUB jest dzielony na osobne pliki rozdziałów — czytniki nie zlewają już rozdziałów w jeden ciąg.
++ 🔢 Numeracja spisu treści zgodna z oryginałem: numery rozdziałów czytane z PDF (liczby, „CAPÍTULO 14”, cyfry rzymskie), przedmowa bez numeru zostaje bez numeru.
++ Widoczne, pogrubione nagłówki rozdziałów odzyskiwane z tytułu spisu treści, gdy Docling wziął tytuł za grafikę albo tłumacz przekręcił go (np. „Passes” → „19 przepustek”).
++ Koniec urwanych i powtórzonych zdań: źródło dla korekty AI składane w pełne akapity zamiast linii druku, wycinki cięte na granicy zdań, odrzucanie korekt urywających koniec bloku oraz scalanie zdań zaczętych od nowa na styku paczek.
++ Bibliografia i przypisy źródłowe (tytuły dzieł w oryginale) nie są już błędnie traktowane jako wyciek języka.
++ Analizator: porównywarka A vs B bierze pod uwagę gotowy plik .html, rozpoznaje poprawki zrobione przy składaniu, cytuje problemy z paczek w raporcie, nowy przycisk „✂️ Resetuj urwane” (--reset-truncated) oraz „📂 Otwórz raporty”; raporty zapisywane w folderze Raports/.
+
+v1.7.5
++ Zakładki spisu treści zawsze w kolejności książki (globalna kontrola całego dokumentu), strony zakładek PDF nigdy się nie cofają.
++ Sklejanie akapitów rozciętych granicą strony lub stopką „Copyright”, usuwanie powtarzających się stopek przed tłumaczeniem, podział korekty AI tylko na końcu zdania.
++ Poprawianie literówek terminów glosariusza w tytułach spisu treści (z zachowaniem odmiany).
++ Analizator: rzeczywisty audyt gotowego PDF (okładka, pasek A-/A+, Glosariusz, napisy „image”, zakładki), kontrola tytułów spisu treści względem glosariusza i skalibrowana ocena jakości 0–100.
+
+v1.7.0 – v1.7.4
++ Korekta w dwóch trybach: Tryb A — naprawa bez AI (--rebuild, 0 tokenów) i Tryb B — korekta AI; 4-kolumnowy Glosariusz z przeładowaniem na żywo (Hot-Reload) i historią wersji terminologii w SQLite.
++ Analizator backupu (analiza_backup.py + GUI): ocena paczek, wykrywanie urwanego tekstu, dubli i wycieków języka, reset uszkodzonych paczek (--reset-bad).
++ Czyszczenie pozostałości JSON z odpowiedzi AI, zamiana napisów „image” na sloty zdjęć, ochrona slotów przed korektą AI, wykrywanie zdublowanych zdjęć i śmieci OCR z tła fotografii, poprawny druk tabeli Glosariusza.
+
+v1.6.0
++ Potok równoległy (Wątek 1: Draft ⇄ Wątek 2: 🎓 #4 Korekta AI / Nauczyciel języka) z podziałem na 4 role AI (#1 TOC, #2 Glosariusz + Tytuł, #3 Draft, #4 Korekta) oraz prefiksami plików wynikowych (LO_, HY_, CL_, CO_, RE_).
++ Osobna zakładka 🎓 Korekta tłumaczenia (PR_) — redakcja i oczyszczenie już przetłumaczonego pliku PDF/EPUB bez ponownego tłumaczenia.
++ 🧪 Tryb naukowy / techniczny — rozpoznawanie wzorów w Doclingu, ochrona zapisu LaTeX i chemii (\ce{...}) oraz natywne wektorowe równania SVG (ziamath) / MathML (latex2mathml) w HTML, PDF i EPUB 3.
++ 📖 3-kolumnowy edytor Glosariusza (1. Oryginał | 2. Tłumaczenie | 3. Korekta człowieka) z priorytetem poprawek dla Nauczyciela AI, wczytywaniem plików .txt/.json oraz przyciskiem „Zastosuj w gotowych HTML” (obsługa pdf_out/ i przywracania z backup/).
++ 🔢 Opcjonalne numerowanie Spisu treści (spójne w spisie, zakładkach i pogrubionych nagłówkach rozdziałów) oraz automatyczne usuwanie żywych pagin i duplikatu oryginalnego Spisu treści.
++ Przyciski 🔄 (pobieranie modeli GET /models) i ⚡ (szybki test chat/completions), publiczna lista sprawdzonych darmowych modeli (verified_models.json), inteligentny limiter RPM oraz pomijanie błędnych kluczy/modeli (401/402/403/404).
++ Cache Markdownu Doclinga na dysku i równoległy start CPU + AI (okładka i grafiki wyodrębniane jednocześnie ze skanem TOC i Glosariusza).
+
+v1.5.0
++ Natywny potok wejściowy EPUB (bez Doclinga — wielokrotnie szybszy) → komplet HTML + PDF + EPUB 3.
++ 3 tryby pracy AI: Tylko Lokalny, Hybrydowy (lokalny + zewnętrzne silniki + Google Translate) oraz Tylko Chmura (kaskada 3 silników z bezpiecznikiem HTTP 429/503).
++ Tłumaczenie tytułu książki w nazwach plików wynikowych, automatyczny eksport do folderu chmury, retencja logów (logs/) oraz wielojęzyczny interfejs GUI (EN, PL, ZH, RU).
+
+v1.3.0 – v1.4.0
++ System Glosariusza (auto-wykrywanie pojęć ze Spisu treści i Indeksu, edycja na żywo, auto-aktualizacja co 25 str. oraz Załącznik z glosariuszem na końcu książki).
++ Klikalny Spis treści, zakładki boczne PDF, eksport EPUB 3 z okładką i grafikami, subtelny znak wodny (logo) i kolofon.
++ Kolejka wielu plików (Drag & Drop), pasek postępu na żywo i ciemny interfejs okienkowy (pywebview).
+
+v1.2.0
++ Plan B (bezpośredni LLM) dla trudnych układów wielokolumnowych, ćwiczeń i indeksów książkowych.
++ Detektor zapętleń modelu, ekstrakcja grafik rastrowych i schematów wektorowych oraz zachowanie przerw między scenami.
++ Powiadomienia e-mail Gmail SMTP (SSL 465 / STARTTLS 587) z załącznikami i hasłem przechowywanym wyłącznie w pamięci RAM.
+
+v1.0.0 – v1.1.0
++ Pierwszy lokalny potok tłumaczenia PDF (Docling + LM Studio / Ollama) z podziałem na paczki i bezpiecznym wznawianiem z progress.json.

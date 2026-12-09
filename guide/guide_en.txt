@@ -1,0 +1,138 @@
+AQUARIUS CODEX PRO — USER GUIDE
+════════════════════════════════════════════════════════════
+Four scenarios: A. First translation · B. Repair (No AI) and AI Proofread
+C. Analyzing and repairing chunks · D. Troubleshooting
+
+Important folders:
+  pdf_out\   — work in progress (chunks, progress.json) and finished PDF / EPUB
+  backup\    — a copy of every finished book (chunks, glossary, HTML)
+  logs\      — a log of every run
+  Raports\   — analyzer reports
+  glossary\  — shared rules (rules.txt), Teacher prompt, profiles
+
+
+A. FIRST TRANSLATION OF A BOOK
+════════════════════════════════════════════════════════════
+1) Set up the AI engines (once)
+   • Pick a mode: 🏠 Local Only (LM Studio / Ollama), ⚡ Hybrid
+     (fastest: Google Translate + cloud AI Proofread) or ☁️ Cloud Only.
+   • Click ⚙ next to an engine and enter the API URL, API key and Model.
+     Use 🔄 (fetch the model list) and ⚡ (test the model).
+   • Click 🔄 Check status — all active engines should turn green.
+
+2) Set the book options
+   • Target language and Pages / chunk (default 5; free cloud plans: 2–3).
+   • Pills: From p. 1 (document without a cover), TOC No. (chapter numbers
+     taken from the original), Science (formulas), No Think (faster for Gemma/Qwen),
+     Dyn. Glossary, AI Captions.
+   • Glossary tab: 🔍 Detect terms or load a ready glossary.
+     Column 3 (✍️ Human Edit) always takes priority.
+   • Settings ⚙️ → export folder (e.g. Google Drive) — finished files are copied there.
+
+3) Run
+   • Drop a PDF/EPUB file (or several at once — a "4x 📚" queue is created).
+   • Click START TRANSLATION. The ✅ X/Y counter shows finished books.
+   • PAUSE / STOP stops safely — finished chunks are kept in progress.json.
+     Pressing START again (same file, same settings) completes the rest.
+
+4) Result
+   • Finished PDF and EPUB: pdf_out\ (and the export folder). Working files are moved
+     to backup\<PREFIX>_<book>_<LANG>\. The prefix shows the mode: LO_, HY_, CL_, CO_ (AI proofreading; formerly PR_), RE_ / RE1_ / RE2_… (successive rebuilds).
+   • Run the analyzer after each book (scenario C).
+
+
+B. REPAIR (NO AI, --rebuild) AND AI PROOFREAD
+════════════════════════════════════════════════════════════
+The "Proofread" tab has two modes:
+
+🔧 Repair (No AI) — QUICK REBUILD (0 tokens, about 1 min per book)
+   Re-assembles the book from the finished chunks in backup\. Translates nothing.
+   Use it to fix layout, table of contents, bookmarks, cover or font,
+   or after a new program version with layout fixes.
+   • Book has PDF/EPUB bookmarks → 5 filters ON, "AI Translate TOC" OFF.
+   • No bookmarks but a printed TOC → 5 filters ON + AI Translate TOC ON.
+   • No TOC and no bookmarks → 5 filters ON; the TOC is built from H1/H2 headings.
+   • Keep TOC No. ON — chapter numbers are read from the original.
+   • 📂 Cover — custom cover; 📂 Folder — pick a backup folder manually
+     (default Auto). Several books can be rebuilt at once (queue).
+   • The rebuild result is saved as a NEW version: RE_HY_…, then RE1_HY_…, RE2_HY_… —
+     the first translation stays untouched. If there are several versions, the app asks which one to rebuild
+     (the newest is selected).
+
+🎓 AI Proofread — START PROOFREADING (NO TRANSLATION)
+   The AI Teacher (#4) improves style, inflection and errors of a translated file.
+   Use it after changing the rules (Glossary → 📜 Rules / 🎓 Teacher Prompt)
+   or when the translation is correct but stiff. Files get the CO_ prefix (e.g. CO_HY_Title_PL).
+
+Changing a glossary term:
+   Enter it in column 3 → 🔧 Apply to HTML chunks, then:
+   – a proper name (no inflection) → Repair (No AI);
+   – a word inflected in sentences → AI Proofread.
+
+
+C. ANALYZING AND REPAIRING CHUNKS (Backup Analyzer)
+════════════════════════════════════════════════════════════
+Start: Start_Analiza_GUI.vbs (or Analiza.bat).
+
+1) Analysis
+   • Choose 📁 Entire backup/ directory or 📖 Single book folder.
+   • Click START ANALYSIS. Every chunk is compared 1:1 with the original.
+   • ⭐ Score 0–100: 95+ = A+, 88+ = A, 75+ = B. Goal: 96 or more.
+     Below 88 the chunks are worth repairing.
+   • Click a chunk row to see a quote of the problem.
+   • 📘 Final Book tab — audit of the finished book (bookmarks, PDF, images, glossary).
+   • SAVE REPORT / 📂 OPEN REPORTS — reports are saved in Raports\.
+
+2) What the marks mean
+   • ❌ Critical — truncated text, foreign language leak, missing chapter. Fix it.
+   • ⚠️ Warnings — small duplicates, dialogue as a list, a single cut sentence.
+   • ℹ️ Info — a chunk problem already fixed during assembly. No penalty.
+
+3) Repairing chunks — THE ORDER MATTERS
+   a) RESET BAD CHUNKS (--reset-bad) — critical chunks,
+      or ✂️ RESET TRUNCATED — chunks with cut sentences.
+      A progress.json.bak backup is made and only those chunks are removed.
+   b) 📦 Restore to pdf_out/ for the book (unless you chose copying during the reset).
+      Since v1.7.9 you may skip this: on START TRANSLATION the app asks and offers
+      “▶ Continue from the selected backup” (or pick a folder with 📂).
+      WITHOUT THIS STEP a normal translation starts the book FROM SCRATCH!
+   c) In the main program load the same book and click START TRANSLATION
+      (not Quick Rebuild). The log shows "Ukończonych paczek z poprzednich sesji: X/Y"
+      (completed chunks from previous sessions).
+      Only the reset chunks are translated; the rest comes from cache.
+   d) Analyze the book again.
+
+4) ⚖️ Compare A vs B
+   Two backup folders of the same book (e.g. two AI models, or before / after changes).
+   The comparison uses the finished .html; click a row to see both texts side by side.
+
+5) 📑 Copy and ☁️ Cloud backup
+   • 📑 Copy (for the selected book) — a copy of the backup folder beside the original:
+     "… — kopia 1", "… — kopia 2"… Make one before resetting chunks.
+   • 📑 Make copy (next to 📂 Browse) — copies the whole selected folder (all of backup/ or a book).
+   • Menu ☁️ Cloud backup — choose a folder (e.g. Z:\My Drive\Aquarius Codex Pro\backup):
+     ⬆️ Upload · ⬇️ Download · 🔄 Both ways — for working on several computers.
+     The unit is a whole book; nothing is deleted. Conflict (book changed here and in the cloud):
+     the local version is kept as "… — kopia N" and the whole book is downloaded from the cloud.
+     On every computer: 🔄 before work, 🔄 after work.
+
+
+D. TROUBLESHOOTING
+════════════════════════════════════════════════════════════
+• No bookmark list on the left in the PDF — switch the viewer's side panel to
+  bookmarks (ribbon icon). New files open with the bookmarks panel.
+• Wrong chapter numbers — turn TOC No. ON and run Repair (No AI).
+  The log shows "🔢 … z ORYGINAŁU (N …)" when numbers come from the original.
+• A chapter without a visible title / bookmark in the wrong place — Repair (No AI);
+  if that does not help, the analyzer shows which chunk to reset.
+• PDF / EPUB cannot be saved — close the file in the viewer or reader and retry.
+• 401 / 403 — wrong API key; 402 — no credits; 404 — wrong model name (use 🔄);
+  429 / 503 — rate limit or overload: the program waits and switches engines;
+  a smaller chunk (2–3 pages) or a second key in Cloud #2 helps.
+• The program stopped — run the same file again: it resumes from the last chunk.
+• Translation restarted from scratch after a reset — step C.3b was skipped
+  (Restore to pdf_out/).
+• "❌ ZATRZYMANO: … GOTOWE TŁUMACZENIE…" or "…zapisane paczki sięgają nr X…" (STOPPED) —
+  a finished translation (e.g. HY_Book_PL.pdf) or a different file was loaded.
+  Load the book's ORIGINAL (also for Quick Rebuild). Nothing was changed.
+• Logs: the logs\ folder (📋 Copy in the log window copies the whole session).

@@ -1,0 +1,10 @@
+# AQUARIUS CODEX PRO — REGUŁY TŁUMACZENIA I KOREKTY (glossary\rules.txt)
+# Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą paczką — możesz dopisać
+# nową regułę w trakcie pauzy lub w locie i zapisać Ctrl+S!
+# Linie zaczynające się od # są komentarzem (nie są wysyłane do modelu AI).
+
+# --- PRZYKŁADY (odkomentuj usuwając # lub dopisz własne dla swojej serii książek) ---
+# - Ojas tłumacz jako "ojas (energia witalna)" przy pierwszym wystąpieniu, a dalej jako "ojas".
+# - Zawsze tłumacz "samadhi" jako "głębokie skupienie", nie używaj słowa "ekstaza".
+# - Nie tłumacz nazw technik źródłowych (np. Tan Sau, Wu Sau, Fook Sau, Biu Tze, Fa-Jing, Dim Mak).
+# - Zwracaj się do czytelnika w naturalnej formie "ty" zamiast oficjalnego "Pan/Pani".

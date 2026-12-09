@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-05",
+  "models": [
+    {
+      "id": "openrouter/free",
+      "name": "openrouter/free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Router: picks a random available free model for each request"
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "name": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Most-used free model on OpenRouter (Nov 2026), 1M context, reasoning MoE"
+    },
+    {
+      "id": "nvidia/nemotron-3-super-120b-a12b:free",
+      "name": "nvidia/nemotron-3-super-120b-a12b:free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "1M context, balanced quality/speed"
+    },
+    {
+      "id": "nvidia/nemotron-3.5-super-vl:free",
+      "name": "nvidia/nemotron-3.5-super-vl:free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "1M context, multimodal MoE (12B active)"
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning:free",
+      "name": "nvidia/nemotron-3.5-lightning:free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Fast small MoE (3B active) — good for drafts"
+    },
+    {
+      "id": "baidu/ernie-5.5-flash-preview:free",
+      "name": "baidu/ernie-5.5-flash-preview:free",
+      "provider": "openrouter",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Preview, 1M context — strong in Chinese"
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "name": "openai/gpt-oss-120b",
+      "provider": "groq",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Groq production model — very fast"
+    },
+    {
+      "id": "openai/gpt-oss-20b",
+      "name": "openai/gpt-oss-20b",
+      "provider": "groq",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Groq production model — fastest, lighter quality"
+    },
+    {
+      "id": "qwen/qwen3.8-27b",
+      "name": "qwen/qwen3.8-27b",
+      "provider": "groq",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Groq preview model — may be retired at short notice"
+    },
+    {
+      "id": "mistral-small-latest",
+      "name": "mistral-small-latest",
+      "provider": "mistral",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Mistral free (Experiment) plan"
+    },
+    {
+      "id": "mistral-medium-latest",
+      "name": "mistral-medium-latest",
+      "provider": "mistral",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Mistral free (Experiment) plan — better quality, lower limits"
+    },
+    {
+      "id": "open-mistral-nemo",
+      "name": "open-mistral-nemo",
+      "provider": "mistral",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Mistral free (Experiment) plan — multilingual"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "name": "gemini-3.8-flash",
+      "provider": "gemini",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Gemini API free tier"
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "name": "gemini-3.6-flash",
+      "provider": "gemini",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Gemini API free tier"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "name": "gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Gemini API free tier — high daily quota"
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "name": "gemini-3.1-flash-lite",
+      "provider": "gemini",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Gemini API free tier — high daily quota"
+    },
+    {
+      "id": "command-a-03-2025",
+      "name": "command-a-03-2025",
+      "provider": "cohere",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Cohere trial key (monthly limit)"
+    },
+    {
+      "id": "command-r-plus-08-2024",
+      "name": "command-r-plus-08-2024",
+      "provider": "cohere",
+      "tier": "free",
+      "modes": [
+        "hybrid",
+        "cloud"
+      ],
+      "roles": [
+        "translate",
+        "proofread",
+        "toc"
+      ],
+      "rpm_hint": "",
+      "note": "Cohere trial key (monthly limit)"
+    }
+  ]
+}

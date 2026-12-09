@@ -1,0 +1,52 @@
+{
+  "_comment": "Public list of verified free-tier cloud models for Aquarius Codex Pro (no API keys stored here).",
+  "updated_at": "2026-12-03",
+  "providers": {
+    "https://generativelanguage.googleapis.com/v1beta/openai": {
+      "name": "Google Gemini",
+      "models": [
+        "gemini-3.6-flash",
+        "gemini-3.8-flash"
+      ]
+    },
+    "https://api.groq.com/openai/v1": {
+      "name": "Groq",
+      "models": [
+        "openai/gpt-oss-120b"
+      ]
+    },
+    "https://integrate.api.nvidia.com/v1": {
+      "name": "NVIDIA NIM",
+      "models": [
+        "mistralai/mistral-large-4-1t-a52b",
+        "mistralai/mistral-large-4",
+        "moonshotai/kimi-k3.1-pro",
+        "deepseek-ai/deepseek-v4-flash"
+      ]
+    },
+    "https://api.cohere.ai/compatibility/v1": {
+      "name": "Cohere",
+      "models": [
+        "command-a-03-2025"
+      ]
+    },
+    "https://api.z.ai/api/paas/v4": {
+      "name": "Z.ai (GLM)",
+      "models": [
+        "glm-4.5-flash"
+      ]
+    },
+    "https://openrouter.ai/api/v1": {
+      "name": "OpenRouter",
+      "models": [
+        "openrouter/free"
+      ]
+    },
+    "https://api.deepseek.com/v1": {
+      "name": "api.deepseek.com",
+      "models": [
+        "deepseek-chat"
+      ]
+    }
+  }
+}

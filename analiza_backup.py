@@ -54,6 +54,19 @@ ARTIFACT_LATEX_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+# v1.7.10: zjedzone ukosniki LaTeX (\t->tab, \f->ff, \r->cr, \b->bs) w re.sub/JSON:
+# np. \text -> ext{ / extH2O, \times -> imes, \frac -> rac{, \rightarrow -> ightarrow, \bullet -> ullet
+CORRUPTED_LATEX_ESC_RE = re.compile(
+    r"(?:(?<![A-Za-z])ext\s*\{[^}]{1,25}\}|(?<![A-Za-z])ext[A-Z][a-z]?(?:[₀-₉0-9]|\b)|"
+    r"\b\d+(?:[.,]\d+)?\s+imes\s+10|\bimes\s+10[⁻⁰¹²³⁴⁵⁶⁷⁸⁹^-]|"
+    r"(?<![A-Za-z])rac\s*\{[^}]{1,25}\}|\bightarrow\b|\bulle?t\b)"
+)
+
+LOST_FORMULA_RE = re.compile(
+    r"formula[\s-]+not[\s-]+de[ck]oded|(?:wz[oó]r|formu[łl]a)[\s-]+nie[\s-]*(?:z?de|od)kodowan[yae]|\[formula\]|\[wz[oó]r\]",
+    flags=re.IGNORECASE,
+)
+
 UNTRANSLATED_LABELS_RE = re.compile(
     r"\b(?:Psicografada|Psicografado|Ditada\s+pel[oa]|Ditado\s+pel[oa]|"
     r"Federação\s+Espírita|Versão\s+digitalizada)\b",
@@ -146,6 +159,158 @@ def extract_visible_body_soup(raw_html: str) -> BeautifulSoup:
     if soup.body is not None:
         return BeautifulSoup(soup.body.decode_contents(), "html.parser")
     return soup
+
+
+# v1.7.9zn (kopia z tłumacza): LaTeX → tekst czytelnika — Analizator ocenia to, co zobaczy czytelnik (PDF/EPUB nie renderują LaTeX-a; czytelnik widział „$\frac{1}{60}$”)
+_LTX_SYMBOLS = {
+    "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥",
+    "neq": "≠", "ne": "≠", "approx": "≈", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←",
+    "Rightarrow": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "iff": "⇔", "implies": "⇒", "int": "∫", "iint": "∬",
+    "oint": "∮", "sum": "Σ", "prod": "Π", "partial": "∂", "nabla": "∇", "Delta": "Δ", "delta": "δ", "alpha": "α",
+    "beta": "β", "gamma": "γ", "Gamma": "Γ", "theta": "θ", "Theta": "Θ", "pi": "π", "Pi": "Π", "epsilon": "ε",
+    "varepsilon": "ε", "mu": "μ", "sigma": "σ", "Sigma": "Σ", "omega": "ω", "Omega": "Ω", "phi": "φ", "varphi": "φ",
+    "Phi": "Φ", "lambda": "λ", "Lambda": "Λ", "rho": "ρ", "tau": "τ", "eta": "η", "zeta": "ζ", "xi": "ξ", "kappa": "κ",
+    "nu": "ν", "chi": "χ", "psi": "ψ", "Psi": "Ψ", "ldots": "…", "dots": "…", "cdots": "⋯", "vdots": "⋮",
+    "propto": "∝", "equiv": "≡", "sim": "∼", "simeq": "≃", "angle": "∠", "circ": "°", "degree": "°", "prime": "′",
+    "in": "∈", "notin": "∉", "subset": "⊂", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "neg": "¬",
+    "parallel": "∥", "perp": "⊥", "therefore": "∴", "because": "∵", "cdotp": "·", "ast": "∗", "star": "⋆",
+    "langle": "⟨", "rangle": "⟩", "lbrace": "{", "rbrace": "}", "{": "{", "}": "}", "%": "%", "$": "$", "&": "&",
+    "_": "_", "#": "#", "quad": " ", "qquad": "  ", ",": " ", ";": " ", ":": " ", "!": "", " ": " ",
+}
+_LTX_FUNCS = ("sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim", "exp", "max", "min", "sinh", "cosh",
+              "tanh", "arcsin", "arccos", "arctan", "det", "deg", "sup", "inf", "lg")
+_LTX_DROP = ("left", "right", "displaystyle", "textstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl",
+             "Bigr", "limits", "nolimits", "mathrm", "mathbf", "mathit", "mathsf", "mathcal", "boldsymbol", "rm", "bf", "it")
+_SUP = dict(zip("0123456789+-−=()nixyabcdeklmoprstuvw", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱˣʸᵃᵇᶜᵈᵉᵏˡᵐᵒᵖʳˢᵗᵘᵛʷ"))
+_SUB = dict(zip("0123456789+-−=()aeioxhklmnpstj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₕₖₗₘₙₚₛₜⱼ"))
+_BR = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
+
+
+def _ltx_wrap(s: str) -> str:
+    s = s.strip()
+    if len(s) <= 1 or re.fullmatch(r"[\w.,′!]+|\([^()]*\)|√\S+|[\w.]+[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿˣʸ]+", s):
+        return s
+    return "(" + s + ")"
+
+
+def _ltx_script(s: str, table: dict, mark: str) -> str:
+    s = s.strip()
+    if s and all(ch in table for ch in s):
+        return "".join(table[ch] for ch in s)
+    return mark + (s if len(s) == 1 else "(" + s + ")")
+
+
+def latex_to_unicode(expr: str) -> str:
+    s = expr
+    s = re.sub(r"\\(?:text|textrm|textit|textbf|operatorname|mbox|mathrm|mathbf|mathit)\s*" + _BR, r"\1", s)
+    for _ in range(6):
+        prev = s
+        s = re.sub(r"\\[dt]?frac\s*" + _BR + r"\s*" + _BR,
+                   lambda m: _ltx_wrap(latex_to_unicode(m.group(1))) + "/" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
+        s = re.sub(r"\\sqrt\s*\[([^\]]+)\]\s*" + _BR,
+                   lambda m: _ltx_script(m.group(1), _SUP, "") + "√" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
+        s = re.sub(r"\\sqrt\s*" + _BR, lambda m: "√" + _ltx_wrap(latex_to_unicode(m.group(1))), s)
+        s = re.sub(r"\\sqrt\s*(\w)", r"√\1", s)
+        if s == prev:
+            break
+    s = re.sub(r"\^\s*\{?\s*\\(?:circ|degree)\s*\}?", "°", s)
+    s = re.sub(r"\^\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUP, "^"), s)
+    s = re.sub(r"_\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUB, "_"), s)
+    s = re.sub(r"\^\s*([\w+\-−])", lambda m: _ltx_script(m.group(1), _SUP, "^"), s)
+    s = re.sub(r"_\s*([\w])", lambda m: _ltx_script(m.group(1), _SUB, "_"), s)
+
+    def _cmd(m):
+        name = m.group(1)
+        if name in _LTX_SYMBOLS:
+            return _LTX_SYMBOLS[name]
+        if name in _LTX_FUNCS:
+            return name + " "
+        if name in _LTX_DROP:
+            return ""
+        return name
+    s = re.sub(r"\\([A-Za-z]+|[{}%$&_#,;:! ])", _cmd, s)
+    s = s.replace("{", "").replace("}", "")
+    s = re.sub(r"\b(" + "|".join(_LTX_FUNCS) + r") +([⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿ]+)", r"\1\2", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    s = re.sub(r"\s+([,.;)])", r"\1", s)
+    return s.strip()
+
+
+_LTX_SPAN_RE = re.compile(r"(?<![\\$])(\${1,2})(?!\s*\d+(?:[.,]\d+)?\s*\$)([^$<>]{1,800}?)(?<!\\)\1(?!\d)", flags=re.DOTALL)
+_LTX_BARE_RE = re.compile(r"\\(?:[dt]?frac|sqrt)\s*(?:\[[^\]]+\]\s*)?" + _BR + r"(?:\s*" + _BR + r")?")
+_LTX_BARE_SYM_RE = re.compile(r"\\(" + "|".join(sorted(
+    [k for k in list(_LTX_SYMBOLS) + list(_LTX_DROP) if re.fullmatch(r"[A-Za-z]{2,}", k)], key=len, reverse=True)) + r")(?![A-Za-z])")
+_LTX_SKIP_TAGS_RE = re.compile(r"(?is)<(svg|math|script|style|code|pre)\b.*?</\1>")
+
+
+def latex_to_readable_html(html_str: str) -> tuple[str, int]:
+    """v1.7.9zm: zamienia surowy LaTeX w tekście („$\\frac{1}{60}$”, „x^{2}”, „\\sqrt{a+b}”) na czytelny zapis Unicode
+    („1/60”, „x²”, „√(a+b)”). Wyrenderowane wzory (SVG/MathML), kod i skrypty zostają bez zmian."""
+    if not html_str or ("\\" not in html_str and "$" not in html_str):
+        return html_str, 0
+    n = 0
+    keep: list[str] = []
+
+    def _stash(m):
+        keep.append(m.group(0))
+        return f"\x00K{len(keep) - 1}\x00"
+    work = _LTX_SKIP_TAGS_RE.sub(_stash, html_str)
+    parts = re.split(r"(<[^>]+>)", work)
+    for i, seg in enumerate(parts):
+        if not seg or seg.startswith("<") or ("\\" not in seg and "$" not in seg):
+            continue
+
+        def _span(m):
+            nonlocal n
+            body = m.group(2)
+            if "\\" not in body and not re.search(r"[\^_{}]", body):
+                if not re.search(r"[=+\-−×·/]|^\s*[A-Za-z]\s*$|^\s*[A-Za-z][\w]{0,3}\s*$|^\s*[A-Za-z]['′]*\([^()$]{0,20}\)\s*$", body):
+                    # krótkie symbole („$2x$”, „$4t$”, „$u, v$”, „$0, 1, 2, 3$”) — ale nie kwoty („$5 a $10”: spacja przy $)
+                    if not (body == body.strip() and len(body) <= 40 and re.fullmatch(r"[\w\s,.;'′()\[\]]+", body)
+                            and all(len(w) <= 4 for w in re.findall(r"[^\W\d_]+", body))
+                            and re.search(r"[A-Za-z]", body)):
+                        return m.group(0)
+            n += 1
+            return latex_to_unicode(body)
+        seg2 = _LTX_SPAN_RE.sub(_span, seg)
+
+        def _bare(m):
+            nonlocal n
+            n += 1
+            return latex_to_unicode(m.group(0))
+        seg2 = _LTX_BARE_RE.sub(_bare, seg2)
+
+        def _bare_sym(m):
+            nonlocal n
+            n += 1
+            k = m.group(1)
+            return _LTX_SYMBOLS.get(k, "")
+        seg2 = _LTX_BARE_SYM_RE.sub(_bare_sym, seg2)
+        seg2 = re.sub(r"(?<=[\w)\]])\^(\d{1,2}|[nxy])(?![\w{])", lambda m: "".join(_SUP[ch] for ch in m.group(1)), seg2)
+        parts[i] = seg2
+    out = "".join(parts)
+    out = re.sub(r"\x00K(\d+)\x00", lambda m: keep[int(m.group(1))], out)
+    return out, n
+
+
+def _reader_text(txt: str) -> str:
+    """Tekst tak, jak zobaczy go czytelnik po złożeniu (LaTeX zamieniony na zapis Unicode)."""
+    if not txt or ("\\" not in txt and "$" not in txt):
+        return txt
+    try:
+        return latex_to_readable_html(txt.replace("<", "‹").replace(">", "›"))[0]
+    except Exception:
+        return txt
+
+
+_FORMULA_START_RE = re.compile(
+    r"^(?:[^\s=]{1,18}\s*=|(?:log|ln|lg|sin|cos|tan|cot|lim|exp|max|min|d[a-zα-ω]?/d|d[²³]|∫|√|[a-zα-ω]\s*[(/=+\-−×·]))",
+)
+
+
+def _is_formula_para(txt: str) -> bool:
+    t = (txt or "").strip()
+    return bool(_FORMULA_START_RE.match(t)) or ("=" in t[:30] and len(re.findall(r"[^\W\d_]{4,}", t[:40])) <= 2)
 
 
 def extract_visible_body_text(soup: BeautifulSoup) -> str:
@@ -300,6 +465,177 @@ def detect_target_lang_from_folder(folder_name: str) -> str:
 
 
 # ============================================================
+# PROFIL SKRYPTU I JĘZYKA DOCELOWEGO (SYNCHRONIZACJA Z AQUARIUS_TRANSLATOR)
+# ============================================================
+_SCRIPT_CHAR_RES = {
+    "cjk_zh": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
+    "cjk_ja": re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
+    "cjk_ko": re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f\u4e00-\u9fff]"),
+    "cjk": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]"),
+    "cyrillic": re.compile(r"[\u0400-\u052f]"),
+    "arabic": re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]"),
+    "hebrew": re.compile(r"[\u0590-\u05ff]"),
+    "greek": re.compile(r"[\u0370-\u03ff\u1f00-\u1fff]"),
+    "thai": re.compile(r"[\u0e00-\u0e7f]"),
+    "devanagari": re.compile(r"[\u0900-\u097f]"),
+    "latin": re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż\u0100-\u024f\u1e00-\u1eff]"),
+}
+_LETTER_ANY_RE = re.compile(r"[^\W\d_]")
+_SENT_END_EXT_RE = re.compile(r'[.!?…"”»。！？．」』》】）״।॥؟۔ฯๆ]\s*$')
+_CONT_END_EXT_RE = re.compile(r'[.!?…:;,"”»\)\]\-–—。！？．、：；」』》】）״।॥؟؛۔ฯๆ]\s*$')
+
+_LANG_TO_SCRIPT_CODE = {
+    "zh": ("zh", "cjk", "cjk_zh", False),
+    "zh-cn": ("zh", "cjk", "cjk_zh", False),
+    "zh-tw": ("zh", "cjk", "cjk_zh", False),
+    "zh-hans": ("zh", "cjk", "cjk_zh", False),
+    "zh-hant": ("zh", "cjk", "cjk_zh", False),
+    "chinese": ("zh", "cjk", "cjk_zh", False),
+    "ja": ("ja", "cjk", "cjk_ja", False),
+    "jp": ("ja", "cjk", "cjk_ja", False),
+    "japanese": ("ja", "cjk", "cjk_ja", False),
+    "ko": ("ko", "cjk", "cjk_ko", False),
+    "kr": ("ko", "cjk", "cjk_ko", False),
+    "korean": ("ko", "cjk", "cjk_ko", False),
+    "ru": ("ru", "cyrillic", "cyrillic", False),
+    "russian": ("ru", "cyrillic", "cyrillic", False),
+    "uk": ("uk", "cyrillic", "cyrillic", False),
+    "ukrainian": ("uk", "cyrillic", "cyrillic", False),
+    "bg": ("bg", "cyrillic", "cyrillic", False),
+    "sr": ("sr", "cyrillic", "cyrillic", False),
+    "mk": ("mk", "cyrillic", "cyrillic", False),
+    "be": ("be", "cyrillic", "cyrillic", False),
+    "kk": ("kk", "cyrillic", "cyrillic", False),
+    "mn": ("mn", "cyrillic", "cyrillic", False),
+    "ar": ("ar", "arabic", "arabic", True),
+    "arabic": ("ar", "arabic", "arabic", True),
+    "fa": ("fa", "arabic", "arabic", True),
+    "ur": ("ur", "arabic", "arabic", True),
+    "he": ("he", "hebrew", "hebrew", True),
+    "iw": ("he", "hebrew", "hebrew", True),
+    "hebrew": ("he", "hebrew", "hebrew", True),
+    "el": ("el", "greek", "greek", False),
+    "greek": ("el", "greek", "greek", False),
+    "th": ("th", "thai", "thai", False),
+    "thai": ("th", "thai", "thai", False),
+    "hi": ("hi", "devanagari", "devanagari", False),
+    "hindi": ("hi", "devanagari", "devanagari", False),
+}
+
+
+def get_script_profile(target_lang: str) -> dict:
+    raw = (target_lang or "").strip().lower().replace("_", "-")
+    hit = _LANG_TO_SCRIPT_CODE.get(raw)
+    if hit is None:
+        for key, val in _LANG_TO_SCRIPT_CODE.items():
+            if len(key) >= 4 and key in raw:
+                hit = val
+                break
+    if hit is None and "-" in raw:
+        hit = _LANG_TO_SCRIPT_CODE.get(raw.split("-", 1)[0])
+    if hit is None:
+        code = "pl" if (raw == "pl" or "polish" in raw) else (raw.split("-", 1)[0] if raw else "latin")
+        return {
+            "code": code,
+            "script": "latin",
+            "char_re": _SCRIPT_CHAR_RES["latin"],
+            "is_cjk": False,
+            "is_non_latin": False,
+            "is_rtl": False,
+        }
+    code, script, re_key, is_rtl = hit
+    return {
+        "code": code,
+        "script": script,
+        "char_re": _SCRIPT_CHAR_RES[re_key],
+        "is_cjk": script == "cjk",
+        "is_non_latin": script != "latin",
+        "is_rtl": is_rtl,
+    }
+
+
+def detect_text_script_share(text: str, target_lang: str) -> float:
+    if not text:
+        return 0.0
+    total_letters = len(_LETTER_ANY_RE.findall(text))
+    if total_letters == 0:
+        return 0.0
+    prof = get_script_profile(target_lang)
+    return len(prof["char_re"].findall(text)) / total_letters
+
+
+def detect_dominant_script(text: str) -> str:
+    if not text:
+        return "latin"
+    sample = text[:6000]
+    total_letters = len(_LETTER_ANY_RE.findall(sample))
+    if total_letters < 10:
+        return "latin"
+    for name in ("cjk", "cyrillic", "arabic", "hebrew", "greek", "thai", "devanagari"):
+        if len(_SCRIPT_CHAR_RES[name].findall(sample)) / total_letters >= 0.30:
+            return name
+    return "latin"
+
+
+def get_length_thresholds(src_text: str, target_lang: str, src_len: int) -> dict:
+    src_script = detect_dominant_script(src_text)
+    tgt_prof = get_script_profile(target_lang)
+    if tgt_prof["is_cjk"] and src_script != "cjk":
+        return {
+            "crit_min": 0.14 if src_len < 600 else 0.16,
+            "warn_min": 0.20 if src_len < 600 else 0.22,
+            "low_vol": 0.24,
+            "full_vol": 0.25,
+            "warn_max": 1.40,
+            "crit_max": 3.0,
+        }
+    if src_script == "cjk" and not tgt_prof["is_cjk"]:
+        return {
+            "crit_min": 0.55 if src_len < 600 else 0.72,
+            "warn_min": 0.68 if src_len < 600 else 0.80,
+            "low_vol": 0.88,
+            "full_vol": 0.90,
+            "warn_max": 5.50,
+            "crit_max": 7.5,
+        }
+    if src_script == "cjk" and tgt_prof["is_cjk"]:
+        return {
+            "crit_min": 0.45 if src_len < 600 else 0.55,
+            "warn_min": 0.58 if src_len < 600 else 0.65,
+            "low_vol": 0.72,
+            "full_vol": 0.75,
+            "warn_max": 1.65,
+            "crit_max": 3.2,
+        }
+    if tgt_prof["is_rtl"] and src_script != "cjk":
+        return {
+            "crit_min": 0.45 if src_len < 600 else 0.52,
+            "warn_min": 0.56 if src_len < 600 else 0.62,
+            "low_vol": 0.68,
+            "full_vol": 0.72,
+            "warn_max": 1.40,
+            "crit_max": 3.0,
+        }
+    if tgt_prof["script"] == "thai" and src_script != "cjk":
+        return {
+            "crit_min": 0.45 if src_len < 600 else 0.52,
+            "warn_min": 0.56 if src_len < 600 else 0.62,
+            "low_vol": 0.68,
+            "full_vol": 0.72,
+            "warn_max": 1.50,
+            "crit_max": 3.2,
+        }
+    return {
+        "crit_min": 0.55 if src_len < 600 else 0.72,
+        "warn_min": 0.68 if src_len < 600 else 0.80,
+        "low_vol": 0.88,
+        "full_vol": 0.90,
+        "warn_max": 1.40,
+        "crit_max": 3.0,
+    }
+
+
+# ============================================================
 # KONTROLA JĘZYKA, DUBLI, CIĄGŁOŚCI I ARTEFAKTÓW (Z WYCINKAMI)
 # ============================================================
 def _check_single_text_block_lang(text: str, pdf_src_words: set[str], target_lang: str = "pl") -> str:
@@ -307,15 +643,47 @@ def _check_single_text_block_lang(text: str, pdf_src_words: set[str], target_lan
     if len(plain) < 75:
         return ""
 
+    tgt_prof = get_script_profile(target_lang)
+    if tgt_prof["is_non_latin"]:
+        tgt_share = detect_text_script_share(plain, target_lang)
+        if tgt_share >= 0.35:
+            return ""
+        if len(plain) >= 140 and tgt_share < 0.08:
+            latin_w = [w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", plain.lower()) if not re.fullmatch(r"[ivxlcdm]+", w)]
+            if len(latin_w) >= 10 and (not pdf_src_words or len(pdf_src_words & set(latin_w)) / max(1, len(set(latin_w))) >= 0.45):
+                return "ORIG"
+        return ""
+
+    # v1.7.10: bloki bedace tabelami danych naukowych / rownaniami chemicznymi (geste cyfry, symbole SI, wzory)
+    # nie powinny dawac falszywego alarmu BRAK POLSKICH ZNAKOW ani NIEPRZETLUMACZONY ORYGINAL.
+    _sci_sym = len(re.findall(r"[0-9°±×·→−⁻⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉=<>^$\\]", plain))
+    if len(plain) >= 80 and (_sci_sym / len(plain)) >= 0.24:
+        return ""
+
     words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
+    # v1.7.9z: liczby rzymskie (CXXXIX, CXL…) to nie słowa — lista numerów rozdziałów nie jest „bez polskich znaków”
+    _SCI_UNITS = {"mol", "atm", "bar", "kpa", "mpa", "ml", "kg", "mg", "cm", "mm", "nm", "pm", "kj", "cal", "kcal", "ph", "poh", "aq", "amu", "ext", "imes", "rac", "ln", "log", "sin", "cos"}
+    words = [w for w in words if not re.fullmatch(r"[ivxlcdm]+", w) and len(w) > 1 and w not in _SCI_UNITS]
     if len(words) < 12:
         return ""
 
     if target_lang == "pl":
-        pl_hits = sum(1 for w in words if w in LANG_STOPWORDS["pl"])
-        en_hits = sum(1 for w in words if w in LANG_STOPWORDS["en"])
-        pt_hits = sum(1 for w in words if w in LANG_STOPWORDS["pt"])
-        pt_unique = sum(1 for w in words if w in PT_UNIQUE_MARKERS or w.endswith(("ção", "ções", "ões")))
+        # v1.7.10: polskie opisy bibliograficzne z cytowanym obcojęzycznym tytułem w cudzysłowie („Libro de ... 1668”)
+        _unq = re.sub(r'["„«][^"”»]{12,300}["”»]', " ", plain)
+        if _unq != plain and (
+            re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", _unq)
+            or any(w in LANG_STOPWORDS["pl"] for w in re.findall(r"[a-ząćęłńóśźż]+", _unq.lower()))
+        ):
+            _w_eval = [
+                w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", _unq.lower())
+                if not re.fullmatch(r"[ivxlcdm]+", w) and len(w) > 1 and w not in _SCI_UNITS
+            ]
+        else:
+            _w_eval = words
+        pl_hits = sum(1 for w in _w_eval if w in LANG_STOPWORDS["pl"])
+        en_hits = sum(1 for w in _w_eval if w in LANG_STOPWORDS["en"])
+        pt_hits = sum(1 for w in _w_eval if w in LANG_STOPWORDS["pt"])
+        pt_unique = sum(1 for w in _w_eval if w in PT_UNIQUE_MARKERS or w.endswith(("ção", "ções", "ões")))
         pl_diac = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
 
         if en_hits >= 4 and en_hits > pl_hits * 1.4:
@@ -326,9 +694,27 @@ def _check_single_text_block_lang(text: str, pdf_src_words: set[str], target_lan
             return "NO_PL"
 
     if pdf_src_words and len(plain) >= 110:
-        out_words = {w for w in words if len(w) >= 4}
+        # v1.7.9: liczby rzymskie ('xcii', 'cxiv') to nie słowa — lista numerów rozdziałów nie jest „nieprzetłumaczona”
+        out_words = {w for w in words if len(w) >= 4 and not re.fullmatch(r"[ivxlcdm]+", w)}
         if len(out_words) >= 10:
             overlap = len(pdf_src_words & out_words) / len(out_words)
+            # v1.7.9: akapit z nazwami własnymi / tytułami / bibliografią ma obok nich PRZETŁUMACZONE słowa
+            # (np. „Streszczenie wykładu … przed Ethical Society na Brooklynie”) — prawdziwy nieprzetłumaczony
+            # akapit prawie nie ma słów spoza oryginału.
+            new_set = out_words - pdf_src_words
+            new_words = len(new_set)
+            if new_words > max(3, int(len(out_words) * 0.2)):
+                return ""
+            # v1.7.9: brak przewagi angielskich słów funkcyjnych + nowe słowa z polskimi znakami lub transliteracja
+            # sanskrytu (â, î, ū, Śri…) → to przetłumaczony akapit z nazwami własnymi, nie oryginał
+            en_hits2 = sum(1 for w in words if w in LANG_STOPWORDS["en"])
+            pl_hits2 = sum(1 for w in words if w in LANG_STOPWORDS["pl"])
+            en_dominant = en_hits2 >= 4 and en_hits2 > pl_hits2 * 1.4
+            if not en_dominant and (
+                any(re.search(r"[ąćęłńóśźż]", w) for w in new_set)
+                or re.search(r"[âîûāīūṛṣṇṭḍ]|\bŚri\b|\bSri\b", plain)
+            ):
+                return ""
             if target_lang == "pl":
                 pl_hits = sum(1 for w in words if w in LANG_STOPWORDS["pl"])
                 if overlap >= 0.55 and pl_hits <= 1:
@@ -342,6 +728,25 @@ def _check_single_text_block_lang(text: str, pdf_src_words: set[str], target_lan
 def check_language(html_plain: str, pdf_plain: str, target_lang: str = "pl") -> list[str]:
     issues: list[str] = []
     if len(html_plain) < 90:
+        return issues
+
+    tgt_prof = get_script_profile(target_lang)
+    if tgt_prof["is_non_latin"]:
+        tgt_share = detect_text_script_share(html_plain, target_lang)
+        src_dom = detect_dominant_script(pdf_plain) if pdf_plain else ""
+        if tgt_share >= 0.35:
+            return issues
+        if len(html_plain) >= 120 and tgt_share < 0.08 and src_dom != tgt_prof["script"]:
+            issues.append(f"BRAK ZNAKÓW SKRYPTU DOCELOWEGO ({tgt_prof['script']}: {tgt_share:.0%})")
+            return issues
+        if pdf_plain and len(pdf_plain) >= 90 and tgt_share < 0.20:
+            words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
+            src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", pdf_plain.lower()))
+            out_words = set(w for w in words if len(w) >= 4)
+            if len(out_words) >= 15 and src_words:
+                overlap = len(src_words & out_words) / max(1, len(out_words))
+                if overlap >= 0.42:
+                    issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({overlap:.0%} zbieżności z PDF)")
         return issues
 
     words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
@@ -375,10 +780,14 @@ def check_language(html_plain: str, pdf_plain: str, target_lang: str = "pl") -> 
 _CITATION_SIGNAL_RES = [
     re.compile(r"\b(?:1[5-9]|20)\d{2}\b"),
     re.compile(r"\b(?:Press|Publishing|Publications?|Publishers?|Ltd|Inc|Co\.|Company|University|Verlag|Uitgewers|Books|Editora|Edições|Review|Journal|Magazine)\b"),
-    re.compile(r"\b(?:op\.?\s?cit|Ibid|ibidem|Tamże|tamże|loc\.?\s?cit|vol\.|tom\.|s\.\s?\d|pp?\.\s?\d)", re.IGNORECASE),
+    re.compile(r"\b(?:op\.?\s?cit|Ibid|ibidem|Tamże|tamże|loc\.?\s?cit|vol\.|tom\.|s\.\s?\d|pp?\.\s?\d|k\.\s?\d|fol\.?\s?\d|rkps\.?\s?\d)", re.IGNORECASE),
     re.compile(r"^\s*(?:\[\d{1,4}\]|\d{1,4}[.)]\s)"),
     re.compile(r"(?:^|[\s,;(])(?:[A-Z]\.\s?){1,3}[A-Z][a-zà-ÿ'’-]+,"),
     re.compile(r"https?://|www\.", re.IGNORECASE),
+    # v1.7.9: 'red.', 'wyd.', 'ed.', 'Co.,', zakresy lat '1893-1902', '1983-87'
+    re.compile(r"(?:^|[\s,(])(?:red|wyd|ed|eds|tłum|trans|oprac)\.(?=[\s,;)]|$)", re.IGNORECASE),
+    re.compile(r"\bCo\.(?=[\s,;)]|$)"),
+    re.compile(r"\b1[5-9]\d{2}\s*[-–]\s*(?:1[5-9]|20)?\d{2}\b"),
 ]
 
 
@@ -473,10 +882,13 @@ def detect_duplicate_blocks(
 ) -> tuple[int, int, int]:
     blocks: list[tuple[str, set[str], bool, str]] = []
     heading_norms: list[tuple[str, str]] = []
+    heading_pos: list[int] = []  # v1.7.9: pozycja (w znakach tekstu) — dubel to nagłówek TUŻ obok, nie powtarzający się nagłówek listów
+    text_pos = 0
 
     for tag in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
         raw = tag.get_text(" ", strip=True)
         norm = normalize_text(raw)
+        text_pos += len(raw) + 1
         if not norm:
             continue
         has_chap_num = bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw))
@@ -485,6 +897,7 @@ def detect_duplicate_blocks(
             h_clean = strip_leading_num(norm)
             if len(h_clean) >= 4 and (has_chap_num or len(h_clean.split()) >= 2):
                 heading_norms.append((h_clean, raw))
+                heading_pos.append(text_pos - len(raw) - 1)
         if len(norm) >= 45:
             stems = {w[:5] for w in norm.split() if len(w) >= 4}
             blocks.append((norm, stems, is_hdr, raw))
@@ -502,10 +915,26 @@ def detect_duplicate_blocks(
                     return False
         return True
 
+    def _numbers_differ(a_raw: str, b_raw: str) -> bool:
+        """v1.7.9: '20 grudnia 1896' vs '13 grudnia 1896', 'Część II' vs 'Część III' — inne daty/numery = inne nagłówki."""
+        na = re.findall(r"\d+", a_raw)
+        nb = re.findall(r"\d+", b_raw)
+        if (na or nb) and na != nb:
+            return True
+        ra = re.findall(r"\b[IVXLCDM]{1,7}\b", a_raw)
+        rb = re.findall(r"\b[IVXLCDM]{1,7}\b", b_raw)
+        return bool((ra or rb) and ra != rb)
+
     dup_headings = 0
     for i in range(len(heading_norms)):
         for j in range(i + 1, min(len(heading_norms), i + 6)):
             if _series_variant(heading_norms[i][0], heading_norms[j][0]):
+                continue
+            if _numbers_differ(heading_norms[i][1], heading_norms[j][1]):
+                continue
+            # v1.7.9: ten sam nagłówek oddzielony treścią (listy: 'Do siostry Christine', '(NAGRANE PRZEZ…)') to nie dubel
+            gap = heading_pos[j] - heading_pos[i] - len(heading_norms[i][1])
+            if gap > 260:
                 continue
             if heading_match_score(heading_norms[i][0], heading_norms[j][0]) >= 0.80:
                 dup_headings += 1
@@ -619,17 +1048,65 @@ def _is_photo_caption_el(tag, txt: str) -> bool:
     return False
 
 
+def _continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
+    """v1.7.9y: zdanie przechodzi we wzór („…a zatem” + wzór blokowy, „…$$”, „…małości.*”)."""
+    t = (prev_txt or "").rstrip()
+    if re.search(r"(?:\$|\*|\}|=|\\\]|\\\))$", t):
+        return True
+    # v1.7.9zn: akapit kończy się wzorem w zapisie liniowym („… sin 2ax / 4a + C”, „… = 0”)
+    if re.search(r"[=+−×·/^]\s*[\w²³⁰-⁹]{1,6}\s*$", t) and re.search(r"[=+−]", t[-40:]):
+        return True
+    try:
+        last = None
+        for d in prev_tag.descendants:
+            if getattr(d, "name", None) or (isinstance(d, str) and d.strip()):
+                last = d
+        if last is not None and any((getattr(par, "name", "") or "") in ("svg", "math") for par in ([last] + list(getattr(last, "parents", []) or []))):
+            return True
+        # v1.7.9zn: wzór blokowy jako „goły” tekst między akapitami („</p> $$\\frac{dy}{dx} = ax^{12},$$ <p>gdzie…”)
+        for _sb in list(prev_tag.next_siblings)[:6]:
+            if _sb is cur_tag:
+                break
+            if isinstance(_sb, str) and _sb.strip() and ("$$" in _sb or "\\[" in _sb or "=" in _sb):
+                return True
+        sib = prev_tag.find_next_sibling()
+        hops = 0
+        while sib is not None and sib is not cur_tag and hops < 4:
+            hops += 1
+            if getattr(sib, "name", None) in ("svg", "math", "img", "figure", "table") or (
+                hasattr(sib, "find") and sib.find(["svg", "math", "img"]) is not None
+            ):
+                return True
+            st = sib.get_text(" ", strip=True) if hasattr(sib, "get_text") else ""
+            if st.startswith(("$$", "\\[", "\\begin")):
+                return True
+            sib = sib.find_next_sibling()
+        if (cur_tag.get_text(" ", strip=True) or "").startswith(("$$", "\\[")):
+            return True
+    except Exception:
+        return False
+    return False
+
+
+_ZW_CHARS_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def _vis_text(tag) -> str:
+    """Tekst widoczny dla czytelnika (bez znaków zerowej szerokości)."""
+    return _reader_text(_ZW_CHARS_RE.sub("", tag.get_text(" ", strip=True)).strip())
+
+
 def check_sentence_continuity(
     soup: BeautifulSoup,
     pairs_out: list | None = None,
     snippets_out: list[dict] | None = None,
 ) -> tuple[int, int]:
-    elems = [t for t in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]) if t.get_text(" ", strip=True)]
+    elems = [t for t in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]) if _vis_text(t)]
     # v1.7.5: stopka strony („Copyright / Prawa autorskie … 2000”) przerywa zdanie w surowej paczce —
     # pomijamy ją i sprawdzamy ciągłość z następnym prawdziwym akapitem.
     elems = [
         t for t in elems
-        if not (len(t.get_text(" ", strip=True)) <= 105 and COPYRIGHT_LINE_RE.search(t.get_text(" ", strip=True)))
+        if not (len(_vis_text(t)) <= 105 and COPYRIGHT_LINE_RE.search(_vis_text(t)))
     ]
     if len(elems) < 2:
         return 0, 0
@@ -642,8 +1119,8 @@ def check_sentence_continuity(
         cur_tag = elems[idx]
         if cur_tag.name != "p":
             continue
-        cur_txt = cur_tag.get_text(" ", strip=True)
-        prev_txt = prev_tag.get_text(" ", strip=True)
+        cur_txt = _vis_text(cur_tag)
+        prev_txt = _vis_text(prev_tag)
         if len(cur_txt) < 25 and not _DATELINE_RE.match(cur_txt):
             continue
         # v1.7.6: przypis stojący między połówkami zdania, podpis z miejscem i datą, adres www / numer przypisu
@@ -653,15 +1130,20 @@ def check_sentence_continuity(
             continue
         if re.search(r"(?:https?://\S+|www\.\S+|\b[\w-]+\.(?:org|com|net|pl|br|pt)(?:\.[a-z]{2})?)\s*$", prev_txt):
             continue
-        prev_txt = re.sub(r'([.!?…"”»])\s*\d{1,3}\s*$', r"\1", prev_txt)
+        prev_txt = re.sub(r'([.!?…"”»:,])\s*\d{1,4}\s*$', r"\1", prev_txt)  # v1.7.9: numer strony PDF na końcu
+        # v1.7.9: streszczenia rozdziałów pisane WIELKIMI LITERAMI w oryginale nie mają kropek
+        _letters_prev = [ch for ch in prev_txt if ch.isalpha()]
+        if _letters_prev and sum(1 for ch in _letters_prev if ch.isupper()) / len(_letters_prev) >= 0.7:
+            continue
         # v1.7.5: krótkie podpisy pod zdjęciami nie są urwanymi zdaniami ani przerwaniami OCR
         if _is_photo_caption_el(cur_tag, cur_txt) or _is_photo_caption_el(prev_tag, prev_txt):
             continue
 
-        starts_lower = bool(re.match(r"^[a-ząćęłńóśźż]{2,}", cur_txt))
+        starts_lower = (bool(re.match(r"^[a-ząćęłńóśźż]{2,}", cur_txt)) and not _is_formula_para(cur_txt)
+                        and not _continues_into_formula(prev_tag, cur_tag, prev_txt))
         if starts_lower:
             prev_is_heading = prev_tag.name in ("h1", "h2", "h3", "h4")
-            prev_ended_sentence = bool(re.search(r'[.!?…"”»]\s*$', prev_txt))
+            prev_ended_sentence = bool(_SENT_END_EXT_RE.search(prev_txt))
             if prev_is_heading or (prev_ended_sentence and len(prev_txt) >= 40):
                 orphaned_lower += 1
                 if pairs_out is not None:
@@ -673,8 +1155,18 @@ def check_sentence_continuity(
                         f"…{prev_txt[-70:]}  ¶  {cur_txt[:130]}",
                     )
 
-        if prev_tag.name == "p" and len(prev_txt) >= 95 and not re.match(r"^(?:Si-?Fu|Sifu|Mistrz|Master|Arcymistrz|Grandmaster|Rys\.|Fig\.|Diagram|Meridian|Punkty|Trening|\d+\))", prev_txt, flags=re.IGNORECASE):
-            ends_punct = bool(re.search(r'[.!?…:;,"”»\)\]\-–—]\s*$', prev_txt))
+        # v1.7.9y: akapit kończący się wzorem / przed wzorem blokowym (książki naukowe) nie jest urwany
+        if _continues_into_formula(prev_tag, cur_tag, prev_txt):
+            continue
+        _is_textbook_ending = bool(re.search(
+            r"(?:Odpowiedź:|Rozwiązanie|Sprawdź swoją wiedzę|Klucz odpowiedzi|Zarys rozdziału|"
+            r"\bTABELA\s+[A-Z0-9.]+|\bTabela\s+\d+(?:\.\d+)*[^.!?]{0,65}|\bRY[SC]\.\s*\d+|\bRYSUNEK\s+\d+|"
+            r"(?:=|≠|≤|≥|<|>|±)\s*[-+]?\d[\d.,]*|"
+            r"\d\s*(?:°C|°F|K|mL|L|g|kg|mg|mol|M|m|cm|mm|nm|pm|kJ/mol|J/mol|J/K|kJ|J|kPa|Pa|atm|bar|mm\s*Hg|m/s|g/cm³|g/mL|lat|dni|godz\.|min|s|amu|eV)\s*)$",
+            prev_txt,
+        ))
+        if prev_tag.name == "p" and len(prev_txt) >= 95 and not _is_textbook_ending and detect_dominant_script(prev_txt) != "thai" and not re.match(r"^(?:Si-?Fu|Sifu|Mistrz|Master|Arcymistrz|Grandmaster|Rys\.|Ryc\.|Fig\.|Diagram|Meridian|Punkty|Trening|CELE NAUCZANIA|\d+\))", prev_txt, flags=re.IGNORECASE):
+            ends_punct = bool(_CONT_END_EXT_RE.search(prev_txt))
             if not ends_punct:
                 if re.match(r'^[A-ZĄĆĘŁŃÓŚŹŻ„"«—–\-]', cur_txt):
                     mid_truncated += 1
@@ -884,6 +1376,8 @@ def _compile_glossary_rules(entries: list[dict]) -> tuple[list[tuple[re.Pattern,
 
 def _term_stem(word: str) -> str:
     w = (word or "").lower()
+    if len(w) == 4 and w[-1] in "aeiouyąęó":
+        return w[:3]  # v1.7.9: 'Wedy' → 'wed' (Wedach, Wed)
     return w[: max(4, len(w) - 3)] if len(w) > 4 else w
 
 
@@ -956,11 +1450,17 @@ def check_toc_titles_vs_glossary(prog_data: dict | None, glossary_entries: list[
                         "kind": "old_term", "term_orig": orig, "expected": active, "source": "kol. 3", "found": old_tr,
                     })
 
+        # v1.7.9: literówkę sprawdzamy TYLKO względem pojęć, które występują w oryginalnym tytule tej linii TOC
+        # (eliminuje 'Karma ≈ Karta Wiary…', 'Niedokończony ≈ Nieskończony'; zostaje prawdziwe 'Suami ≈ Swami').
+        line_vocab = {
+            vw: (act, org) for vw, (act, org) in vocab.items()
+            if orig_title and re.search(rf"(?<!\w){re.escape(org)}(?!\w)", orig_title, flags=re.IGNORECASE)
+        }
         for tw_raw in _TOC_WORD_RE.findall(tr_title):
             tw = tw_raw.lower()
-            if len(tw) < 5 or tw in vocab:
+            if len(tw) < 5 or tw in vocab or not line_vocab:
                 continue
-            for vw, (active, orig) in vocab.items():
+            for vw, (active, orig) in line_vocab.items():
                 if tw[0] != vw[0] or tw.startswith(_term_stem(vw)) or vw.startswith(_term_stem(tw)):
                     continue
                 cut = tw[: len(vw)]
@@ -981,6 +1481,26 @@ def check_toc_titles_vs_glossary(prog_data: dict | None, glossary_entries: list[
         if not (h["kind"] == "missing_term" and (h["toc_idx"], h["term_orig"].lower()) in misspelled)
     ]
     return out
+
+
+def _term_in_proper_name(text: str, m: re.Match) -> bool:
+    """v1.7.9: termin wewnątrz nazwy własnej ('Christian Science', 'Madras Christian College'), w tytule w cudzysłowie
+    ("Paper on Hinduism") albo w nawiasie redakcyjnym [...] zostaje w oryginale — to nie błąd glosariusza."""
+    before = text[: m.start()]
+    after = text[m.end():]
+    # w cudzysłowie / nawiasie kwadratowym (otwarty przed, niezamknięty do miejsca terminu)
+    for o, c in (("„", "”"), ("“", "”"), ('"', '"'), ("[", "]"), ("«", "»")):
+        if o == c:
+            if before.count(o) % 2 == 1:
+                return True
+        elif before.rfind(o) > before.rfind(c):
+            return True
+    prev_w = re.findall(r"[^\W\d_][\w'’\-]*", before[-40:])
+    next_w = re.findall(r"[^\W\d_][\w'’\-]*", after[:40])
+    cap = lambda w: bool(w) and w[0].isupper()
+    prev_cap = bool(prev_w) and cap(prev_w[-1]) and not re.search(r"[.!?…]\s*$", before.rstrip()[:-len(prev_w[-1])] if before.rstrip().endswith(prev_w[-1]) else "")
+    next_cap = bool(next_w) and cap(next_w[0]) and not re.match(r"^\s*[.!?…,;:]", after)
+    return prev_cap or next_cap
 
 
 def check_chunk_glossary_compliance(
@@ -1025,7 +1545,8 @@ def check_chunk_glossary_compliance(
         for pat_o, orig, active in untr_rules:
             if orig.lower() in seen_u:
                 continue
-            if pat_o.search(t):
+            hits_o = [mo for mo in pat_o.finditer(t) if not _term_in_proper_name(t, mo)]
+            if hits_o:
                 seen_u.add(orig.lower())
                 lbl = f"„{orig}” (powinno: „{active}”)"
                 untr_hits.append(lbl)
@@ -1108,6 +1629,14 @@ def audit_sqlite_versions(book_dir: str, glossary_entries: list[dict]) -> dict:
     out["models_used"] = dict(models_cnt.most_common(12))
     out["versions_seen"] = sorted(versions_set)
 
+    db_hashes = {rec.get("glossary_hash") for rec in latest.values() if rec.get("glossary_hash")}
+    if cur_g_hash and cur_g_hash not in db_hashes and db_hashes:
+        # v1.7.9b: tłumacz liczy skrót z glosariusza książki POŁĄCZONEGO ze wspólnym glosariuszem (glossary/),
+        # a Analizator widzi tylko pliki z folderu książki — skróty się nie zgadzają mimo braku zmian
+        # (świeża książka: „nieaktualnych=39/39”). Odniesieniem jest wtedy najnowsza wersja zapisana w bazie.
+        newest = max(latest.values(), key=lambda rc: (rc.get("created_at") or "", rc.get("chunk_idx", 0)))
+        cur_g_hash = newest.get("glossary_hash") or cur_g_hash
+        out["current_glossary_hash"] = cur_g_hash
     if cur_g_hash:
         outdated = [
             c_idx for c_idx, rec in sorted(latest.items())
@@ -1430,6 +1959,7 @@ def audit_rendered_pdf(
     outline: list[tuple[str, int]],
     expects_toc: bool,
     issues: list[dict],
+    expects_cover: bool | None = None,
 ) -> dict:
     """
     Audyt gotowego .pdf: 1) okładka / wyciek paska czytnika na str. 1, 2) pionowe łamanie liter w tabeli Glosariusza
@@ -1467,16 +1997,17 @@ def audit_rendered_pdf(
     except OSError:
         cover_present = False
     aud["cover_file_present"] = cover_present
+    need_cover = cover_present if expects_cover is None else (cover_present and expects_cover)
     p1_txt = _txt(0)
     p1_imgs = _pdf_page_image_count(pages[0])
     aud["page1_images"] = p1_imgs
     aud["page1_reader_bar"] = bool(PDF_READER_BAR_RE.search(p1_txt))
-    if cover_present and (aud["page1_reader_bar"] or p1_imgs == 0):
+    if aud["page1_reader_bar"] or (need_cover and p1_imgs == 0):
         aud["cover_issue"] = True
         why = []
         if aud["page1_reader_bar"]:
             why.append("tekst paska czytnika A-/A+")
-        if p1_imgs == 0:
+        if need_cover and p1_imgs == 0:
             why.append("0 grafik na str. 1")
         _add_snippet(
             issues, "critical", "pdf_cover",
@@ -1547,12 +2078,180 @@ def audit_rendered_pdf(
     return aud
 
 
+# ---------------------------------------------------------------------------
+# v1.7.9b: struktura oryginału z paczek PDF — kompletność spisu treści i resztki drukowanego spisu
+# ---------------------------------------------------------------------------
+_AZ_TOC_ENTRY_RE = re.compile(
+    r"(?:[\.\s\-–—]{2,}|(?:\b|(?<=\W))(?:p[aá]gs?|pg|str|p|s|стр|с)\.\s*)(\d{1,4})\s*$", re.IGNORECASE
+)
+_AZ_CHAP_LINE_RE = re.compile(
+    r"^(?:(?:cap[ií]tulo|chapter|rozdzia[łl]|kapitel|chapitre|capitolo|глава)\s*)?(\d{1,3})\.?$", re.IGNORECASE
+)
+
+
+_AZ_INLINE_CHAP_RE = re.compile(r"^\s*(\d{1,3})\s*[-–—]\s*(\S.{1,90})$")
+_AZ_OWN_NUM_RE = re.compile(r"^\s*(\d{1,3})\s*(?:[-–—.:)]\s*|\s+)(?=[^\W\d_(])")
+
+
+def _az_upper_ratio(t: str) -> float:
+    letters = [c for c in t if c.isalpha()]
+    return (sum(1 for c in letters if c.isupper()) / len(letters)) if letters else 0.0
+
+
+def _az_heading_num(txt: str) -> int | None:
+    t = re.sub(r"^\s*\d+(?:\.\d+)+\.\s+", "", (txt or "").strip())
+    m = _AZ_OWN_NUM_RE.match(t) or re.match(r"^\s*(\d{1,3})\.?\s*$", t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(?:cap[ií]tulo|chapter|rozdzia[łl]|kapitel|chapitre|глава)\s*(\d{1,3})\b", t, flags=re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+_AZ_RAW_LATEX_RE = re.compile(r"\$[^$\n]{0,160}\\[A-Za-z]{2,}[^$\n]{0,160}\$|\\(?:frac|sqrt|cdot|alpha|beta|theta|pi|sum|int|left|right)\b|(?<![\\$])\$\s?[-−]?\d+(?:[.,]\d+)*\s?\$(?![$\d])")
+
+
+def _az_stacked_headings(soup) -> tuple[int, list[str]]:
+    """v1.7.9v: ≥4 nagłówki rozdziałów jeden pod drugim bez treści (błędne strony spisu przy wstawianiu)."""
+    heads = [h for h in soup.find_all(["h1", "h2", "h3", "h4"]) if not h.find_parent("nav")]
+    ids = {id(h) for h in heads}
+    n, ex, run = 0, [], []
+
+    def _flush():
+        nonlocal n
+        if len(run) >= 4:
+            n += len(run)
+            ex.append(" / ".join(x.get_text(" ", strip=True)[:40] for x in run[:4]) + (" …" if len(run) > 4 else ""))
+
+    def _front(h) -> bool:
+        sec = h.find_parent("section")
+        m = re.search(r"chunk-(\d+)", " ".join(sec.get("class") or []) + " " + (sec.get("id") or "")) if sec else None
+        return bool(m and int(m.group(1)) <= 2)
+
+    # v1.7.9zn: strona tytułowa / redakcyjna (wydawca, miasta) to nie „stos rozdziałów”
+    heads = [h for h in heads if not _front(h)]
+    ids = {id(h) for h in heads}
+    for h in heads:
+        gap = 0
+        for el in h.next_elements:
+            if getattr(el, "name", None) in ("h1", "h2", "h3", "h4") and id(el) in ids:
+                break
+            if isinstance(el, str) and not any(par is h for par in el.parents):
+                gap += len(el.strip())
+                if gap >= 40:
+                    break
+        run.append(h)
+        if gap >= 40:
+            _flush()
+            run = []
+    _flush()
+    return n, ex
+
+
+def _az_raw_latex(soup) -> tuple[int, list[str]]:
+    """v1.7.9v: surowy LaTeX / „$2.11$” widoczny w tekście (poza wyrenderowanymi wzorami)."""
+    n, ex = 0, []
+    for t in soup.find_all(string=True):
+        if any((par.name or "") in ("svg", "math", "script", "style", "code", "pre") for par in t.parents):
+            continue
+        for m in _AZ_RAW_LATEX_RE.finditer(str(t)):
+            n += 1
+            if len(ex) < 8:
+                ex.append(m.group(0)[:60])
+    return n, ex
+
+
+def _az_pages_clustered(pages: list[int], total_pages: int) -> bool:
+    pg = sorted(pages)
+    if len(pg) < 8 or total_pages < 60:
+        return False
+    win = max(6, int(total_pages * 0.05))
+    best, j = 0, 0
+    for i in range(len(pg)):
+        while pg[i] - pg[j] > win:
+            j += 1
+        best = max(best, i - j + 1)
+    return best >= 0.75 * len(pg)
+
+
+def scan_source_structure(book_dir: str) -> dict:
+    """Wpisy drukowanego spisu treści i początki rozdziałów w paczkach PDF (oryginał).
+    Rozdział: numer w osobnej linii z krótkim tytułem pod spodem albo „N-TYTUŁ” wielkimi literami."""
+    out = {"toc_entries": 0, "toc_pages": 0, "chapters": 0, "chapter_nums": []}
+    try:
+        _, chunk_pdfs, _, _ = _scan_dir_files(book_dir)
+    except Exception:
+        return out
+    cands: list[tuple[int, str, str]] = []  # (n, kind, title_norm)
+    prev_toc = False
+    for idx in sorted(chunk_pdfs):
+        try:
+            reader = PdfReader(chunk_pdfs[idx])
+        except Exception:
+            continue
+        for pg in reader.pages:
+            try:
+                raw = (pg.extract_text() or "").splitlines()
+            except Exception:
+                continue
+            lines = [ln.strip() for ln in raw if ln.strip()]
+            if not lines:
+                prev_toc = False
+                continue
+            n_ent = sum(1 for ln in lines if _AZ_TOC_ENTRY_RE.search(ln) and len(ln) >= 6)
+            if n_ent / len(lines) >= 0.35 and (n_ent >= 5 or (prev_toc and n_ent >= 2)):
+                out["toc_entries"] += n_ent
+                out["toc_pages"] += 1
+                prev_toc = True
+                continue
+            prev_toc = False
+            for k, ln in enumerate(lines[:5]):
+                m = _AZ_CHAP_LINE_RE.match(ln)
+                if m:
+                    nxt = lines[k + 1] if k + 1 < len(lines) else ""
+                    if nxt and len(nxt) <= 60:
+                        cands.append((int(m.group(1)), "a", ""))
+                    break
+            for ln in lines:
+                m = _AZ_INLINE_CHAP_RE.match(ln)
+                if m and _az_upper_ratio(m.group(2)) >= 0.6:
+                    cands.append((int(m.group(1)), "b", re.sub(r"\W+", "", m.group(2).lower())))
+    cnt: dict[str, int] = {}
+    for _, kind, tn in cands:
+        if kind == "b":
+            cnt[tn] = cnt.get(tn, 0) + 1
+    found = [n for n, kind, tn in cands if not (kind == "b" and cnt.get(tn, 0) >= 3)]
+    best: list[int] = []
+    seqs: list[list[int]] = []
+    for n in found:
+        base = max((sq for sq in seqs if sq[-1] < n), key=len, default=[])
+        sq = base + [n]
+        seqs.append(sq)
+        if len(sq) > len(best):
+            best = sq
+    if len(best) >= 3:
+        out["chapters"] = len(best)
+        out["chapter_nums"] = best
+    return out
+
+
+def _stage_safe(stage_cb, frac: float, key: str) -> None:
+    """v1.7.9x: etap analizy książki (0–1) do paska postępu — użytkownik widzi, co się dzieje po wczytaniu paczek."""
+    if stage_cb:
+        try:
+            stage_cb(frac, key)
+        except AnalysisCancelled:
+            raise
+        except Exception:
+            pass
+
+
 def audit_final_book_files(
     book_dir: str,
     running_headers: set[str],
     sum_pdf_chars: int,
     sum_html_chars: int,
     prog_data: dict | None,
+    stage_cb=None,
 ) -> dict:
     """
     Przeprowadza pełny audyt wynikowego pliku .html oraz .pdf w folderze książki:
@@ -1581,9 +2280,20 @@ def audit_final_book_files(
         "pdf_bookmarks_out_of_order": 0,
         "pdf_audit": _empty_pdf_audit(),
         "duplicate_toc_blocks": 0,
+        "toc_incomplete": None,
+        "lost_chapter_headings": [],
+        "double_numbered_headings": 0,
+        "lone_number_headings": 0,
+        "printed_toc_leftover": 0,
+        "lonely_heading_pages": 0,
+        "stacked_headings": 0,
+        "raw_latex": 0,
+        "wall_text": 0, "fig_refs": 0, "fig_images": 0, "garbled_math": 0, "dead_page_refs": 0,
+        "bookmarks_clustered": None,
         "running_header_leaks": 0,
         "json_leak_final": False,
         "think_leak_final": 0,
+        "lost_formulas_final": 0,
         "images": {
             "total": 0,
             "missing_files": 0,
@@ -1618,6 +2328,7 @@ def audit_final_book_files(
 
     if final_htmls:
         fhtml_path = final_htmls[0]
+        _stage_safe(stage_cb, 0.72, "st_final_html")
         res["has_final_html"] = True
         res["final_html_file"] = os.path.basename(fhtml_path)
         try:
@@ -1663,6 +2374,15 @@ def audit_final_book_files(
                     issues, "critical", "final_think",
                     f"Wyciek tagów myślenia / komentarza AI w finalnym HTML ({len(th_hits)}x)",
                     raw_fin[max(0, th_hits[0].start() - 20): th_hits[0].end() + 120],
+                )
+            lf_hits = list(LOST_FORMULA_RE.finditer(raw_body_txt))
+            if lf_hits:
+                res["lost_formulas_final"] = len(lf_hits)
+                _lf_ex = raw_body_txt[max(0, lf_hits[0].start() - 45): lf_hits[0].end() + 65]
+                _add_snippet(
+                    issues, "critical" if len(lf_hits) >= 3 else "warning", "lost_formulas_final",
+                    f"Nieodkodowane wzory w finalnym HTML: {len(lf_hits)} (formula-not-decoded / wzór-nie-zdekodowany)",
+                    _lf_ex,
                 )
 
             # 3. Analiza zakładek HTML (<nav id="toc-page">) — klikalność, formatowanie, monotoniczność
@@ -1738,6 +2458,145 @@ def audit_final_book_files(
             for dt in dup_tocs:
                 _add_snippet(issues, "critical", "dup_toc", "Zdublowany stary Spis treści wewnątrz książki", dt)
 
+            # 4b. v1.7.9b: kompletność spisu treści względem oryginału + resztki drukowanego spisu
+            _stage_safe(stage_cb, 0.78, "st_source")
+            try:
+                src_struct = scan_source_structure(book_dir)
+                expected = max(src_struct["toc_entries"], src_struct["chapters"])
+                n_links = int(res.get("toc_total_links") or 0)
+                if expected >= 5 and n_links < int(expected * 0.85):
+                    res["toc_incomplete"] = {"links": n_links, "expected": expected,
+                                             "printed": src_struct["toc_entries"], "chapters": src_struct["chapters"]}
+                    _add_snippet(
+                        issues, "critical", "toc_incomplete",
+                        f"Spis treści NIEKOMPLETNY: {n_links} zakładek, a oryginał ma ~{expected} pozycji",
+                        f"drukowany spis oryginału: {src_struct['toc_entries']} poz. ({src_struct['toc_pages']} str.) | "
+                        f"rozdziały w tekście: {src_struct['chapters']} — napraw szybką przebudową (Etap 4.5 uzupełni spis)",
+                    )
+                # v1.7.9c: zgubione nagłówki rozdziałów / podwójna numeracja / samotne numery
+                fin_heads = [h for h in soup_fin.find_all(["h1", "h2", "h3", "h4"]) if not h.find_parent("nav", id="toc-page")]
+                fin_nums = set()
+                n_double = 0
+                n_lone = 0
+                lone_ex = []
+                for h in fin_heads:
+                    ht = h.get_text(" ", strip=True)
+                    hn = _az_heading_num(ht)
+                    if hn is not None:
+                        fin_nums.add(hn)
+                    if re.match(r"^\s*\d+(?:\.\d+)*\.\s+\d{1,3}\s*[-–—.]?\s*[^\W\d_]", ht):
+                        n_double += 1
+                    elif src_struct.get("chapter_nums") and re.match(r"^\s*\d+(?:\.\d+)+\.\s+[^\W\d_]", ht):
+                        n_double += 1  # „2.1.1. TYTUŁ” zamiast numeru rozdziału z książki („1- TYTUŁ”)
+                    if re.fullmatch(r"\s*\d{1,3}\.?\s*", ht):
+                        n_lone += 1
+                        lone_ex.append(ht)
+                src_nums = src_struct.get("chapter_nums") or []
+                lost = [n for n in src_nums if n not in fin_nums]
+                if src_nums and len(src_nums) >= 5 and lost and len(lost) <= 0.5 * len(src_nums):
+                    res["lost_chapter_headings"] = lost
+                    _add_snippet(
+                        issues, "critical", "lost_headings",
+                        f"Zgubione nagłówki rozdziałów: {len(lost)} z {len(src_nums)} (tekst jest, tytułu brak)",
+                        "rozdziały: " + ", ".join(str(x) for x in lost[:30]) + " — szybka przebudowa przywróci je (Etap 4.5)",
+                    )
+                if n_double:
+                    res["double_numbered_headings"] = n_double
+                    _add_snippet(issues, "warning", "double_numbering",
+                                 f"Numeracja spisu niezgodna z numerami rozdziałów książki („1.50. 48 …”, „2.1.1. …”): {n_double} nagłówków",
+                                 "numeracja „TOC No.” doklejona do/zamiast własnych numerów książki — szybka przebudowa ujednolici")
+                if n_lone:
+                    res["lone_number_headings"] = n_lone
+                    _add_snippet(issues, "warning", "lone_number",
+                                 f"Samotne numery rozdziałów jako osobne nagłówki: {n_lone}",
+                                 ", ".join(lone_ex[:10]))
+                try:
+                    n_stk, stk_ex = _az_stacked_headings(soup_fin)
+                    if n_stk:
+                        res["stacked_headings"] = n_stk
+                        _add_snippet(issues, "critical" if n_stk >= 6 else "warning", "stacked_headings",
+                                     f"Nagłówki rozdziałów ułożone jeden pod drugim bez treści: {n_stk}",
+                                     " | ".join(stk_ex[:4]) + " — szybka przebudowa przeniesie je na właściwe miejsca (Etap 4.5)")
+                except Exception:
+                    pass
+                try:
+                    n_ltx, ltx_ex = _az_raw_latex(soup_fin)
+                    if n_ltx:
+                        res["raw_latex"] = n_ltx
+                        _add_snippet(issues, "warning", "raw_latex",
+                                     f"Surowy zapis LaTeX w tekście: {n_ltx} miejsc",
+                                     " | ".join(ltx_ex[:6]))
+                except Exception:
+                    pass
+
+                # v1.7.9zo: to, co widzi czytelnik — ściana tekstu, brakujące rysunki, rozbite wzory, martwe odwołania
+                try:
+                    _body_ps = [p_el for p_el in soup_fin.find_all("p") if not p_el.find_parent("nav")]
+                    _walls = [p_el.get_text(" ", strip=True) for p_el in _body_ps
+                              if len(p_el.get_text(" ", strip=True)) > 2200
+                              or len([ln for ln in p_el.get_text().split("\n") if ln.strip()]) >= 4]
+                    if _walls:
+                        res["wall_text"] = len(_walls)
+                        _add_snippet(issues, "critical" if len(_walls) >= 10 else "warning", "wall_text",
+                                     f"Ściana tekstu: {len(_walls)} akapitów-kolosów (wzory i podtytuły wklejone w jeden akapit)",
+                                     _walls[0][:160] + " …")
+                    _fin_txt = soup_fin.get_text(" ", strip=True)
+                    _fig_nums = set(re.findall(r"\b(?:Rys\.|Rysun\w*|Fig\.|Figure|Figura|Рис\.)\s*(\d{1,3})\b", _fin_txt))
+                    _imgs = [im for im in soup_fin.find_all("img")
+                             if not re.search(r"(?i)cover|okladka|okładka|logo|watermark", (im.get("src") or "") + " " + " ".join(im.get("class") or []))]
+                    res["fig_refs"], res["fig_images"] = len(_fig_nums), len(_imgs)
+                    if len(_fig_nums) >= 5 and len(_imgs) < 0.5 * len(_fig_nums):
+                        _add_snippet(issues, "critical" if len(_imgs) < 0.2 * len(_fig_nums) else "warning", "missing_figures",
+                                     f"Brak rysunków: tekst odwołuje się do {len(_fig_nums)} rysunków, w książce jest {len(_imgs)}",
+                                     "Rys. " + ", ".join(sorted(_fig_nums, key=int)[:15]) + " — rysunki wektorowe z oryginału nie zostały przeniesione")
+                    _garb = re.findall(r"\bd[a-zα-ω]\s+d[a-zα-ω]\s*=|\b\d+x\d{1,2}\b(?=[\s.,;])|\b[a-z]\s?−\s?\d\s\d\b", _fin_txt)
+                    if len(_garb) >= 8:
+                        res["garbled_math"] = len(_garb)
+                        _add_snippet(issues, "warning", "garbled_math",
+                                     f"Rozbite wzory (ułamki/potęgi spłaszczone): {len(_garb)} miejsc",
+                                     " | ".join(_garb[:8]))
+                    # v1.7.9zr: ta sama etykieta raz tak, raz inaczej („Zadania IV” i „Ćwiczenia IV”)
+                    _incons = []
+                    for _grp in (("Ćwiczenia", "Zadania"), ("Ćwiczenie", "Zadanie"), ("Rys.", "Ryc."), ("Exercises", "Problems")):
+                        _cnt = {w: len(re.findall(rf"(?<![\w]){re.escape(w)}\s+(?:[IVXLC]{{1,7}}|\d{{1,3}})\b", _fin_txt)) for w in _grp}
+                        _used = {w: c for w, c in _cnt.items() if c}
+                        if len(_used) >= 2:
+                            _incons.append(" / ".join(f"{w} ({c})" for w, c in _used.items()))
+                    if _incons:
+                        res["label_inconsistency"] = len(_incons)
+                        _add_snippet(issues, "warning", "label_inconsistency",
+                                     "Niespójne etykiety: " + "; ".join(_incons),
+                                     "szybka przebudowa ujednolici je do formy najczęstszej")
+                    _dead = 0
+                    for t_node in soup_fin.find_all(string=re.compile(r"(?:str\.|stronie|stronę|page)\s*\d{1,4}", re.I)):
+                        if t_node.find_parent(["a", "nav", "h1", "h2", "h3", "h4"]):
+                            continue
+                        _dead += len(re.findall(r"(?:str\.|stronie|stronę|page)\s*\d{1,4}", str(t_node), flags=re.I))
+                    if _dead >= 10:
+                        res["dead_page_refs"] = _dead
+                        _add_snippet(issues, "warning", "dead_page_refs",
+                                     f"Odwołania do stron oryginału bez linku: {_dead}",
+                                     "„str. N” nie pasuje do stron tłumaczenia — szybka przebudowa zamieni je na linki")
+                except Exception:
+                    pass
+
+                leftover = []
+                for p_el in soup_fin.find_all(["p", "li"]):
+                    if p_el.find_parent("nav", id="toc-page"):
+                        continue
+                    t = p_el.get_text(" ", strip=True)
+                    if 8 <= len(t) <= 400 and _AZ_TOC_ENTRY_RE.search(t) and re.search(r"(?i)\b(?:rozdzia[łl]|chapter|cap[ií]tulo|глава|\d{1,3}\s*[–\-.])", t):
+                        leftover.append(t)
+                if len(leftover) >= 4:
+                    res["printed_toc_leftover"] = len(leftover)
+                    _add_snippet(
+                        issues, "critical", "toc_leftover",
+                        f"Resztki drukowanego spisu treści w książce ({len(leftover)} wpisów z numerami stron oryginału)",
+                        " | ".join(_clip(x, 80) for x in leftover[:3]),
+                    )
+            except Exception:
+                pass
+
             # 5. Pozostałe żywe paginy i stopki Copyright (samodzielne i sklejone w tekście)
             rh_leaks = 0
             for p_el in soup_fin.find_all(["p", "h1", "h2", "h3", "h4"]):
@@ -1759,6 +2618,7 @@ def audit_final_book_files(
             res["running_header_leaks"] = rh_leaks
 
             # 6. Audyt grafik, duplikatów wizualnych (dHash), OCR tła i AI Image Captioning
+            _stage_safe(stage_cb, 0.84, "st_images")
             img_stats = res["images"]
             img_stats["empty_slots"] = len(soup_fin.find_all("div", class_="docling-image-slot"))
             if img_stats["empty_slots"] > 0:
@@ -1828,6 +2688,7 @@ def audit_final_book_files(
             img_stats["ocr_noise_near_img"] = detect_photo_ocr_noise(soup_fin, snippets_out=issues)
 
     # 7. Audyt finalnego pliku PDF (backup/ → fallback pdf_out/ obok backup/): okładka, Glosariusz, 'image', zakładki
+    _stage_safe(stage_cb, 0.88, "st_final_pdf")
     fpdf_src = "backup" if final_pdfs else ""
     if not final_pdfs:
         alt_pdf, alt_src = locate_final_book_pdf(book_dir, res.get("final_html_file") or "")
@@ -1842,9 +2703,44 @@ def audit_final_book_files(
         expects_toc = bool(res.get("toc_total_links")) or bool(
             prog_data and isinstance(prog_data.get("toc_translated"), list) and prog_data["toc_translated"]
         )
-        res["pdf_audit"] = audit_rendered_pdf(fpdf_path, book_dir, outline, expects_toc, issues)
+        _html_has_cover: bool | None = None
+        if soup_fin is not None:
+            _html_has_cover = bool(
+                soup_fin.find(class_=re.compile(r"cover", re.I))
+                or soup_fin.find("img", src=re.compile(r"_cover\.|cover\.", re.I))
+            )
+        res["pdf_audit"] = audit_rendered_pdf(
+            fpdf_path, book_dir, outline, expects_toc, issues, expects_cover=_html_has_cover
+        )
+        # v1.7.9b: nagłówek rozdziału sam na stronie (reszta rozdziału dopiero na następnej)
+        try:
+            rd_l = PdfReader(fpdf_path)
+            lonely = []
+            for pi in range(1, len(rd_l.pages) - 1):
+                txt = (rd_l.pages[pi].extract_text() or "").strip()
+                nxt = (rd_l.pages[pi + 1].extract_text() or "").strip()
+                if 3 <= len(txt) <= 160 and len(nxt) > 400 and not re.search(r"(?i)spis treści|contents|glosariusz|glossary", txt):
+                    if re.match(r"(?i)^(?:rozdzia[łl]|chapter|cap[ií]tulo|глава|część|part)\b|^\d{1,3}\b", txt):
+                        lonely.append((pi + 1, txt))
+            if lonely:
+                res["lonely_heading_pages"] = len(lonely)
+                for pg_no, txt in lonely[:5]:
+                    _add_snippet(issues, "warning", "lonely_heading", f"Nagłówek sam na stronie {pg_no} (tekst rozdziału zaczyna się na następnej)", _clip(txt, 100))
+        except Exception:
+            pass
         res["pdf_audit"]["source"] = fpdf_src
         res["pdf_bookmarks_total"] = len(outline)
+        # v1.7.9v: zakładki skupione na kilku stronach długiej książki
+        try:
+            _bk_pages = [int(pg) for _, pg in outline if isinstance(pg, int) and pg > 0]
+            _bk_total = len(PdfReader(fpdf_path).pages)
+            if _az_pages_clustered(_bk_pages, _bk_total):
+                res["bookmarks_clustered"] = {"first": min(_bk_pages), "last": max(_bk_pages), "count": len(_bk_pages), "pages": _bk_total}
+                _add_snippet(issues, "critical", "bookmarks_clustered",
+                             f"Zakładki PDF skupione na kilku stronach: {len(_bk_pages)} zakładek na str. {min(_bk_pages)}–{max(_bk_pages)} z {_bk_total}",
+                             "błędne strony spisu treści — szybka przebudowa ustali je z tekstu oryginału (Etap 4.5)")
+        except Exception:
+            pass
         prev_pg = 0
         prev_t = ""
         for b_title, b_pg in outline:
@@ -2035,14 +2931,18 @@ def compute_book_quality_score(
     sqlite_outdated_count: int,
     glossary_untranslated_violations: int = 0,
     toc_glossary_mismatches: int = 0,
+    missing_count: int = 0,
 ) -> tuple[int, str, dict]:
     """Oblicza czytelną ocenę jakości 0–100 z podziałem na 4 filary."""
     if total_chunks <= 0:
         return 0, "—", {"chunks": 0, "final_file": 0, "images": 0, "glossary": 0}
 
-    # 1. Paczki (krytyczne + ostrzeżenia) — max kara 55 pkt
-    crit_pen = min(42.0, critical_count * max(3.5, 42.0 / max(1, total_chunks)))
-    warn_pen = min(13.0, warning_count * max(0.7, 13.0 / max(1, total_chunks)))
+    # 1. Paczki (krytyczne + brakujące + ostrzeżenia) — max kara 55 pkt
+    eff_total = max(1, total_chunks + max(0, int(missing_count or 0)))
+    crit_pen = min(42.0, (critical_count + max(0, int(missing_count or 0))) * max(3.5, 42.0 / eff_total))
+    # v1.7.9: ostrzeżenia karane PROPORCJONALNIE do udziału paczek z ostrzeżeniami (5% paczek ≈ −2,25 pkt,
+    # limit −13 przy ~29%) — duża książka nie traci punktów tylko dlatego, że ma więcej paczek.
+    warn_pen = min(13.0, (warning_count / eff_total) * 45.0)
     pen_chunks = round(crit_pen + warn_pen, 1)
 
     # 2. Plik końcowy (HTML/PDF: objętość, TOC, kolejność zakładek, wycieki) — max kara 25 pkt
@@ -2054,6 +2954,37 @@ def compute_book_quality_score(
             pen_final += 12.0
         if final_audit.get("duplicate_toc_blocks", 0) > 0:
             pen_final += min(6.0, final_audit["duplicate_toc_blocks"] * 4.0)
+        # v1.7.9b: niekompletny spis treści / resztki drukowanego spisu / nagłówki same na stronie
+        if final_audit.get("toc_incomplete"):
+            ti = final_audit["toc_incomplete"]
+            miss_ratio = 1.0 - (ti.get("links", 0) / max(1, ti.get("expected", 1)))
+            pen_final += round(min(10.0, 4.0 + miss_ratio * 8.0), 1)
+        if final_audit.get("printed_toc_leftover", 0) >= 4:
+            pen_final += 4.0
+        if final_audit.get("lonely_heading_pages", 0) > 0:
+            pen_final += min(3.0, final_audit["lonely_heading_pages"] * 1.0)
+        if final_audit.get("lost_chapter_headings"):
+            pen_final += min(8.0, 2.0 + len(final_audit["lost_chapter_headings"]) * 0.5)
+        if final_audit.get("double_numbered_headings", 0) > 0:
+            pen_final += 2.0
+        if final_audit.get("lone_number_headings", 0) > 0:
+            pen_final += min(2.0, final_audit["lone_number_headings"] * 0.5)
+        if final_audit.get("stacked_headings", 0) > 0:
+            pen_final += min(6.0, 1.0 + final_audit["stacked_headings"] * 0.3)
+        if final_audit.get("raw_latex", 0) > 0:
+            pen_final += min(3.0, final_audit["raw_latex"] * 0.2)
+        if final_audit.get("wall_text", 0) > 0:
+            pen_final += min(8.0, 1.0 + final_audit["wall_text"] * 0.25)
+        if final_audit.get("fig_refs", 0) >= 5 and final_audit.get("fig_images", 0) < 0.5 * final_audit["fig_refs"]:
+            pen_final += round(min(10.0, 10.0 * (1.0 - final_audit["fig_images"] / max(1, final_audit["fig_refs"]))), 1)
+        if final_audit.get("garbled_math", 0) > 0:
+            pen_final += min(4.0, 1.0 + final_audit["garbled_math"] * 0.05)
+        if final_audit.get("dead_page_refs", 0) > 0:
+            pen_final += min(2.0, final_audit["dead_page_refs"] * 0.02)
+        if final_audit.get("label_inconsistency", 0) > 0:
+            pen_final += 1.0
+        if final_audit.get("bookmarks_clustered"):
+            pen_final += 6.0
         if final_audit.get("toc_dead_links", 0) > 0:
             pen_final += min(6.0, final_audit["toc_dead_links"] * 2.0)
         if final_audit.get("toc_out_of_order", 0) > 0:
@@ -2062,6 +2993,8 @@ def compute_book_quality_score(
             pen_final += 8.0
         if final_audit.get("think_leak_final", 0) > 0:
             pen_final += 5.0
+        if final_audit.get("lost_formulas_final", 0) > 0:
+            pen_final += round(min(14.0, 2.0 + final_audit["lost_formulas_final"] * 0.6), 1)
         if final_audit.get("running_header_leaks", 0) > 0:
             pen_final += min(4.0, final_audit["running_header_leaks"] * 0.5)
     if final_audit.get("pdf_bookmarks_out_of_order", 0) > 0:
@@ -2192,6 +3125,11 @@ def _scan_dir_files(book_dir: str) -> tuple[dict[int, str], dict[int, str], str,
     return chunk_htmls, chunk_pdfs, progress_path, prog_data
 
 
+def _ensure_dir(d: str) -> str:
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def reset_chunks_in_book_dir(
     book_dir: str,
     chunk_indices: list[int],
@@ -2219,13 +3157,19 @@ def reset_chunks_in_book_dir(
     comp = prog_data.get("completed") or {}
     pr_map = prog_data.get("proofread") or {}
     removed_files = 0
+    # v1.7.9y: paczki nie są kasowane — trafiają do _ACX_analizy/reset_<data>/ (można je przywrócić)
+    keep_dir = os.path.join(book_dir, SNAPSHOT_DIR_NAME, "reset_" + datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
+    try:
+        shutil.copy2(progress_path, os.path.join(_ensure_dir(keep_dir), os.path.basename(progress_path)))
+    except Exception:
+        pass
     for idx in to_reset:
         comp.pop(str(idx), None)
         pr_map.pop(str(idx), None)
         h_path = chunk_htmls.get(idx)
         if h_path and os.path.exists(h_path):
             try:
-                os.remove(h_path)
+                shutil.move(h_path, os.path.join(_ensure_dir(keep_dir), os.path.basename(h_path)))
                 removed_files += 1
             except OSError:
                 pass
@@ -2243,7 +3187,7 @@ def reset_chunks_in_book_dir(
 
     msg = (
         f"Wyczyszczono {len(to_reset)} paczek z progress.json "
-        f"(usunięto {removed_files} uszkodzonych HTML, kopia w {os.path.basename(bak_path)}).{restored_msg}"
+        f"(przeniesiono {removed_files} plików HTML do {SNAPSHOT_DIR_NAME}/{os.path.basename(keep_dir)} — można je przywrócić).{restored_msg}"
     )
     return {
         "ok": True,
@@ -2287,6 +3231,8 @@ def restore_backup_to_pdf_out(book_dir: str, pdf_out_dir: str) -> dict:
                 if low.endswith("_progress.json"):
                     prog_files_copied.append(dst_p)
         elif os.path.isdir(src_p):
+            if fname == SNAPSHOT_DIR_NAME:
+                continue  # v1.7.9b: zapisane analizy zostają w backupie
             if os.path.exists(dst_p):
                 shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
             else:
@@ -2316,11 +3262,22 @@ def restore_backup_to_pdf_out(book_dir: str, pdf_out_dir: str) -> dict:
     }
 
 
+class AnalysisCancelled(Exception):
+    """v1.7.9: analiza przerwana przyciskiem STOP (GUI)."""
+
+
+def _check_cancel(cancel_event) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AnalysisCancelled()
+
+
 def analyze_book_dir(
     book_dir: str,
     reset_bad: bool = False,
     progress_cb=None,
     reset_truncated: bool = False,
+    cancel_event=None,
+    reset_warnings: bool = False,
 ) -> dict:
     """Przeprowadza pełną diagnostykę jednego folderu książki (paczki + plik końcowy + grafiki + glosariusz + SQLite + Score 0–100)."""
     book_dir = os.path.abspath(book_dir)
@@ -2334,9 +3291,19 @@ def analyze_book_dir(
         "=" * 88,
     ]
 
+    def _stage(frac: float, key: str) -> None:
+        _check_cancel(cancel_event)
+        if progress_cb:
+            try:
+                progress_cb(folder_name, frac, -1, key)
+            except Exception:
+                pass
+
+    _stage(0.0, "st_files")
     chunk_htmls, chunk_pdfs, progress_path, prog_data = _scan_dir_files(book_dir)
     glossary_entries, glossary_files = load_book_glossary_entries(book_dir)
     human_rules, untr_rules = _compile_glossary_rules(glossary_entries)
+    _stage(0.02, "st_sqlite")
     sqlite_audit = audit_sqlite_versions(book_dir, glossary_entries)
 
     empty_final = {
@@ -2347,7 +3314,7 @@ def analyze_book_dir(
         "toc_out_of_order": 0, "pdf_bookmarks_total": 0, "pdf_bookmarks_out_of_order": 0,
         "pdf_audit": _empty_pdf_audit(),
         "duplicate_toc_blocks": 0, "running_header_leaks": 0, "json_leak_final": False,
-        "think_leak_final": 0,
+        "think_leak_final": 0, "lost_formulas_final": 0,
         "images": {
             "total": 0, "missing_files": 0, "empty_slots": 0, "debug_captions": 0,
             "visual_duplicates": 0, "ocr_noise_near_img": 0, "orig_captions": 0,
@@ -2371,6 +3338,8 @@ def analyze_book_dir(
             "warning_count": 0,
             "ok_count": 0,
             "critical_chunks": [],
+            "missing_chunks": sorted(chunk_pdfs.keys()),
+            "missing_count": len(chunk_pdfs),
             "truncated_chunks": [],
             "warning_chunks": [],
             "status": "empty",
@@ -2402,7 +3371,13 @@ def analyze_book_dir(
     chunk_soups: dict[int, BeautifulSoup] = {}
     read_errors: dict[int, str] = {}
 
-    for idx in sorted_indices:
+    _stage(0.04, "st_read_chunks")
+    for _ri, idx in enumerate(sorted_indices, start=1):
+        if _ri % 10 == 0 and progress_cb:
+            try:
+                progress_cb(folder_name, 0.04 + 0.06 * _ri / max(1, len(sorted_indices)), -1, f"st_read_chunks|{_ri}|{len(sorted_indices)}")
+            except Exception:
+                pass
         try:
             with open(chunk_htmls[idx], "r", encoding="utf-8", errors="replace") as f:
                 raw_h = f.read()
@@ -2411,7 +3386,9 @@ def analyze_book_dir(
         except Exception as e:
             read_errors[idx] = str(e)
 
+    _stage(0.10, "st_headers")
     running_headers = detect_running_headers_from_chunk_pdfs(chunk_pdfs)
+    _stage(0.13, "st_toc_heads")
     missing_toc_map, unformatted_toc_map, skipped_absent_toc = _check_toc_headings_for_book(
         chunk_soups, prog_data, chunk_pdfs, running_headers=running_headers
     )
@@ -2428,6 +3405,7 @@ def analyze_book_dir(
     toc_syn_msgs_by_chunk: dict[int, list[str]] = {}
     final_fix_data: dict[int, dict] = {}
     toc_unf_msgs_by_chunk: dict[int, list[str]] = {}
+    json_msgs_by_chunk: dict[int, list[str]] = {}
     line_idx_by_chunk: dict[int, int] = {}
 
     lines.append(f"{'Paczka':<8} | {'HTML zn.':>8} | {'PDF zn.':>8} | {'Stosunek':>8} | {'Status / Wykryte problemy'}")
@@ -2439,6 +3417,7 @@ def analyze_book_dir(
         if p_path:
             chunks_with_pdf += 1
 
+        _check_cancel(cancel_event)
         if progress_cb:
             try:
                 progress_cb(folder_name, pos, total_chunks)
@@ -2469,7 +3448,7 @@ def analyze_book_dir(
         html_plain = extract_visible_body_text(soup)
         pdf_plain = extract_pdf_text(p_path, running_headers=running_headers) if p_path else ""
 
-        h_len = len(html_plain)
+        h_len = len(_reader_text(html_plain))  # v1.7.9zn: „$\frac{1}{2}$” (13 zn.) to dla czytelnika „1/2”
         p_len = len(pdf_plain)
         ratio = (h_len / p_len) if p_len >= 150 else None
 
@@ -2477,9 +3456,10 @@ def analyze_book_dir(
         warn_flags: list[str] = []
         snippets: list[dict] = []
 
+        _len_thr = get_length_thresholds(pdf_plain or "", target_lang, p_len)
         if ratio is not None:
-            crit_thr = 0.55 if p_len < 600 else 0.72
-            warn_thr = 0.68 if p_len < 600 else 0.80
+            crit_thr = _len_thr["crit_min"]
+            warn_thr = _len_thr["warn_min"]
             if ratio < crit_thr:
                 msg_c = f"UCIĘTY TEKST ({ratio:.0%} oryginału!)"
                 crit_flags.append(msg_c)
@@ -2488,21 +3468,26 @@ def analyze_book_dir(
                 msg_w = f"podejrzanie krótki ({ratio:.0%})"
                 warn_flags.append(msg_w)
                 _add_snippet(snippets, "warning", "volume", msg_w, f"Koniec paczki: …{html_plain[-160:]}")
-            elif ratio > 1.40:
+            elif ratio > _len_thr["crit_max"]:
+                # v1.7.9zi: >crit_max oryginału to nie duble, tylko śmieci (np. ucięty JSON z pustymi liniami) — do resetu
+                msg_c = f"NADMIAR TEKSTU / ŚMIECI ({ratio:.0%} oryginału!)"
+                crit_flags.append(msg_c)
+                _add_snippet(snippets, "critical", "volume", msg_c, f"Objętość {h_len} zn. vs {p_len} zn. PDF")
+            elif ratio > _len_thr["warn_max"]:
                 msg_w = f"nadmiar tekstu / duble ({ratio:.0%})"
                 warn_flags.append(msg_w)
                 _add_snippet(snippets, "warning", "volume", msg_w, f"Objętość {h_len} zn. vs {p_len} zn. PDF")
-        elif h_len < 150 and p_len >= 250:
+        elif h_len < (50 if get_script_profile(target_lang)["is_cjk"] else 150) and p_len >= 250:
             warn_flags.append("bardzo krótka paczka (<150 zn.)")
             _add_snippet(snippets, "warning", "volume", "Bardzo krótka paczka (<150 zn.)", html_plain)
 
         pdf_stripped = (pdf_plain or "").strip()
-        pdf_ended_sentence = bool(re.search(r'[.!?…"”»]\s*$', pdf_stripped))
+        pdf_ended_sentence = bool(_SENT_END_EXT_RE.search(pdf_stripped))
         if (
             html_plain.endswith(("...", "…"))
             and pdf_stripped
             and not pdf_stripped.endswith(("...", "…"))
-            and (pdf_ended_sentence or (ratio is not None and ratio < 0.88))
+            and (pdf_ended_sentence or (ratio is not None and ratio < _len_thr["low_vol"]))
         ):
             crit_flags.append("URWANY KONIEC (...)")
             _add_snippet(snippets, "critical", "trunc_end", "Urwany koniec paczki wielokropkiem", f"…{html_plain[-180:]}")
@@ -2514,9 +3499,9 @@ def analyze_book_dir(
         crit_flags.extend(lang_issues)
 
         # 2. Brakujące i nieformatowane nagłówki rozdziałów z TOC
-        is_low_vol = (ratio is not None and ratio < 0.88)
-        # v1.7.5: paczka o pełnej objętości (≥ 90%) — brakujące/synonimiczne tytuły TOC to nie ucięty rozdział
-        is_full_vol = (ratio is not None and ratio >= 0.90)
+        is_low_vol = (ratio is not None and ratio < _len_thr["low_vol"])
+        # v1.7.5: paczka o pełnej objętości — brakujące/synonimiczne tytuły TOC to nie ucięty rozdział
+        is_full_vol = (ratio is not None and ratio >= _len_thr["full_vol"])
         if idx in missing_toc_map:
             if (is_low_vol or len(missing_toc_map[idx]) >= 2) and not is_full_vol:
                 msg_m = "BRAK ROZDZIAŁU Z TOC: " + ", ".join(missing_toc_map[idx])
@@ -2537,8 +3522,29 @@ def analyze_book_dir(
 
         # 3. Wyciek surowego JSON i tagów myślenia / chattera AI
         raw_text_in_soup = soup.get_text(" ", strip=True)
-        if '"output":' in raw_text_in_soup:
+        # v1.7.9zo: znacznik Doclinga „formula-not-decoded” (też przetłumaczony: „wzór-nie-odkodowany”, „[formula]”)
+        # widoczny w tekście = wzór zgubiony. Od 3 w paczce → krytyczna (reset + ponowne tłumaczenie z tekstem PDF).
+        _lf_matches = list(LOST_FORMULA_RE.finditer(raw_text_in_soup))
+        _n_lost_f = len(_lf_matches)
+        if _n_lost_f >= 3:
+            _lf_s0 = _lf_matches[0]
+            crit_flags.append(f"ZGUBIONE WZORY ({_n_lost_f} × „formula-not-decoded”)")
+            _add_snippet(snippets, "critical", "lost_formulas", f"Zgubione wzory: {_n_lost_f} (znacznik Doclinga w tekście)",
+                         raw_text_in_soup[max(0, _lf_s0.start() - 55): _lf_s0.end() + 45])
+        elif _n_lost_f:
+            _lf_s0 = _lf_matches[0]
+            warn_flags.append(f"zgubione wzory: {_n_lost_f}")
+            _add_snippet(snippets, "warning", "lost_formulas", f"Zgubione wzory: {_n_lost_f} (znacznik Doclinga w tekście)",
+                         raw_text_in_soup[max(0, _lf_s0.start() - 55): _lf_s0.end() + 45])
+        if '"output":' in raw_text_in_soup and not re.search(r'"output"\s*:\s*"(?:[^"\\]|\\.)*"', raw_text_in_soup, flags=re.DOTALL):
+            # v1.7.9zi: ucięty JSON (bez zamykającego cudzysłowu) — składanie go nie rozpakuje, trafia do książki
+            msg_c = 'WYCIEK SUROWEGO JSON (ucięty — nie do rozpakowania)'
+            crit_flags.append(msg_c)
+            m_j = re.search(r'.{0,35}"output"\s*:\s*.{0,120}', raw_text_in_soup)
+            _add_snippet(snippets, "critical", "json_leak", msg_c, m_j.group(0) if m_j else '"output":')
+        elif '"output":' in raw_text_in_soup:
             warn_flags.append('wyciek surowego JSON ("output":)')
+            json_msgs_by_chunk.setdefault(idx, []).append('wyciek surowego JSON ("output":)')
             m_j = re.search(r'.{0,35}"output"\s*:\s*.{0,120}', raw_text_in_soup)
             _add_snippet(snippets, "warning", "json_leak", 'Wyciek surowego JSON ("output":)', m_j.group(0) if m_j else '"output":')
 
@@ -2600,6 +3606,14 @@ def analyze_book_dir(
                 snippets, "warning", "latex_artifact", "Artefakt OCR LaTeX",
                 raw_html[max(0, art_latex_hits[0].start() - 30): art_latex_hits[0].end() + 90],
             )
+        corr_latex_hits = list(CORRUPTED_LATEX_ESC_RE.finditer(html_plain))
+        if len(corr_latex_hits) >= 2:
+            warn_flags.append(f"uszkodzone komendy LaTeX (zjedzony \\): {len(corr_latex_hits)}")
+            _add_snippet(
+                snippets, "warning", "latex_corrupted",
+                f"Uszkodzone komendy LaTeX (zjedzony \\: {len(corr_latex_hits)}×, np. ext/imes/rac)",
+                html_plain[max(0, corr_latex_hits[0].start() - 35): corr_latex_hits[0].end() + 95],
+            )
 
         glued_poetry = count_glued_poetry_words(soup, snippets_out=snippets)
         if glued_poetry > 0:
@@ -2619,8 +3633,15 @@ def analyze_book_dir(
                 )
 
         ul_dialogues = 0
+        ul_texts_flagged: list[str] = []
         for ul in soup.find_all("ul"):
             lis = ul.find_all("li", recursive=False)
+            # v1.7.9: prawdziwe wyliczenia (a), (1), 1., a) to lista, nie dialog
+            if lis and sum(
+                1 for li in lis
+                if re.match(r"^\s*(?:\(\s*[0-9a-zA-Z]{1,4}\s*\)|[0-9a-zA-Z]{1,3}[.)])\s", li.get_text(" ", strip=True))
+            ) >= max(1, len(lis) // 2):
+                continue
             if (
                 lis
                 and sum(
@@ -2633,9 +3654,14 @@ def analyze_book_dir(
                 >= 0.7
             ):
                 ul_dialogues += 1
+                ul_texts_flagged.extend(li.get_text(" ", strip=True) for li in lis)
                 _add_snippet(snippets, "warning", "ul_dialogue", "Dialog sformatowany jako lista (•)", lis[0].get_text(" ", strip=True))
         if ul_dialogues:
-            warn_flags.append(f"dialogi jako lista (•): {ul_dialogues}")
+            ul_msg = f"dialogi jako lista (•): {ul_dialogues}"
+            warn_flags.append(ul_msg)
+            final_fix_data.setdefault(idx, {})
+            final_fix_data[idx]["ul_msg"] = ul_msg
+            final_fix_data[idx]["ul_texts"] = ul_texts_flagged
 
         # 7. Zgodność z 4-kolumnowym glosariuszem
         g_human_hits, g_untr_hits = check_chunk_glossary_compliance(
@@ -2647,7 +3673,15 @@ def analyze_book_dir(
             warn_flags.append("glosariusz (stary termin zamiast kol. 3): " + ", ".join(g_human_hits[:3]))
         if g_untr_hits:
             total_gloss_untr_viol += len(g_untr_hits)
-            warn_flags.append("glosariusz (nieprzetłumaczone): " + ", ".join(g_untr_hits[:3]))
+            gl_msg = "glosariusz (nieprzetłumaczone): " + ", ".join(g_untr_hits[:3])
+            warn_flags.append(gl_msg)
+            # v1.7.9b: do sprawdzenia w pliku końcowym (np. stary spis treści usunięty przy składaniu)
+            final_fix_data.setdefault(idx, {})
+            final_fix_data[idx]["gl_msg"] = gl_msg
+            final_fix_data[idx]["gl_terms"] = [
+                m.group(1) for m in (re.match(r"„(.+?)”", h) for h in g_untr_hits) if m
+            ]
+            final_fix_data[idx]["gl_count"] = len(g_untr_hits)
 
         if crit_flags:
             row_status = "critical"
@@ -2685,13 +3719,16 @@ def analyze_book_dir(
     overall_ratio = round((sum_html_chars / sum_pdf_chars) * 100.0, 1) if sum_pdf_chars >= 500 else None
 
     # Audyt pliku końcowego (HTML + PDF + grafiki + podpisy AI)
+    _stage(0.70, "st_final_html")
     final_audit = audit_final_book_files(
         book_dir=book_dir,
         running_headers=running_headers,
         sum_pdf_chars=sum_pdf_chars,
         sum_html_chars=sum_html_chars,
         prog_data=prog_data,
+        stage_cb=lambda fr, k: _stage(fr, k),
     )
+    _stage(0.96, "st_score")
 
     # v1.7.5: problemy TOC w SUROWYCH paczkach, które finalny HTML już naprawił, są tylko informacją (ℹ️), bez kary:
     #   - synonimy / brakujące tytuły TOC   → gdy finalny HTML ma 0 martwych linków TOC,
@@ -2700,6 +3737,8 @@ def analyze_book_dir(
     info_rules: list[tuple[dict[int, list[str]], str, bool]] = [
         (toc_syn_msgs_by_chunk, "toc_missing", fin_toc_ok and final_audit.get("toc_dead_links", 0) == 0),
         (toc_unf_msgs_by_chunk, "toc_unformatted", fin_toc_ok and final_audit.get("toc_p_targets", 0) == 0),
+        # v1.7.9: wyciek JSON z surowej paczki, którego NIE ma w finalnym HTML (składanie go usuwa) — informacja, bez kary
+        (json_msgs_by_chunk, "json_leak", bool(final_audit.get("has_final_html")) and not final_audit.get("json_leak_final")),
     ]
     toc_syn_info_chunks: list[int] = []
     toc_unf_info_chunks: list[int] = []
@@ -2717,6 +3756,9 @@ def analyze_book_dir(
                 sn for sn in row["snippets"]
                 if not (sn.get("category") == cat and sn.get("severity") == "warning")
             ]
+            if cat == "json_leak":
+                moved.append("wyciek JSON usunięty w pliku końcowym")
+                continue
             moved.extend(msgs_r)
             (toc_syn_info_chunks if cat == "toc_missing" else toc_unf_info_chunks).append(r_idx)
         if not moved:
@@ -2758,9 +3800,26 @@ def analyze_book_dir(
             fin_ps = [x for x in fin_ps if x]
             fin_all = "\n".join(fin_ps)
 
+            fin_li_set = {_nf(x.get_text(" ", strip=True))[:80] for x in fin_soup_fix.find_all("li")}
+            # bez tabeli glosariusza na końcu książki (tam termin oryginalny występuje celowo)
+            fin_full_low = "\n".join(
+                _nf(x.get_text(" ", strip=True)) for x in fin_soup_fix.find_all(["p", "li", "h1", "h2", "h3", "h4"])
+            )
+
             def _pair_still_broken(pr: dict) -> bool:
-                tail = _nf(pr["prev"])[-45:]
                 head = _nf(pr["cur"])[:35]
+                # v1.7.9b: poprzedni „akapit” to żywa pagina z numerem strony (np. „48 – Friedrich Jüergenson”),
+                # którą składanie usuwa — naprawa = akapit z `cur` w pliku końcowym NIE zaczyna się od jego początku
+                prev_raw = _nf(pr["prev"])
+                if len(prev_raw) <= 70 and re.match(r"^\d{1,4}\s*[-–—|]\s*\S|^\S.{2,60}\s[-–—|]\s*\d{1,4}$", prev_raw):
+                    if head and head in fin_all:
+                        hits = [ptxt for ptxt in fin_ps if head in ptxt]
+                        if hits and all(not ptxt.startswith(head) for ptxt in hits):
+                            return False
+                    return True
+                # v1.7.9: numer strony / samotny '„' na końcu surowego akapitu znikają przy składaniu
+                prev_clean = re.sub(r"[\s„“\"]+$", "", re.sub(r"\s*\d{1,4}\s*$", "", _nf(pr["prev"])))
+                tail = prev_clean[-45:]
                 if not tail or tail not in fin_all:
                     return True  # nie da się potwierdzić naprawy — zostaje ostrzeżenie
                 for i_f, ptxt in enumerate(fin_ps[:-1]):
@@ -2798,6 +3857,22 @@ def analyze_book_dir(
                         row["crit_flags"] = [m for m in row["crit_flags"] if m != fd["dup_msg"]]
                         row["snippets"] = [sn for sn in row["snippets"] if sn.get("category") != "duplicate"]
                         notes.append("duble usunięte w pliku końcowym")
+                if fd.get("gl_msg") and fd.get("gl_terms"):
+                    # v1.7.9b: termin nieprzetłumaczony tylko w surowej paczce (np. stary spis treści usunięty przy składaniu)
+                    if all(_nf(t) not in fin_full_low for t in fd["gl_terms"] if _nf(t)):
+                        row["warn_flags"] = [m for m in row["warn_flags"] if m != fd["gl_msg"]]
+                        row["snippets"] = [
+                            sn for sn in row["snippets"]
+                            if not (sn.get("category") == "glossary" and "Nieprzetłumaczony" in str(sn.get("message", sn.get("msg", ""))))
+                        ]
+                        total_gloss_untr_viol = max(0, total_gloss_untr_viol - int(fd.get("gl_count") or 0))
+                        notes.append("nieprzetłumaczony termin nie występuje w pliku końcowym")
+                if fd.get("ul_msg") and fd.get("ul_texts"):
+                    # v1.7.9: cytaty/dialogi z jednoelementowych list są w finalnym HTML zwykłymi akapitami
+                    if all(_nf(t)[:80] not in fin_li_set for t in fd["ul_texts"] if _nf(t)):
+                        row["warn_flags"] = [m for m in row["warn_flags"] if m != fd["ul_msg"]]
+                        row["snippets"] = [sn for sn in row["snippets"] if sn.get("category") != "ul_dialogue"]
+                        notes.append("listy-cytaty zamienione na akapity w pliku końcowym")
                 if not notes:
                     continue
                 fixed_in_final[r_idx] = notes
@@ -2843,11 +3918,26 @@ def analyze_book_dir(
         sqlite_outdated_count=len(sqlite_audit.get("outdated_chunks") or []),
         glossary_untranslated_violations=total_gloss_untr_viol,
         toc_glossary_mismatches=len(toc_gloss_hits),
+        missing_count=len(pending_pdf_chunks),
     )
 
     # Podsumowanie tekstowe do raportu
     lines.append("-" * 88)
     lines.append(f"⭐ OCENA JAKOŚCI KSIĄŻKI: {score}/100 ({grade})  [kary: paczki -{score_breakdown['chunks_penalty']} | plik końcowy -{score_breakdown['final_penalty']} | grafiki -{score_breakdown['images_penalty']} | glosariusz -{score_breakdown['glossary_penalty']}]")
+    # v1.7.9: czytelne wyjaśnienie, skąd bierze się kara za paczki
+    _n_crit = len(critical_chunks)
+    _n_miss = len(pending_pdf_chunks)
+    _n_warn = len(warning_chunks)
+    _eff_tot = max(1, total_chunks + _n_miss)
+    _crit_pen_v = round(min(42.0, (_n_crit + _n_miss) * max(3.5, 42.0 / _eff_tot)), 1)
+    _warn_pen_v = round(min(13.0, (_n_warn / _eff_tot) * 45.0), 1)
+    _miss_note = f" + brakujące {_n_miss}" if _n_miss else ""
+    lines.append(
+        f"   ℹ️ Jak liczona jest kara za paczki: ❌ krytyczne{_miss_note} −3,5 pkt za KAŻDĄ paczkę (max −42) → {_n_crit + _n_miss} × 3,5 = −{_crit_pen_v}; "
+        f"⚠️ ostrzeżenia proporcjonalnie do udziału paczek: {_n_warn}/{_eff_tot} = "
+        f"{(_n_warn / _eff_tot) * 100:.1f}% × 0,45 = −{_warn_pen_v} (max −13 przy ~29% paczek). "
+        f"Błędy krytyczne i brakujące paczki ważą najwięcej; ostrzeżenia to drobne usterki."
+    )
     lines.append(f"Sprawdzono paczek: {total_chunks} (porównanych 1:1 z PDF: {chunks_with_pdf})")
     if overall_ratio is not None:
         lines.append(f"📊 Łączna objętość treści <body> (bez CSS/JS): {sum_html_chars:,} / {sum_pdf_chars:,} zn. ({overall_ratio:.1f}% oryginału)")
@@ -2864,12 +3954,49 @@ def analyze_book_dir(
                 f"fallback={final_audit['toc_fallback_targets']} | martwe={final_audit['toc_dead_links']} | "
                 f"poza kolejnością={final_audit['toc_out_of_order']}"
             )
+        if final_audit.get("toc_incomplete"):
+            ti = final_audit["toc_incomplete"]
+            lines.append(
+                f"❌ Spis treści NIEKOMPLETNY: {ti['links']} zakładek, oryginał ~{ti['expected']} "
+                f"(drukowany spis: {ti['printed']} poz., rozdziały w tekście: {ti['chapters']}) — szybka przebudowa uzupełni spis (Etap 4.5)."
+            )
+        if final_audit.get("printed_toc_leftover", 0) >= 4:
+            lines.append(f"❌ Resztki drukowanego spisu treści w książce: {final_audit['printed_toc_leftover']} wpisów (stare numery stron).")
+        if final_audit.get("lost_chapter_headings"):
+            lc = final_audit["lost_chapter_headings"]
+            lines.append(f"❌ Zgubione nagłówki rozdziałów: {len(lc)} (rozdz. {', '.join(str(x) for x in lc[:20])}) — szybka przebudowa przywróci je.")
+        if final_audit.get("double_numbered_headings", 0) > 0:
+            lines.append(f"⚠️ Numeracja spisu niezgodna z numerami rozdziałów książki („1.50. 48 …”, „2.1.1. …”): {final_audit['double_numbered_headings']} nagłówków.")
+        if final_audit.get("lone_number_headings", 0) > 0:
+            lines.append(f"⚠️ Samotne numery rozdziałów jako osobne nagłówki: {final_audit['lone_number_headings']}.")
+        if final_audit.get("lonely_heading_pages", 0) > 0:
+            lines.append(f"⚠️ Nagłówki rozdziałów same na stronie (PDF): {final_audit['lonely_heading_pages']}")
+        if final_audit.get("stacked_headings", 0) > 0:
+            lines.append(f"❌ Nagłówki rozdziałów ułożone jeden pod drugim bez treści: {final_audit['stacked_headings']} — szybka przebudowa przeniesie je na właściwe miejsca.")
+        if final_audit.get("bookmarks_clustered"):
+            bc = final_audit["bookmarks_clustered"]
+            lines.append(f"❌ Zakładki PDF skupione na str. {bc['first']}–{bc['last']} ({bc['count']} zakładek, książka ma {bc['pages']} str.) — szybka przebudowa poprawi strony spisu.")
+        if final_audit.get("raw_latex", 0) > 0:
+            lines.append(f"⚠️ Surowy zapis LaTeX w tekście: {final_audit['raw_latex']} miejsc (np. „$2.11$”, „\\frac”).")
+        if final_audit.get("wall_text", 0) > 0:
+            lines.append(f"{'❌' if final_audit['wall_text'] >= 10 else '⚠️'} Ściana tekstu (wzory/podtytuły w jednym akapicie): {final_audit['wall_text']} akapitów — szybka przebudowa je rozbije.")
+        if final_audit.get("fig_refs", 0) >= 5 and final_audit.get("fig_images", 0) < 0.5 * final_audit["fig_refs"]:
+            lines.append(f"❌ Brak rysunków: odwołań do rysunków {final_audit['fig_refs']}, rysunków w książce {final_audit['fig_images']}.")
+        if final_audit.get("garbled_math", 0) > 0:
+            lines.append(f"⚠️ Rozbite wzory (np. „dy dx = 13x12”): {final_audit['garbled_math']} miejsc — paczki do ponownego tłumaczenia.")
+        if final_audit.get("label_inconsistency", 0) > 0:
+            lines.append("⚠️ Niespójne etykiety strukturalne (np. „Zadania IV” i „Ćwiczenia IV”) — szybka przebudowa ujednolici.")
+        if final_audit.get("dead_page_refs", 0) > 0:
+            lines.append(f"⚠️ Odwołania „str. N” bez linku: {final_audit['dead_page_refs']} — szybka przebudowa zamieni je na linki.")
         if final_audit["duplicate_toc_blocks"] > 0:
             lines.append(f"❌ Wykryto zdublowany stary Spis treści w treści książki: {final_audit['duplicate_toc_blocks']} blok(i)!")
         if final_audit["running_header_leaks"] > 0:
             lines.append(f"⚠️ Pozostałe żywe paginy / Copyright w finalnym HTML: {final_audit['running_header_leaks']}")
         if final_audit["json_leak_final"] or final_audit["think_leak_final"]:
             lines.append(f"❌ Wycieki techniczne w finalnym HTML: JSON={'TAK' if final_audit['json_leak_final'] else 'NIE'}, <think>/chatter={final_audit['think_leak_final']}")
+        if final_audit.get("lost_formulas_final", 0) > 0:
+            _lf_ic = "❌" if final_audit["lost_formulas_final"] >= 3 else "⚠️"
+            lines.append(f"{_lf_ic} Nieodkodowane wzory w finalnym HTML (formula-not-decoded / wzór-nie-zdekodowany): {final_audit['lost_formulas_final']} miejsc.")
 
         imgs = final_audit["images"]
         if imgs["total"] > 0 or imgs["empty_slots"] > 0:
@@ -2957,9 +4084,11 @@ def analyze_book_dir(
     lines.append(f"⚠️ Ostrzeżenia (drobne duble / nagłówki <p> / artefakty / glosariusz): {len(warning_chunks)} -> {warning_chunks}")
 
     # v1.7.6: paczki z urwanym tekstem, którego składanie NIE naprawiło (do ponownego tłumaczenia)
+    # v1.7.9y: tylko poważne urwania (URWANY TEKST). „Drobne przerwania akapitów” (1–2 akapity, często przed wzorem
+    # lub przypisem) to ostrzeżenie — Calculus: reset 17 dobrych paczek z powodu akapitów kończących się przed wzorem.
     truncated_chunks = sorted(
         r["idx"] for r in rows
-        if any(m.startswith("drobne przerwania akapitów") or m.startswith("URWANY TEKST") for m in r["warn_flags"] + r["crit_flags"])
+        if any(m.startswith("URWANY TEKST") for m in r["warn_flags"] + r["crit_flags"])
     )
     if truncated_chunks:
         lines.append(
@@ -2975,6 +4104,9 @@ def analyze_book_dir(
     if reset_truncated and truncated_chunks:
         to_reset.extend(truncated_chunks)
         reset_lbl.append("--reset-truncated")
+    if reset_warnings and warning_chunks:
+        to_reset.extend(warning_chunks)
+        reset_lbl.append("--reset-warnings")
     to_reset = sorted(set(to_reset))
     if to_reset:
         reset_info = reset_chunks_in_book_dir(book_dir, to_reset)
@@ -3017,7 +4149,7 @@ def analyze_book_dir(
     lines.append("")
 
     has_final_crit = any(it["severity"] == "critical" for it in final_audit.get("issues") or [])
-    book_status = "critical" if (critical_chunks or has_final_crit) else ("warning" if (warning_chunks or final_audit.get("issues")) else "ok")
+    book_status = "critical" if (critical_chunks or pending_pdf_chunks or has_final_crit) else ("warning" if (warning_chunks or final_audit.get("issues")) else "ok")
 
     return {
         "folder_name": folder_name,
@@ -3028,9 +4160,11 @@ def analyze_book_dir(
         "total_chunks": total_chunks,
         "chunks_with_pdf": chunks_with_pdf,
         "critical_count": len(critical_chunks),
+        "missing_count": len(pending_pdf_chunks),
         "warning_count": len(warning_chunks),
         "ok_count": ok_count,
         "critical_chunks": critical_chunks,
+        "missing_chunks": pending_pdf_chunks,
         "truncated_chunks": truncated_chunks,
         "warning_chunks": warning_chunks,
         "status": book_status,
@@ -3061,7 +4195,7 @@ def analyze_book_dir(
 def _final_html_metrics(book_dir: str, final_html_file: str) -> dict:
     """v1.7.6: metryki finalnego pliku .html (gotowej książki) — do porównywarki A vs B."""
     out = {"file": final_html_file or "", "exists": False, "chars": 0, "paras": [], "p_count": 0,
-           "cont_lower": 0, "cont_trunc": 0, "dup_paras": 0, "dup_block": 0}
+           "cont_lower": 0, "cont_trunc": 0, "dup_paras": 0, "dup_block": 0, "lost_formulas": 0}
     path = os.path.join(book_dir, final_html_file) if final_html_file else ""
     if not path or not os.path.isfile(path):
         return out
@@ -3082,15 +4216,18 @@ def _final_html_metrics(book_dir: str, final_html_file: str) -> dict:
     paras = [x for x in paras if x]
     lo, tr = check_sentence_continuity(soup)
     dup_p, dup_blk, _ = detect_duplicate_blocks(soup)
+    joined_txt = " ".join(paras)
+    lost_f = len(LOST_FORMULA_RE.findall(joined_txt))
     out.update({
         "exists": True,
-        "chars": len(" ".join(paras)),
+        "chars": len(joined_txt),
         "paras": paras,
         "p_count": len(paras),
         "cont_lower": lo,
         "cont_trunc": tr,
         "dup_paras": dup_p,
         "dup_block": dup_blk,
+        "lost_formulas": lost_f,
     })
     return out
 
@@ -3119,42 +4256,198 @@ def _compare_final_htmls(fa: dict, fb: dict, max_examples: int = 8) -> dict:
                 "a": [_clip(x, 220) for x in pa[i1:i2][:2]],
                 "b": [_clip(x, 220) for x in pb[j1:j2][:2]],
             })
-    issues_a = fa["cont_lower"] + fa["cont_trunc"] + fa["dup_paras"]
-    issues_b = fb["cont_lower"] + fb["cont_trunc"] + fb["dup_paras"]
+    issues_a = fa["cont_lower"] + fa["cont_trunc"] + fa["dup_paras"] + (fa.get("lost_formulas", 0) * 3)
+    issues_b = fb["cont_lower"] + fb["cont_trunc"] + fb["dup_paras"] + (fb.get("lost_formulas", 0) * 3)
     res["issues_a"], res["issues_b"] = issues_a, issues_b
     res["winner"] = "A" if issues_a < issues_b else ("B" if issues_b < issues_a else "tie")
     return res
 
 
+# ---------------------------------------------------------------------------
+# v1.7.9b: ZAPISANE ANALIZY (w folderze książki) — wczytanie bez ponownego skanowania
+# i porównanie „przed / po” ponownym tłumaczeniu, gdy nie powstaje nowy folder (np. reset paczek).
+# ---------------------------------------------------------------------------
+SNAPSHOT_DIR_NAME = "_ACX_analizy"
+SNAPSHOT_KEEP = 15
+
+
+def _read_chunk_plain(path: str) -> str:
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return extract_visible_body_text(extract_visible_body_soup(f.read()))
+    except Exception:
+        return ""
+
+
+def save_analysis_snapshot(book_res: dict, app_version: str = "") -> str:
+    """Zapisuje wynik analizy książki (+ teksty paczek i pliku końcowego do porównań) w <książka>/_ACX_analizy/."""
+    bdir = book_res.get("path") or ""
+    if not bdir or not os.path.isdir(bdir) or not book_res.get("total_chunks"):
+        return ""
+    snap_dir = os.path.join(bdir, SNAPSHOT_DIR_NAME)
+    os.makedirs(snap_dir, exist_ok=True)
+    htmls, _, _, _ = _scan_dir_files(bdir)
+    chunk_plain = {str(i): _read_chunk_plain(p)[:3500] for i, p in htmls.items()}
+    fin = _final_html_metrics(bdir, (book_res.get("final_audit") or {}).get("final_html_file", ""))
+    ts = datetime.now()
+    data = {
+        "acx_snapshot": 1,
+        "saved_at": ts.strftime("%Y-%m-%d %H:%M:%S"),
+        "app_version": app_version,
+        "book_dir": bdir,
+        "result": book_res,
+        "chunk_plain": chunk_plain,
+        "final_metrics": fin,
+    }
+    path = os.path.join(snap_dir, f"analiza_{ts.strftime('%Y-%m-%d_%H-%M-%S')}.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, default=str)
+    os.replace(tmp, path)
+    try:
+        olds = sorted(fn for fn in os.listdir(snap_dir) if fn.startswith("analiza_") and fn.endswith(".json"))
+        for fn in olds[:-SNAPSHOT_KEEP]:
+            os.remove(os.path.join(snap_dir, fn))
+    except Exception:
+        pass
+    return path
+
+
+def list_analysis_snapshots(book_dirs: list[str]) -> list[dict]:
+    """Lista zapisanych analiz (najnowsze najpierw) dla podanych folderów książek."""
+    out: list[dict] = []
+    for bdir in book_dirs or []:
+        snap_dir = os.path.join(bdir, SNAPSHOT_DIR_NAME)
+        if not os.path.isdir(snap_dir):
+            continue
+        for fn in os.listdir(snap_dir):
+            if not (fn.startswith("analiza_") and fn.endswith(".json")):
+                continue
+            fp = os.path.join(snap_dir, fn)
+            item = {"path": fp, "book_dir": bdir, "book": os.path.basename(bdir), "saved_at": "", "score": None,
+                    "grade": "", "critical": None, "warnings": None}
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                r = d.get("result") or {}
+                item.update(saved_at=d.get("saved_at", ""), score=r.get("score"), grade=r.get("grade", ""),
+                            critical=r.get("critical_count"), warnings=r.get("warning_count"))
+            except Exception:
+                continue
+            out.append(item)
+    out.sort(key=lambda x: x["saved_at"], reverse=True)
+    return out
+
+
+def load_analysis_snapshot(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        d = json.load(f)
+    if not isinstance(d, dict) or d.get("acx_snapshot") != 1 or not isinstance(d.get("result"), dict):
+        raise ValueError("To nie jest zapisana analiza Aquarius Codex Pro.")
+    return d
+
+
+def _build_whole_backup_overview_lines(books: list[dict]) -> list[str]:
+    # Buduje zwiezla zbiorcza tabele wszystkich ksiazek na gorze raportu calego backupu
+    if not books:
+        return []
+    scored = [b["score"] for b in books if b.get("total_chunks", 0) > 0]
+    avg_sc = int(round(sum(scored) / len(scored))) if scored else 0
+    tot_ch = sum(b.get("total_chunks", 0) for b in books)
+    tot_cr = sum(b.get("critical_count", 0) for b in books)
+    tot_wn = sum(b.get("warning_count", 0) for b in books)
+    ok_b = sum(1 for b in books if b.get("status") == "ok")
+    out = [
+        "=" * 96,
+        f"📊 PODSUMOWANIE CAŁEGO BACKUPU ({len(books)} książek | średnia ocena: {avg_sc}/100 | czyste: {ok_b}/{len(books)} | paczki: {tot_ch} | ❌ {tot_cr} | ⚠️ {tot_wn})",
+        "=" * 96,
+        f"{'Książka':46s} | {'Ocena':8s} | {'Paczki':6s} | {'Kryt.':5s} | {'Ostrz.':6s} | {'Obj.':6s} | Status",
+        "-" * 96,
+    ]
+    for b in books:
+        nm = str(b.get("folder_name") or "—")
+        if len(nm) > 46:
+            nm = nm[:43] + "..."
+        sc = f"{b.get('score', 0):3d} ({b.get('grade', '—')})" if b.get("total_chunks", 0) > 0 else "—"
+        ratio = b.get("overall_ratio")
+        r_str = f"{ratio:5.1f}%" if ratio is not None else "  n/d "
+        st_ico = "✅ OK" if b.get("status") == "ok" else ("⚠️ WARN" if b.get("status") == "warning" else "❌ CRIT")
+        out.append(
+            f"{nm:46s} | {sc:8s} | {b.get('total_chunks', 0):6d} | {b.get('critical_count', 0):5d} | {b.get('warning_count', 0):6d} | {r_str:6s} | {st_ico}"
+        )
+    out.append("=" * 96)
+    out.append("")
+    return out
+
+
+def summarize_books(books: list[dict], target: str, source_note: str = "") -> dict:
+    """Składa wynik w formacie analyze_target (do wyświetlenia wczytanych analiz)."""
+    scored = [b["score"] for b in books if b.get("total_chunks", 0) > 0]
+    lines: list[str] = [
+        f"AQUARIUS CODEX PRO - BACKUP ANALYZER ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
+        f"Cel skanowania: {target}",
+    ]
+    if source_note:
+        lines.append(source_note)
+    lines.append(f"Znaleziono folderów: {len(books)}")
+    lines.append("")
+    if len(books) >= 2:
+        lines.extend(_build_whole_backup_overview_lines(books))
+    for b in books:
+        lines.extend(b.get("text_lines") or [])
+    return {
+        "target": target,
+        "scanned_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "books_count": len(books),
+        "books_ok": sum(1 for b in books if b.get("status") == "ok"),
+        "books_warning": sum(1 for b in books if b.get("status") == "warning"),
+        "books_critical": sum(1 for b in books if b.get("status") == "critical"),
+        "total_chunks": sum(b.get("total_chunks", 0) for b in books),
+        "chunks_with_pdf": sum(b.get("chunks_with_pdf", 0) for b in books),
+        "total_critical": sum(b.get("critical_count", 0) for b in books),
+        "total_truncated": sum(len(b.get("truncated_chunks") or []) for b in books),
+        "total_warnings": sum(b.get("warning_count", 0) for b in books),
+        "avg_score": int(round(sum(scored) / len(scored))) if scored else 0,
+        "books": books,
+        "report_text": "\n".join(lines),
+    }
+
+
+def _compare_side(src: str) -> dict:
+    """Strona porównania: folder książki (analiza na żywo) albo zapisany plik analizy (.json)."""
+    src = os.path.abspath(src)
+    if os.path.isfile(src) and src.lower().endswith(".json"):
+        d = load_analysis_snapshot(src)
+        res = dict(d["result"])
+        res["folder_name"] = f"{res.get('folder_name', '')} [zapis {d.get('saved_at', '')}]"
+        fin = d.get("final_metrics") or {"exists": False}
+        return {"res": res, "plain": {int(k): v for k, v in (d.get("chunk_plain") or {}).items()},
+                "fin": fin, "dir": d.get("book_dir") or os.path.dirname(os.path.dirname(src))}
+    res = analyze_book_dir(src, reset_bad=False)
+    htmls, _, _, _ = _scan_dir_files(src)
+    fin = _final_html_metrics(src, (res.get("final_audit") or {}).get("final_html_file", ""))
+    return {"res": res, "plain": {i: _read_chunk_plain(p) for i, p in htmls.items()}, "fin": fin, "dir": src}
+
+
 def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
-    """Porównuje dwa foldery backupu (np. model A vs model B) tej samej książki: Score, metryki, paczka po paczce + podglądy tekstu."""
-    dir_a = os.path.abspath(dir_a)
-    dir_b = os.path.abspath(dir_b)
-    res_a = analyze_book_dir(dir_a, reset_bad=False)
-    res_b = analyze_book_dir(dir_b, reset_bad=False)
+    """Porównuje dwie wersje tej samej książki: folder backupu albo zapisaną analizę (.json) — Score, metryki,
+    paczka po paczce + podglądy tekstu. v1.7.9b: obie strony mogą być zapisem (porównanie przed/po)."""
+    side_a = _compare_side(dir_a)
+    side_b = _compare_side(dir_b)
+    res_a, res_b = side_a["res"], side_b["res"]
 
     rows_a = {r["idx"]: r for r in res_a["rows"]}
     rows_b = {r["idx"]: r for r in res_b["rows"]}
     all_idxs = sorted(set(rows_a.keys()) | set(rows_b.keys()))
 
-    htmls_a, _, _, _ = _scan_dir_files(dir_a)
-    htmls_b, _, _, _ = _scan_dir_files(dir_b)
-
-    def _read_plain(path: str) -> str:
-        if not path or not os.path.isfile(path):
-            return ""
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                return extract_visible_body_text(extract_visible_body_soup(f.read()))
-        except Exception:
-            return ""
-
     chunk_diffs: list[dict] = []
     for idx in all_idxs:
         ra = rows_a.get(idx)
         rb = rows_b.get(idx)
-        pa = _read_plain(htmls_a.get(idx, ""))
-        pb = _read_plain(htmls_b.get(idx, ""))
+        pa = side_a["plain"].get(idx, "")
+        pb = side_b["plain"].get(idx, "")
         sim = round(difflib.SequenceMatcher(None, pa[:3500], pb[:3500]).ratio() * 100.0, 1) if (pa and pb) else None
 
         # Kto wygrywa w tej paczce?
@@ -3190,8 +4483,8 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
     overall_winner = "A" if res_a["score"] > res_b["score"] else ("B" if res_b["score"] > res_a["score"] else "tie")
 
     # v1.7.6: porównanie GOTOWYCH plików .html (po --rebuild paczki są identyczne, zmienia się tylko książka)
-    fin_a = _final_html_metrics(dir_a, (res_a.get("final_audit") or {}).get("final_html_file", ""))
-    fin_b = _final_html_metrics(dir_b, (res_b.get("final_audit") or {}).get("final_html_file", ""))
+    fin_a = side_a["fin"]
+    fin_b = side_b["fin"]
     fin_cmp = _compare_final_htmls(fin_a, fin_b)
     if overall_winner == "tie" and fin_cmp.get("winner") in ("A", "B"):
         overall_winner = fin_cmp["winner"]
@@ -3219,8 +4512,8 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
         "=" * 88,
         f"AQUARIUS CODEX PRO — PORÓWNANIE JAKOŚCI A vs B ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
         "=" * 88,
-        f"A: {res_a['folder_name']}  →  ⭐ {res_a['score']}/100 ({res_a['grade']}) | paczki: {res_a['total_chunks']} | ❌ {res_a['critical_count']} | ⚠️ {res_a['warning_count']} | objętość: {res_a['overall_ratio'] or 'n/d'}%",
-        f"B: {res_b['folder_name']}  →  ⭐ {res_b['score']}/100 ({res_b['grade']}) | paczki: {res_b['total_chunks']} | ❌ {res_b['critical_count']} | ⚠️ {res_b['warning_count']} | objętość: {res_b['overall_ratio'] or 'n/d'}%",
+        f"A: {res_a['folder_name']}  →  ⭐ {res_a['score']}/100 ({res_a['grade']}) | paczki: {res_a['total_chunks']}" + (f" (brak: {res_a.get('missing_count', 0)})" if res_a.get("missing_count") else "") + f" | ❌ {res_a['critical_count']} | ⚠️ {res_a['warning_count']} | objętość: {res_a['overall_ratio'] or 'n/d'}%",
+        f"B: {res_b['folder_name']}  →  ⭐ {res_b['score']}/100 ({res_b['grade']}) | paczki: {res_b['total_chunks']}" + (f" (brak: {res_b.get('missing_count', 0)})" if res_b.get("missing_count") else "") + f" | ❌ {res_b['critical_count']} | ⚠️ {res_b['warning_count']} | objętość: {res_b['overall_ratio'] or 'n/d'}%",
         f"🏆 Zwycięzca ogólny: {'REMIS' if overall_winner == 'tie' else overall_winner}"
         + (" (rozstrzygnięty plikiem końcowym .html)" if res_a["score"] == res_b["score"] and overall_winner != "tie" else ""),
         "-" * 88,
@@ -3246,7 +4539,7 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
             report_lines.append(
                 f"{lbl}: {fm['file']} | {fm['chars']:,} zn. | akapitów: {fm['p_count']} | "
                 f"urwane zdania: {fm['cont_trunc']} | mała litera: {fm['cont_lower']} | "
-                f"zdublowane akapity: {fm['dup_paras']}" + (f" (blok {fm['dup_block']})" if fm["dup_block"] >= 2 else "")
+                f"zdublowane akapity: {fm['dup_paras']}" + (f" (blok {fm['dup_block']})" if fm["dup_block"] >= 2 else "") + (f" | nieodkodowane wzory: {fm['lost_formulas']}" if fm.get("lost_formulas") else "")
             )
         report_lines.append(
             f"Zbieżność akapitów: {fin_cmp['similarity_pct']}% | zmienione: {fin_cmp['changed']} | "
@@ -3282,16 +4575,17 @@ def compare_book_dirs(dir_a: str, dir_b: str) -> dict:
     }
 
 
-def diagnose_book_dir(book_dir: str, reset_bad: bool = False, reset_truncated: bool = False) -> list[str]:
-    return analyze_book_dir(book_dir, reset_bad=reset_bad, reset_truncated=reset_truncated)["text_lines"]
+def diagnose_book_dir(book_dir: str, reset_bad: bool = False, reset_truncated: bool = False, reset_warnings: bool = False) -> list[str]:
+    return analyze_book_dir(book_dir, reset_bad=reset_bad, reset_truncated=reset_truncated, reset_warnings=reset_warnings)["text_lines"]
 
 
-def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None, reset_truncated: bool = False) -> dict:
+def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None, reset_truncated: bool = False, cancel_event=None, only_dirs: list | None = None, reset_warnings: bool = False) -> dict:
     target = os.path.abspath(target_path)
-    book_dirs = discover_book_dirs(target)
+    # v1.7.9: GUI „☑️ Wybrane książki” — tylko zaznaczone foldery, w kolejności z listy
+    book_dirs = [d for d in (only_dirs or []) if os.path.isdir(d)] or discover_book_dirs(target)
     books: list[dict] = []
     all_lines: list[str] = [
-        f"AQUARIUS CODEX PRO — RAPORT DIAGNOSTYKI BACKUPU ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
+        f"AQUARIUS CODEX PRO - BACKUP ANALYZER ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
         f"Cel skanowania: {target}",
         f"Znaleziono folderów: {len(book_dirs)}",
         "",
@@ -3299,15 +4593,25 @@ def analyze_target(target_path: str, reset_bad: bool = False, progress_cb=None, 
 
     total_books = len(book_dirs)
     for b_idx, bdir in enumerate(book_dirs, start=1):
-        def _inner_cb(fname, cur_c, tot_c, _bi=b_idx, _tb=total_books):
+        def _inner_cb(fname, cur_c, tot_c, key=None, _bi=b_idx, _tb=total_books):
+            # v1.7.9x: paczki to 15–70% pracy nad książką; reszta to etapy (plik końcowy, oryginał, grafiki, PDF, ocena)
             if progress_cb:
-                pct = int((((_bi - 1) + (cur_c / max(1, tot_c))) / max(1, _tb)) * 100)
-                progress_cb(pct, f"[{_bi}/{_tb}] {fname} · paczka {cur_c}/{tot_c}")
+                if tot_c is not None and tot_c < 0:
+                    frac = max(0.0, min(1.0, float(cur_c)))
+                    label = f"§{key}"
+                else:
+                    frac = 0.15 + 0.55 * (cur_c / max(1, tot_c))
+                    label = f"§st_chunks|{cur_c}|{tot_c}"
+                pct = int((((_bi - 1) + frac) / max(1, _tb)) * 100)
+                progress_cb(min(99, pct), f"[{_bi}/{_tb}] {fname} · {label}")
 
-        res = analyze_book_dir(bdir, reset_bad=reset_bad, progress_cb=_inner_cb, reset_truncated=reset_truncated)
+        _check_cancel(cancel_event)
+        res = analyze_book_dir(bdir, reset_bad=reset_bad, progress_cb=_inner_cb, reset_truncated=reset_truncated, cancel_event=cancel_event, reset_warnings=reset_warnings)
         books.append(res)
         all_lines.extend(res["text_lines"])
 
+    if len(books) >= 2:
+        all_lines[4:4] = _build_whole_backup_overview_lines(books)
     scored_books = [b["score"] for b in books if b["total_chunks"] > 0]
     avg_score = int(round(sum(scored_books) / len(scored_books))) if scored_books else 0
 
@@ -3371,6 +4675,18 @@ def main():
         help="Usuwa paczki z urwanym tekstem (którego składanie nie naprawiło) i odpina je w progress.json do ponownego tłumaczenia.",
     )
     parser.add_argument(
+        "--reset-warnings",
+        action="store_true",
+        help="Przenosi wszystkie paczki z ostrzeżeniami (⚠️) do _ACX_analizy/reset_* i odpina je w progress.json do ponownego tłumaczenia.",
+    )
+    parser.add_argument(
+        "--reset-chunks",
+        default="",
+        metavar="NR,NR,...",
+        help="v1.7.9: resetuje WSKAZANE paczki jednej książki (np. 271,274,333,434) — usuwa ich HTML i odpina w progress.json; "
+             "target musi wskazywać folder książki w backup/.",
+    )
+    parser.add_argument(
         "--compare",
         nargs=2,
         metavar=("DIR_A", "DIR_B"),
@@ -3393,7 +4709,22 @@ def main():
         print(f"[!] Nie znaleziono folderu: {target}")
         sys.exit(1)
 
-    result = analyze_target(target, reset_bad=args.reset_bad, reset_truncated=args.reset_truncated)
+    if args.reset_chunks:
+        try:
+            nums = sorted({int(x) for x in re.split(r"[,;\s]+", args.reset_chunks.strip()) if x.strip()})
+        except ValueError:
+            print("[!] --reset-chunks: podaj numery paczek oddzielone przecinkami, np. 271,274,333")
+            sys.exit(1)
+        if not is_book_backup_dir(target):
+            print(f"[!] --reset-chunks wymaga folderu JEDNEJ książki (z *_progress.json): {target}")
+            sys.exit(1)
+        res_rc = reset_chunks_in_book_dir(target, nums)
+        print(("✅ " if res_rc.get("ok") else "[!] ") + str(res_rc.get("message", "")))
+        print(f"   Paczki: {', '.join(str(n) for n in nums)} — uruchom teraz zwykłe tłumaczenie tej książki (NIE rebuild), "
+              "aby przetłumaczyć tylko te paczki i złożyć książkę od nowa.")
+        sys.exit(0 if res_rc.get("ok") else 1)
+
+    result = analyze_target(target, reset_bad=args.reset_bad, reset_truncated=args.reset_truncated, reset_warnings=args.reset_warnings)
     if not result["books"]:
         print(f"[!] Brak podfolderów z paczkami w: {target}")
         sys.exit(0)

@@ -1,0 +1,33 @@
+# ============================================================================
+# Aquarius Codex Pro v1.8.0 | Hybrid AI Book Translator
+# Python 3.10-3.13 required (3.12 recommended)
+# Install:  Install.bat   (or: python -m pip install -r requirements.txt)
+# ============================================================================
+
+# --- PDF & Image Processing (BSD / Apache-2.0 / MIT-CMU) ---
+pypdf>=4.2.0
+pypdfium2>=4.25.0
+pillow>=10.0.0
+
+# --- HTML, Markdown & EPUB Generation (MIT / BSD) ---
+beautifulsoup4>=4.12.0
+markdown>=3.5.0
+
+# --- Desktop GUI (BSD 3-Clause) - needs Microsoft WebView2 Runtime on Windows ---
+pywebview>=5.0.0
+
+# --- Scientific Mode: Native Vector Math SVG / MathML (MIT) ---
+fonttools>=4.47.0
+ziamath>=0.11
+latex2mathml>=3.77.0
+
+# --- Document Layout & Formula Analysis (MIT) - pulls PyTorch, large download ---
+docling
+
+# --- Hot-Reload of glossary / rules.txt (Apache-2.0) - optional, app works without it ---
+watchdog>=4.0.0
+
+# --- OPTIONAL: DocuTranslate CLI - backup translation engine for AI models (Hybrid/Cloud) ---
+# The app detects 'doctranslate' on PATH or in a separate local venv if installed.
+# Install it in a SEPARATE environment if you want this backup path; Google Translate and Plan B work without it.
+# docutranslate[docling]

@@ -1,0 +1,104 @@
+AQUARIUS CODEX PRO — VERSION 1.7.9
+Hybrid AI Book Translator (PDF / EPUB → HTML + PDF + EPUB 3)
+════════════════════════════════════════════════════════════
+
+KEY FEATURES (v1.7.9)
+• PDF & EPUB Input: native EPUB parser and PDF pipeline (Docling + Plan B + Markdown cache).
+• Outputs: PDF (bookmarks panel, cover, each chapter on a new page), EPUB 3 (one file per chapter, toc.ncx), and HTML with images & native SVG/MathML formulas.
+• 3 AI Modes with role assignment and filename prefixes (LO_, HY_, CL_, CO_, RE_): Local, Hybrid, and Cloud.
+• Parallel pipeline: draft translation + live 🎓 AI proofreading, Quality Gate, 4-column glossary with Hot-Reload.
+• Backup Analyzer with 0–100 quality score, PDF audit, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
+• 27 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
+
+CHANGELOG
+════════════════════════════════════════════════════════════
+v1.7.9 (Current)
++ ▶ Continue from backup: START TRANSLATION detects a saved translation and offers: continue from the selected backup / start over keeping the old one as a copy / overwrite / 📂 pick another folder — no manual restore to pdf_out/ needed any more.
++ 🔁 Quick Rebuild saves a NEW version (RE_HY_…, then RE1_, RE2_…) — the first translation stays untouched; with several versions the app asks which one to rebuild. AI proofreading now uses the CO_ prefix (old PR_ still recognised).
++ 🐞 Report a bug (Support menu, also in the Analyzer): description + the end of the selected log with API keys, e-mails and user name masked automatically; without internet the report is saved to bug_reports/.
++ 🔄 Check for updates (Information menu): quietly once a day, a 🆕 badge next to the version number when a newer one exists.
++ 🔑 Free Non-Commercial key activation (online once, then 100% offline) — window in the Information menu.
++ 🆕 “Update free models”: models.json from aquariuscodex.com goes into the Hybrid and Cloud Only model lists with one click (shows whether you have an API key); selected and custom models are never touched. Works offline too.
++ Interface languages sorted by code (EN, PL, RU, ZH).
++ Cover always fills the whole A4 page and PDF text has normal size — long <pre>/<code> blocks from Docling now wrap (the browser used to shrink the whole document).
++ Roman numerals (CL, CLI…) are no longer sent to Google Translate (it produced “command line interface” for CLI).
++ Cleaner text: quotes from single-item lists become normal paragraphs (real enumerations stay lists), PDF page numbers glued to paragraph ends are removed, lone opening quotes fixed, sentences split by a letter's signature/dateline are joined.
++ Speed: huge tables of contents — printed-TOC page detection ~70× faster (5 min → seconds), faster running-header cleanup, startup progress in the log; on Google block (HTTP 429) the app waits ~65 s instead of switching straight to a slow local model; “Reasoning OFF” now also applies to Gemma on the backup path; a rejected proofreading no longer puts a working engine into a 10-minute cooldown.
++ Fix: assembly crash for books with over a thousand chapters (ValueError in heading sync).
++ Analyzer: ⏹ STOP button, reset locked during copy/sync, incomplete copy marked “(NIEPEŁNA)”, reset of selected chunks from the command line (--reset-chunks 197,389).
++ Analyzer: fewer false alarms (proper names, bibliography, Sanskrit transliteration, dates in letter headings, ALL-CAPS summaries, inflected terms in the TOC) and a new score formula explained in the report — warnings count in proportion to the share of chunks, critical errors unchanged.
+
+v1.7.8
++ Analyzer: "📑 Copy" button next to a book — a backup copy beside the original (… — kopia 1, 2, 3…).
++ Analyzer: "☁️ Cloud backup" — ⬆️ Upload / ⬇️ Download / 🔄 Both ways: backup/ (and reports) with a cloud folder, e.g. Google Drive — work on several computers. Whole books, nothing deleted; on conflict the local version is kept as "… — kopia N".
++ Analyzer: "📑 Make copy" button next to folder selection — copies all of backup/ or a book.
++ PDF bookmarks stored as a page number (e.g. HTML→PDF conversions) are read correctly — previously rejected as broken, so the TOC was rebuilt from ~1500 headings.
++ Huge TOCs (1000+ entries): assembly no longer hangs while removing the old TOC; a heading translated differently than the TOC gets the anchor instead of a duplicate; "chapters on a new page" safety limit (max 150).
+
+v1.7.7
++ PDF opens with the bookmarks (chapter list) panel shown on the left.
++ 📘 User Guide with scenarios (translation, repair without AI, AI proofread, analysis and chunk repair, troubleshooting) — in the program menu (Information) and the analyzer menu.
++ Chapter numbers from the original: page numbers at the top are skipped, numbers split by the PDF ("1 0") are joined, a single gap is filled; bookmarks no longer land in the neighbouring chapter.
++ Wrong-file guard: a finished Aquarius translation in the target language, or a file that does not match the saved chunks, stops the book before anything is sent to AI.
+
+v1.7.6
++ 📄 Every chapter starts on a new page in PDF; EPUB is split into one file per chapter, so e-readers no longer run chapters together.
++ 🔢 TOC numbering follows the original: chapter numbers are read from the PDF (plain numbers, "CAPÍTULO 14", Roman numerals); an unnumbered preface stays unnumbered.
++ Visible bold chapter headings are recovered from the TOC title when Docling treated the title as an image or the draft engine mistranslated it.
++ No more truncated or repeated sentences: the proofreading source is reflowed into full paragraphs instead of printed lines, excerpts are cut at sentence boundaries, corrections that cut off a block ending are rejected, and sentences restarted across chunk boundaries are merged.
++ Bibliography and source footnotes (work titles kept in the original) are no longer flagged as language leaks.
++ Analyzer: A vs B comparison uses the final .html, recognizes fixes made during assembly, quotes chunk problems in the report, new "✂️ Reset truncated" (--reset-truncated) and "📂 Open reports" buttons; reports are saved to Raports/.
+
+v1.7.5
++ TOC bookmarks always follow the book order (global check across the whole document); PDF bookmark pages never go backwards.
++ Paragraphs split by a page break or a "Copyright" footer are joined, repeating footers are removed before translation, AI proofreading blocks are split only at sentence ends.
++ Glossary term typos in TOC titles are corrected (inflection preserved).
++ Analyzer: real audit of the rendered PDF (cover, A-/A+ bar, Glossary, "image" leftovers, bookmarks), TOC titles vs glossary check, calibrated 0–100 quality score.
+
+v1.7.0 – v1.7.4
++ Two proofreading modes: Mode A — repair without AI (--rebuild, 0 tokens) and Mode B — AI proofreading; 4-column Glossary with Hot-Reload and terminology version history in SQLite.
++ Backup Analyzer (analiza_backup.py + GUI): chunk scoring, truncated text, duplicates and language leak detection, reset of damaged chunks (--reset-bad).
++ Cleanup of JSON leftovers in AI output, "image" text replaced by image slots, slots protected from AI proofreading, duplicate photo and background OCR junk detection, correct printing of the Glossary table.
+
+v1.6.0
++ Columnar role-based engine UI inside Local / Hybrid / Cloud (#1/#2 Analysis, #3 Draft, #4 🎓 AI Language Teacher) + Local GPU parallel toggle.
++ Parallel Producer–Consumer pipeline: AI Proofreading starts immediately after each translated chunk, parallel startup (TOC + Title + assets), and dual progress status (Draft X/N | 🎓 Proofread Y/N).
++ Scientific / Technical Mode (🧪): Docling formula enrichment, STEM prompts, and native vector SVG/MathML rendering for math & chemistry (ziamath + latex2mathml, MIT).
++ Expanded Cloud API catalog: Google Gemini, OpenRouter, Groq, Cohere, Mistral, NVIDIA NIM, DeepSeek, Cerebras, Z.ai, Google Translate + Custom/LAN.
++ Model manager in GUI: editable model inputs with autocomplete, 🔄 Fetch models (GET /models), ⚡ Live test (chat/completions), and persistent config memory.
++ Document cleanup: conditional removal of duplicated printed TOC when clickable TOC is generated, running header removal, preface detection above 'Índice', and ~3000-char sub-chunking for dense proofreading.
++ Mode prefixes (LO_, HY_, CL_) for output files, logs, and separate backup/ folders.
++ Docling Markdown cache, per-key RPM limiter, HTTP 404/401/402/403 blacklist, Cloudflare User-Agent fix, and instant Drag & Drop.
+
+v1.5.0 – v1.5.1
++ Native EPUB input support (without Docling) preserving cover, embedded images, and TOC.
++ EPUB 3 backwards compatibility (added toc.ncx for older e-ink readers).
++ 3 AI Engine modes: Local Only, Hybrid, and Cloud Only.
++ Cloud presets: Gemini 3.8 Flash, Gemini 4 Neon, Groq (Llama 3.3 70B), OpenRouter (:free), Mistral AI, Cohere.
++ HTTP 429 / 503 API rate-limit & overload guard with automatic backoff + local fallback for glossary extraction.
++ Automatic book title translation appended to output filenames (configurable in Settings).
++ Proportional responsive UI scaling when resizing the window from any corner (4K & compact screens).
++ Timestamped live logs (YYYY-MM-DD | HH:MM:SS : status) and smooth 0–100% stage progress bar.
++ Automatic logs/ retention cleanup (default 7 days, always keeps min. 5 latest) + manual Clear Logs button.
++ Dynamic version notes loaded live from the version/ directory.
+
+v1.4.0
++ Rebrand to Aquarius Codex Pro | Hybrid AI PDF Book Translator under a Non-Commercial Source-Available License.
++ Hybrid architecture: local model for chunks + Expert AI for glossary, TOC, and Plan B.
++ Subtle 4% PDF logo watermark, HTML print watermark, and clickable publishing colophons.
++ Default export/cloud sync folder (File → Save / Save as...) and New translation reset.
++ Collapsible Notes & Tips panel and batch queue completion counter.
+
+v1.3.0
++ Modern desktop GUI (PyWebView) with native Drag & Drop, multi-file batch queue, and 4 UI languages.
++ Smart Glossary (term detection, per-chunk filtering, auto-update every 25 p., appendix table).
++ EPUB 3 export with cover & images and PDF sidebar bookmark injection.
++ Heading-to-TOC synchronization and "Translate from page 1" option.
+
+v1.2.0
++ Plan B fallback (PyMuPDF + direct LLM) for complex columns, exercises, and book indexes.
++ Repetition/loop detector, raster & vector diagram extraction, and scene-break preservation.
++ Gmail SMTP notifications (SSL 465 / STARTTLS 587) with attachments and RAM-only password handling.
+
+v1.0.0 – v1.1.0
++ Initial local PDF translation pipeline (Docling + LM Studio / Ollama) with chunking and progress.json resume.
