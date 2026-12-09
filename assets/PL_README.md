@@ -96,8 +96,9 @@ Zaprojektowana z myślą o długich i wymagających publikacjach (nawet powyżej
 
 1. **Pobierz lub sklonuj** to repozytorium.
 2. Uruchom **`Install.bat`** — skrypt sprawdzi wymagania, utworzy wirtualne środowisko `venv` i zainstaluje zależności.
-3. Uruchom tłumacza przez **`START.bat`** *(lub **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`** bez okna konsoli)*, przeciągnij plik PDF lub EPUB, wybierz silniki i kliknij **▶ ROZPOCZNIJ TŁUMACZENIE**.
-4. Gotowe książki w każdej chwili zweryfikujesz i punktowo naprawisz przez **`Backup_Analyzer.vbs`** *(lub **`Analiza.bat`**)*.
+3. Uruchom tłumacza przez **`Aquarius Codex Pro.exe`** *(lub **`START.bat`** / **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`**)*, przeciągnij plik PDF lub EPUB, wybierz silniki i kliknij **▶ ROZPOCZNIJ TŁUMACZENIE**.
+4. Gotowe książki w każdej chwili zweryfikujesz i punktowo naprawisz przez **`Aquarius Codex Pro - Backup Analyzer.exe`** *(lub **`Backup_Analyzer.vbs`** / **`Analiza.bat`**)*.
+   > 🛡️ Launchery `.exe` nie mają podpisu cyfrowego, więc przy pierwszym uruchomieniu Windows SmartScreen może pokazać *„System Windows ochronił ten komputer”* — kliknij **Więcej informacji → Uruchom mimo to**. Uruchamiają one jedynie program w środowisku Pythona utworzonym przez `Install.bat`.
 
 ---
 

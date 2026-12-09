@@ -96,8 +96,9 @@
 
 1. **下载或克隆** 本仓库到本地。
 2. 运行 **`Install.bat`** 检查环境、自动创建 Python 虚拟环境 (`venv`) 并安装所有依赖。
-3. 运行 **`START.bat`** *（或无控制台窗口的 **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`**）* 启动程序，拖入 PDF 或 EPUB，选择引擎并点击 **▶ 开始翻译**。
-4. 随时通过 **`Backup_Analyzer.vbs`** *（或 **`Analiza.bat`**）* 审计成品译文并精准修复分块。
+3. 运行 **`Aquarius Codex Pro.exe`** *（或 **`START.bat`** / **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`**）* 启动程序，拖入 PDF 或 EPUB，选择引擎并点击 **▶ 开始翻译**。
+4. 随时通过 **`Aquarius Codex Pro - Backup Analyzer.exe`** *（或 **`Backup_Analyzer.vbs`** / **`Analiza.bat`**）* 审计成品译文并精准修复分块。
+   > 🛡️ `.exe` 启动器没有数字签名，首次运行时 Windows SmartScreen 可能提示 *“Windows 已保护你的电脑”*——请点击 **更多信息 → 仍要运行**。它们仅使用 `Install.bat` 创建的 Python 环境启动程序。
 
 ---
 
