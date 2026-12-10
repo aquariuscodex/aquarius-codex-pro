@@ -120,8 +120,8 @@ if errorlevel 1 (
 echo.
 echo ============================================================================
 echo   INSTALACJA ZAKONCZONA POMYSLNIE!
-echo   Uruchom program: START.bat  (lub "Aquarius Codex Pro - Hybrid AI Book Translator.vbs")
-echo   Analiza backupow: Backup_Analyzer.vbs  (lub Analiza.bat)
+echo   Uruchom program: "Aquarius Codex Pro.exe"  (lub START.bat)
+echo   Analiza backupow: "Aquarius Codex Pro - Backup Analyzer.exe"  (lub Analiza.bat)
 echo ============================================================================
 echo.
 pause

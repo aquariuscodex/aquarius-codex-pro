@@ -1028,6 +1028,25 @@ _LIVE_LOG_RULES: dict[str, list[tuple[str, str]]] = {
         ("tekst=", "body="),
         ("rozdziały=", "headings="),
         ("Usunięto zdublowane bloki/akapity:", "Removed duplicate blocks/paragraphs:"),
+        ('Spis ilustracji: usunięto numery stron druku (', 'List of illustrations: removed printed page numbers ('),
+        (' poz.), linki do ilustracji:', ' items), links to illustrations:'),
+        ('🧵 Sklejono ', '🧵 Joined '),
+        (' zdań przerwanych rysunkiem lub podpisem (podpis przeniesiony za akapit).', ' sentences interrupted by a figure or caption (caption moved after the paragraph).'),
+        ('Podzielono akapity-kolosy (proza, przypisy) — nowych akapitów:', 'Split oversized paragraphs (prose, notes) — new paragraphs:'),
+        ('W spisie treści brakuje rozdziałów, których tytuł jest też żywą paginą (np. ', 'TOC is missing chapters whose title is also a running header (e.g. '),
+        ('— odczytuję ponownie strony spisu...', '— re-reading the TOC pages...'),
+        (' zdublowanych zdań na styku akapitów.', ' duplicated sentences at paragraph boundaries.'),
+        ('Kompresja PDF (grafiki:', 'PDF compression (images:'),
+        ('Spis treści: zachowano ', 'TOC: kept '),
+        (' rozdz., których tytuł jest też żywą paginą (np. ', ' chapters whose title is also a running header (e.g. '),
+        ('Zamieniono ', 'Replaced '),
+        (' dosłownych znaków „\\n” w tekście na podział akapitu.', ' literal “\\n” sequences with paragraph breaks.'),
+        ('Usunięto powtórzone nagłówki rozdziałów (żywa pagina jako nagłówek):', 'Removed repeated chapter headings (running header formatted as heading):'),
+        ('żywe paginy z numerem strony:', 'running headers with page number:'),
+        (' szt.', ' pcs'),
+        ('Kontrola numerów rozdziałów w paczkach: w oryginale ', 'Chapter-number check in chunks: in original '),
+        (', bez numeru rozdziału w paczce ', ', without chapter number in chunk '),
+        ('Ponad połowa bez numeru — paczki zapisują rozdziały bez numeracji z oryginału (spis treści i tak zsynchronizuje nagłówki przy składaniu); pomijam automatyczną naprawę.', 'More than half without a number — chunks store chapters without the original numbering (the TOC will still sync headings during assembly); skipping auto-repair.'),
         ("Rozbito ", "Split "),
         (" „ścian tekstu” na akapity, wzory blokowe i podtytuły.", " walls of text into paragraphs, formulas, and subheadings."),
         ("Dodano załącznik z glosariuszem na końcu książki", "Added glossary appendix at end of book"),
@@ -1193,6 +1212,24 @@ _LIVE_LOG_RULES: dict[str, list[tuple[str, str]]] = {
         ("tekst=", "текст="),
         ("rozdziały=", "заголовки="),
         ("Usunięto zdublowane bloki/akapity:", "Удалено дублирующихся блоков/абзацев:"),
+        ('Spis ilustracji: usunięto numery stron druku (', 'Список иллюстраций: удалены номера печатных страниц ('),
+        (' poz.), linki do ilustracji:', ' поз.), ссылки на иллюстрации:'),
+        (' zdań przerwanych rysunkiem lub podpisem (podpis przeniesiony za akapit).', ' предложений, прерванных рисунком или подписью (подпись перенесена за абзац).'),
+        ('Podzielono akapity-kolosy (proza, przypisy) — nowych akapitów:', 'Разбиты огромные абзацы (проза, сноски) — новых абзацев:'),
+        ('W spisie treści brakuje rozdziałów, których tytuł jest też żywą paginą (np. ', 'В оглавлении нет глав, чьё название также является колонтитулом (напр. '),
+        ('— odczytuję ponownie strony spisu...', '— повторно читаю страницы оглавления...'),
+        (' zdublowanych zdań na styku akapitów.', ' повторных предложений на стыке абзацев.'),
+        ('Kompresja PDF (grafiki:', 'Сжатие PDF (изображения:'),
+        ('Spis treści: zachowano ', 'Оглавление: сохранено '),
+        (' rozdz., których tytuł jest też żywą paginą (np. ', ' глав, чьё название также является колонтитулом (напр. '),
+        ('Zamieniono ', 'Заменено '),
+        (' dosłownych znaków „\\n” w tekście na podział akapitu.', ' буквальных «\\n» в тексте на разрыв абзаца.'),
+        ('Usunięto powtórzone nagłówki rozdziałów (żywa pagina jako nagłówek):', 'Удалены повторные заголовки глав (колонтитул как заголовок):'),
+        ('żywe paginy z numerem strony:', 'колонтитулы с номером страницы:'),
+        (' szt.', ' шт.'),
+        ('Kontrola numerów rozdziałów w paczkach: w oryginale ', 'Проверка номеров глав в пакетах: в оригинале '),
+        (', bez numeru rozdziału w paczce ', ', без номера главы в пакете '),
+        ('Ponad połowa bez numeru — paczki zapisują rozdziały bez numeracji z oryginału (spis treści i tak zsynchronizuje nagłówki przy składaniu); pomijam automatyczną naprawę.', 'Более половины без номера — пакеты хранят главы без нумерации оригинала (оглавление всё равно синхронизирует заголовки при сборке); автоисправление пропущено.'),
         ("Dodano załącznik z glosariuszem na końcu książki", "Добавлено приложение с глоссарием в конце книги"),
         ("Zsynchronizowano dokładnie ", "Синхронизировано ровно "),
         (" nagłówków rozdziałów ze spisem treści.", " заголовков глав с оглавлением."),
@@ -1355,6 +1392,24 @@ _LIVE_LOG_RULES: dict[str, list[tuple[str, str]]] = {
         ("tekst=", "正文="),
         ("rozdziały=", "标题="),
         ("Usunięto zdublowane bloki/akapity:", "已移除重复段落/块："),
+        ('Spis ilustracji: usunięto numery stron druku (', '插图目录：已删除印刷页码（'),
+        (' poz.), linki do ilustracji:', ' 项），插图链接：'),
+        (' zdań przerwanych rysunkiem lub podpisem (podpis przeniesiony za akapit).', ' 处被插图或图注打断的句子（图注移至段落后）。'),
+        ('Podzielono akapity-kolosy (proza, przypisy) — nowych akapitów:', '拆分超长段落（正文、注释）——新增段落：'),
+        ('W spisie treści brakuje rozdziałów, których tytuł jest też żywą paginą (np. ', '目录缺少标题同时为页眉的章节（例如 '),
+        ('— odczytuję ponownie strony spisu...', '——重新读取目录页...'),
+        (' zdublowanych zdań na styku akapitów.', ' 处段落交界处的重复句子。'),
+        ('Kompresja PDF (grafiki:', 'PDF 压缩（图片：'),
+        ('Spis treści: zachowano ', '目录：保留 '),
+        (' rozdz., których tytuł jest też żywą paginą (np. ', ' 个标题同时为页眉的章节（例如 '),
+        ('Zamieniono ', '已将 '),
+        (' dosłownych znaków „\\n” w tekście na podział akapitu.', ' 处文本中的字面 “\\n” 替换为分段。'),
+        ('Usunięto powtórzone nagłówki rozdziałów (żywa pagina jako nagłówek):', '已移除重复的章节标题（页眉被排成标题）：'),
+        ('żywe paginy z numerem strony:', '带页码的页眉：'),
+        (' szt.', ' 个'),
+        ('Kontrola numerów rozdziałów w paczkach: w oryginale ', '分块章节编号检查：原文 '),
+        (', bez numeru rozdziału w paczce ', '，分块中无章节编号 '),
+        ('Ponad połowa bez numeru — paczki zapisują rozdziały bez numeracji z oryginału (spis treści i tak zsynchronizuje nagłówki przy składaniu); pomijam automatyczną naprawę.', '超过一半没有编号——分块未保留原文章节编号（组装时目录仍会同步标题）；跳过自动修复。'),
         ("Dodano załącznik z glosariuszem na końcu książki", "已在书末添加术语表附录"),
         ("Zsynchronizowano dokładnie ", "已精确同步 "),
         (" nagłówków rozdziałów ze spisem treści.", " 个章节标题与目录。"),
@@ -7729,6 +7784,52 @@ def _normalize_text(text: str) -> str:
 _TEXT_TOC_PAGES: set[int] = set()
 
 
+def _running_header_pages(doc, max_scan: int = 40) -> dict[str, list[int]]:
+    """v1.8.1: na których stronach (1-bazowo) występuje każda linia brzegowa — jak w detect_running_headers."""
+    out: dict[str, list[int]] = {}
+    for p_idx in range(1, min(max_scan, len(doc.pages))):
+        try:
+            lines = [ln.strip() for ln in (doc.pages[p_idx].extract_text() or "").splitlines() if ln.strip()]
+        except Exception:
+            continue
+        if not lines:
+            continue
+        for ln in ([lines[0]] if len(lines) == 1 else [lines[0], lines[-1]]):
+            if len(ln) > 120:
+                continue
+            norm = _normalize_text(_strip_running_header_digits(ln))
+            if 4 <= len(norm) <= 90:
+                lst = out.setdefault(norm, [])
+                if not lst or lst[-1] != p_idx + 1:
+                    lst.append(p_idx + 1)
+    return out
+
+
+def _filter_toc_running_header_entries(doc, raw_entries: list[list]) -> list[list]:
+    """v1.8.1: raw_entries = [poziom, tytuł, strona, klucz_żywej_paginy|None]. Wpis z kluczem zostaje, gdy pagina
+    występuje tylko na stronach tego rozdziału (od jego początku do następnego wpisu, z zapasem na przesunięcie
+    numeracji) — to tytuł rozdziału drukowany u góry stron. Pagina z całej książki (tytuł/autor) — wpis odpada."""
+    if not any(len(e) > 3 and e[3] for e in raw_entries):
+        return [e[:3] for e in raw_entries]
+    rh_pages = _running_header_pages(doc)
+    out: list[list] = []
+    kept: list[str] = []
+    for i, e in enumerate(raw_entries):
+        key = e[3] if len(e) > 3 else None
+        if not key:
+            out.append(e[:3])
+            continue
+        pg = e[2]
+        nxt = next((x[2] for x in raw_entries[i + 1:] if x[2] > pg), pg + 60)
+        pages = rh_pages.get(key) or []
+        if pages and min(pages) >= pg - 12 and max(pages) <= nxt + 12:
+            out.append(e[:3])
+            kept.append(e[1])
+    if kept:
+        print(f"ℹ️ Spis treści: zachowano {len(kept)} rozdz., których tytuł jest też żywą paginą (np. „{kept[0]}”).")
+    return out
+
+
 def extract_text_toc_via_llm(pdf_path: str, expert_chain: list[dict], pages_only: bool = False) -> list[list]:
     global _TEXT_TOC_PAGES
     _TEXT_TOC_PAGES = set()
@@ -7857,12 +7958,11 @@ def extract_text_toc_via_llm(pdf_path: str, expert_chain: list[dict], pages_only
                                 pg = int(re.sub(r"[^\d]", "", str(item[2])))
                                 if title and pg > 0:
                                     t_norm_rh = _normalize_text(_strip_running_header_digits(title))
-                                    if running_hdrs and t_norm_rh and any(
-                                        t_norm_rh == rh or difflib.SequenceMatcher(None, t_norm_rh, rh).ratio() >= 0.85
-                                        for rh in running_hdrs
-                                    ):
-                                        continue
-                                    raw_entries.append([lvl, title, pg])
+                                    rh_key = None
+                                    if running_hdrs and t_norm_rh:
+                                        rh_key = next((rh for rh in running_hdrs
+                                                       if t_norm_rh == rh or difflib.SequenceMatcher(None, t_norm_rh, rh).ratio() >= 0.85), None)
+                                    raw_entries.append([lvl, title, pg, rh_key])
                             except Exception:
                                 continue
             if raw_entries:
@@ -7875,12 +7975,18 @@ def extract_text_toc_via_llm(pdf_path: str, expert_chain: list[dict], pages_only
     if not raw_entries:
         return []
 
+    # v1.8.1: wpis pasujący do żywej paginy — wyrzuć tylko paginę z tytułem KSIĄŻKI/autorem („7 - TYTUŁ KSIĄŻKI”),
+    # zachowaj rozdział, którego tytuł jest drukowany u góry jego własnych stron („WHO WAS VIKTOR SCHAUBERGER?”).
+    raw_entries = _filter_toc_running_header_entries(doc, raw_entries)
+
     offsets = []
     for _, title, book_page in raw_entries[:8]:
         norm_title = _normalize_text(title)
         if len(norm_title) < 4:
             continue
-        search_start = max(0, book_page - 5)
+        # v1.8.1: druk ma często 5–10 stron przedtytułowych bez numeru (okładka, spis, nota) — okno -5 gubiło
+        # początek wstępu i rozdziałów, a mediana dawała -3 zamiast -5 (złe strony = brak numerów rozdziałów)
+        search_start = max(0, book_page - 12)
         search_end = min(len(doc.pages), book_page + 45)
         for p_idx in range(search_start, search_end):
             if p_idx in toc_page_indices:
@@ -8681,9 +8787,10 @@ def repair_missing_chapter_headings(
         return 0
     n_src = sum(1 for c in heads if any(rng and rng[0] <= c["page"] <= rng[1] for rng in chunk_page_ranges.values()))
     n_miss = sum(len(pl[5]) for pl in plan)
-    print(f"🔎 Kontrola nagłówków rozdziałów: w oryginale {n_src}, brakuje w tłumaczeniu {n_miss}.", flush=True)
+    print(f"🔎 Kontrola numerów rozdziałów w paczkach: w oryginale {n_src}, bez numeru rozdziału w paczce {n_miss}.", flush=True)
     if n_src and n_miss / n_src > 0.5:
-        print("   ⚠️ Brakuje ponad połowy — rozpoznanie rozdziałów w oryginale niepewne, pomijam automatyczną naprawę.", flush=True)
+        print("   ℹ️ Ponad połowa bez numeru — paczki zapisują rozdziały bez numeracji z oryginału (spis treści i tak "
+              "zsynchronizuje nagłówki przy składaniu); pomijam automatyczną naprawę.", flush=True)
         return 0
     tr_map: dict[str, str] = {}
     if to_translate:
@@ -9896,9 +10003,25 @@ def audit_and_repair_toc(
         skip |= toc_pages
         print(f"   ✂️ Strony drukowanego spisu treści do usunięcia z książki: {sorted(toc_pages)}", flush=True)
 
+    # v1.8.1: rozdział, którego tytuł jest też żywą paginą (drukowany u góry jego stron), wypadał ze spisu
+    # w starszych wersjach — spis zapisany w progress.json trzeba wtedy odczytać ponownie.
+    rh_missing: list[str] = []
+    if toc_pages and allow_llm:
+        try:
+            _rd = PdfReader(input_pdf)
+            _toc_txt = " ".join(_normalize_text(_rd.pages[_p - 1].extract_text() or "") for _p in sorted(toc_pages)
+                                if 1 <= _p <= len(_rd.pages))
+            _have = [_normalize_text(_strip_running_header_digits(str(it[3] if len(it) > 3 and it[3] else it[1]))) for it in toc]
+            rh_missing = [h for h in detect_running_headers(input_pdf)
+                          if len(h) >= 8 and h in _toc_txt and not any(x and (h in x or x in h) for x in _have)]
+        except Exception:
+            rh_missing = []
     # 1) spis niekompletny → odczyt wszystkich stron spisu + tłumaczenie tytułów
-    if expected >= 3 and len(toc) < int(expected * 0.85):
-        print(f"   ⚠️ Spis treści NIEKOMPLETNY ({len(toc)} z ~{expected}) — odczytuję ponownie wszystkie strony spisu...", flush=True)
+    if (expected >= 3 and len(toc) < int(expected * 0.85)) or rh_missing:
+        if rh_missing:
+            print(f"   ⚠️ W spisie treści brakuje rozdziałów, których tytuł jest też żywą paginą (np. „{rh_missing[0]}”) — odczytuję ponownie strony spisu...", flush=True)
+        else:
+            print(f"   ⚠️ Spis treści NIEKOMPLETNY ({len(toc)} z ~{expected}) — odczytuję ponownie wszystkie strony spisu...", flush=True)
         try:
             raw = extract_text_toc_via_llm(input_pdf, expert_chain) if allow_llm else []
         except Exception as e:
@@ -9916,7 +10039,11 @@ def audit_and_repair_toc(
                 toc = [list(it) for it in new_toc]
                 if NUMBER_TOC:
                     try:
-                        toc = apply_toc_numbering(toc)
+                        # v1.8.1: numery rozdziałów z oryginału (nie kolejno od noty wydawcy)
+                        _on = detect_original_chapter_numbers(input_pdf, toc)
+                        toc = apply_toc_numbering(toc, orig_numbers=_on)
+                        if _on:
+                            globals()["_TOC_NUMBERS_FROM_ORIGINAL"] = True
                     except Exception:
                         pass
         if len(toc) < int(expected * 0.85):
@@ -10033,7 +10160,618 @@ def merge_chapter_heading_fragments(chunk_sections: list[str], toc_translated: l
     return out, removed
 
 
-def detect_original_chapter_numbers(pdf_path: str, toc_translated: list[list]) -> dict[int, int]:
+def _chapter_head_key(text: str) -> str:
+    """v1.8.1: klucz porównania tytułu rozdziału — bez znaków niewidocznych, numeracji („5.”, „XIV”) i interpunkcji."""
+    t = re.sub("[​‌‍⁠﻿]", "", text or "")
+    t = re.sub(r"^\s*(?:rozdział|chapter|глава)?\s*(?:\d{1,3}|[IVXLC]{1,6})\s*[.):\-–—]?\s+", "", t, flags=re.I)
+    return _normalize_text(t)
+
+
+def strip_repeated_chapter_headings(chunk_sections: list[str]) -> tuple[list[str], int, int]:
+    """v1.8.1: żywa pagina z tytułem rozdziału (góra strony) sformatowana przez model jako nagłówek →
+    powtórzony nagłówek w środku rozdziału („6. Życie i śmierć lasu” ×3). Usuwa nagłówek TYLKO gdy ma ten sam
+    tekst co nagłówek rozdziału zsynchronizowany ze spisem treści, który już wystąpił wcześniej (zsynchronizowanych
+    nigdy nie rusza), razem z numerem strony doklejonym na początku następnego akapitu („69 Las jako…”) i
+    powtórzonym podtytułem tuż za nim. Usuwa też samodzielne bloki „TYTUŁ ROZDZIAŁU 137”.
+    Zwraca (sekcje, usunięte nagłówki, usunięte żywe paginy z numerem)."""
+    head_tags = ("h1", "h2", "h3", "h4")
+    all_keys: set[str] = set()
+    for sec in chunk_sections:
+        if "toc-anchor-" not in sec and "toc-synced-heading" not in sec:
+            continue
+        for el in BeautifulSoup(sec, "html.parser").find_all(head_tags):
+            if str(el.get("id") or "").startswith("toc-anchor-") or "toc-synced-heading" in (el.get("class") or []):
+                k = _chapter_head_key(el.get_text(" ", strip=True))
+                if len(k) >= 6:
+                    all_keys.add(k)
+    if not all_keys:
+        return chunk_sections, 0, 0
+
+    def _is_chapter_key(k: str) -> bool:
+        # v1.8.1: pagina bywa przetłumaczona inaczej niż nagłówek („Rozpowszechniające się…” vs „Rozprzestrzeniające się…”)
+        if len(k) < 6:
+            return False
+        if k in all_keys:
+            return True
+        return any(abs(len(k) - len(ak)) <= max(6, len(ak) // 4)
+                   and difflib.SequenceMatcher(None, k, ak, autojunk=False).ratio() >= 0.80 for ak in all_keys)
+
+    seen: set[str] = set()
+    n_heads = 0
+    n_rh = 0
+    out: list[str] = []
+    for sec in chunk_sections:
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for el in list(soup.find_all(head_tags + ("p",))):
+            if getattr(el, "decomposed", False) or el.parent is None:
+                continue
+            raw = re.sub("[​‌‍⁠﻿]", "", el.get_text(" ", strip=True)).strip()
+            if not raw:
+                continue
+            # a2) żywa pagina WIELKIMI LITERAMI na początku akapitu („ROZPRZESTRZENIAJĄCE SIĘ … 137 dwutlenku…”)
+            if el.name == "p":
+                first = el.find(string=True)
+                if first is not None:
+                    m_lead = re.match(r"\s*((?:\d{1,3}\.\s*)?[^\W\d_][^\d\n]{4,118}?)\s+\d{1,4}(?:\s+|$)", str(first))
+                    rest_lead = str(first)[m_lead.end():].lstrip() if m_lead else ""
+                    if (m_lead and (m_lead.group(1) == m_lead.group(1).upper()
+                                    or (rest_lead[:1].isalpha() and rest_lead[:1].islower()))
+                            and _is_chapter_key(_chapter_head_key(m_lead.group(1)))):
+                        first.replace_with(str(first)[m_lead.end():])
+                        n_rh += 1
+                        changed = True
+                        continue
+            if len(raw) > 160:
+                continue
+            synced = str(el.get("id") or "").startswith("toc-anchor-") or "toc-synced-heading" in (el.get("class") or [])
+            key = _chapter_head_key(raw)
+            if synced:
+                if len(key) >= 6:
+                    seen.add(key)
+                continue
+            # a) samodzielna żywa pagina „TYTUŁ ROZDZIAŁU 137” / „137 TYTUŁ ROZDZIAŁU”
+            m_rh = re.fullmatch(r"\d{1,4}\s+(.+)|(.+?)\s+\d{1,4}", raw)
+            if m_rh:
+                k_rh = _chapter_head_key(m_rh.group(1) or m_rh.group(2))
+                if _is_chapter_key(k_rh):
+                    el.decompose()
+                    n_rh += 1
+                    changed = True
+                    continue
+            # b) powtórzony nagłówek rozdziału, który już się zaczął
+            if el.name not in head_tags or len(key) < 6 or key not in seen:
+                continue
+            prev_el = el.find_previous_sibling()
+            nxt = el.find_next_sibling()
+            el.decompose()
+            n_heads += 1
+            changed = True
+            # ten sam podtytuł przed i za usuniętym nagłówkiem („Zrozumienie…” / „Rozumienie…”) → zostaje pierwszy
+            if (prev_el is not None and nxt is not None and prev_el.name in head_tags and nxt.name == prev_el.name):
+                a = _normalize_text(prev_el.get_text(" ", strip=True))
+                b = _normalize_text(nxt.get_text(" ", strip=True))
+                if a and b and difflib.SequenceMatcher(None, a, b).ratio() >= 0.75:
+                    nxt2 = nxt.find_next_sibling()
+                    nxt.decompose()
+                    n_heads += 1
+                    nxt = nxt2
+            # numer strony po usuniętym nagłówku: osobny blok („<p>69</p>”) albo doklejony („119 prostej rurze…”)
+            if nxt is not None and nxt.name in ("p",) + head_tags:
+                if re.fullmatch(r"\d{1,4}", re.sub("[\u200b\u200c\u200d\u2060\ufeff\\s]", "", nxt.get_text())):
+                    nxt2 = nxt.find_next_sibling()
+                    nxt.decompose()
+                    nxt = nxt2
+                elif True:
+                    first = nxt.find(string=True)
+                    if first is not None:
+                        new_t = re.sub(r"^\s*\d{1,4}\s+(?=[^\W\d_])", "", str(first), count=1)
+                        if new_t != str(first):
+                            first.replace_with(new_t)
+            # zdanie rozcięte przez żywą paginę („…tarcie było minimalne. W” | „prostej rurze opór…”) → jeden akapit
+            if (prev_el is not None and nxt is not None and prev_el.name == "p" and nxt.name == "p"
+                    and not getattr(prev_el, "decomposed", False)):
+                t_prev = re.sub("[\u200b\u200c\u200d\u2060\ufeff]", "", prev_el.get_text()).rstrip()
+                t_next = re.sub("[\u200b\u200c\u200d\u2060\ufeff]", "", nxt.get_text()).lstrip()
+                if (t_prev and t_next and not re.search(r"[.!?…:;\"”»)\]]$", t_prev)
+                        and t_next[0].isalpha() and t_next[0].islower()):
+                    prev_el.append(" ")
+                    for ch in list(nxt.contents):
+                        prev_el.append(ch.extract())
+                    nxt.decompose()
+        out.append(str(soup) if changed else sec)
+    return out, n_heads, n_rh
+
+
+_P_END_RE = re.compile(r"[.!?…:;\"”»’)\]]\s*$")
+
+
+def _vis(el) -> str:
+    return re.sub("[​‌‍⁠﻿]", "", el.get_text()).replace("\xa0", " ").strip()
+
+
+def rejoin_sentences_split_by_figures(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """v1.8.1: zdanie przerwane przez rysunek / podpis / pusty „scene-break” na granicy strony
+    („…Wtedy powstaje” ¶ „Schemat ochrony przeciwpowodziowej…” ¶ „zrównoważony ciek wodny…”).
+    Ciąg dalszy (akapit od małej litery) jest doklejany do przerwanego zdania, a rysunki i podpisy
+    przenoszone za scalony akapit — kolejność ilustracji się nie zmienia."""
+    fixed = 0
+    out: list[str] = []
+    for sec in chunk_sections:
+        if sec.count("<p") < 2:
+            out.append(sec)
+            continue
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for a in list(soup.find_all("p")):
+            if getattr(a, "decomposed", False) or a.parent is None or a.get("id"):
+                continue
+            a_txt = _vis(a)
+            if len(a_txt) < 40 or _P_END_RE.search(a_txt) or not a_txt[-1:].isalnum() and a_txt[-1:] not in ",–—-":
+                continue
+            moved = []
+            empties = []
+            c = a.find_next_sibling()
+            for _ in range(6):
+                if c is None:
+                    break
+                if c.name in ("div", "hr", "br") and not c.find("img") and not _vis(c):
+                    empties.append(c)
+                elif c.name == "figure" or (c.name in ("div", "p") and c.find("img") is not None and len(_vis(c)) <= 600):
+                    moved.append(c)
+                elif c.name == "p" and not c.get("id"):
+                    c_txt = _vis(c)
+                    if c_txt[:1].isalpha() and c_txt[:1].islower():
+                        break  # ciąg dalszy zdania
+                    if len(c_txt) <= 600 and _P_END_RE.search(c_txt) and (c_txt[:1].isupper() or c_txt[:1] in "(„\""):
+                        moved.append(c)  # podpis ilustracji
+                    else:
+                        c = None
+                        break
+                else:
+                    c = None
+                    break
+                c = c.find_next_sibling()
+            if c is None or c.name != "p" or c.get("id"):
+                continue
+            c_txt = _vis(c)
+            if not (c_txt[:1].isalpha() and c_txt[:1].islower()):
+                continue
+            if not moved and not empties and len(a_txt) < 40:
+                continue
+            a.append(" ")
+            for ch in list(c.contents):
+                a.append(ch.extract())
+            c.decompose()
+            for e in empties:
+                e.decompose()
+            anchor = a
+            for m in moved:
+                anchor.insert_after(m.extract())
+                anchor = m
+            fixed += 1
+            changed = True
+        out.append(str(soup) if changed else sec)
+    return out, fixed
+
+
+_WALL_SPLIT_RE = re.compile(r"([.!?…:][\"”»’)\]​‌‍⁠﻿]*)(\s+)(?=[„\"«(]?[A-ZĄĆĘŁŃÓŚŹŻÀ-ÖØ-ÞА-ЯЁ0-9])")
+_NOTE_NUM_RE = re.compile(r"(?:^|(?<=[.!?)\]”\"»​‌‍⁠﻿]))\s*(\d{1,3})\s+(?=\S)")
+
+
+def split_prose_walls(chunk_sections: list[str], max_len: int = 2200) -> tuple[list[str], int]:
+    """v1.8.1: akapit-kolos (> max_len znaków) dzielony na akapity:
+    • lista przypisów sklejona w jeden akapit („153 6 Die Wasserwirtschaft… 7 Schauberger nie wierzył…”) — po
+      kolejnych numerach przypisów (≥ 4 z rzędu), numer strony przed pierwszym przypisem znika;
+    • zwykła proza — na granicach zdań co ~600–1100 znaków, najchętniej przed cytatem („…”) i po dwukropku.
+    Dzielony jest wyłącznie tekst bezpośrednio w akapicie — znaczniki (kursywa, linki, przypisy) zostają w całości."""
+    from bs4 import NavigableString, Comment
+    n_new = 0
+    out: list[str] = []
+    for sec in chunk_sections:
+        if len(sec) < max_len:
+            out.append(sec)
+            continue
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for p in list(soup.find_all("p")):
+            if p.find_parent(("li", "blockquote", "table", "nav", "pre")) is not None:
+                continue
+            if len(_vis(p)) <= max_len:
+                continue
+            # pozycje w bezpośrednich tekstach akapitu: (indeks dziecka, offset, pozycja globalna)
+            kids = list(p.contents)
+            g = 0
+            notes: list[tuple[int, int, int, int]] = []   # (num, kid, off, gpos)
+            sents: list[tuple[int, int, int, bool]] = []  # (kid, off, gpos, preferowany)
+            for k_i, ch in enumerate(kids):
+                if isinstance(ch, NavigableString) and not isinstance(ch, Comment):
+                    t = str(ch)
+                    for m in _NOTE_NUM_RE.finditer(t):
+                        notes.append((int(m.group(1)), k_i, m.start(1), g + m.start(1)))
+                    for m in _WALL_SPLIT_RE.finditer(t):
+                        nxt_c = t[m.end():m.end() + 1]
+                        pref = m.group(1).startswith(":") or nxt_c in "„\"«" or m.group(1)[-1:] in "”\"»"
+                        sents.append((k_i, m.end(), g + m.end(), pref))
+                    g += len(t)
+                else:
+                    g += len(ch.get_text()) if hasattr(ch, "get_text") else 0
+            total = g
+            cuts: list[tuple[int, int]] = []
+            drop_first = False
+            # 1) przypisy: najdłuższy ciąg kolejnych numerów
+            best: list = []
+            for i0 in range(len(notes)):
+                chain = [notes[i0]]
+                for nt in notes[i0 + 1:]:
+                    if nt[0] == chain[-1][0] + 1:
+                        chain.append(nt)
+                if len(chain) > len(best):
+                    best = chain
+            if len(best) >= 4 and kids and isinstance(kids[0], NavigableString):
+                # „153 6 Die Wasserwirtschaft…” — numer strony tuż przed pierwszym przypisem
+                m0 = re.match(r"\s*\d{1,4}\s+(\d{1,3})\s+(?=\S)", str(kids[0]))
+                if m0 and int(m0.group(1)) == best[0][0] - 1 and best[0][1] != 0 or (m0 and int(m0.group(1)) == best[0][0] - 1 and best[0][2] > m0.start(1)):
+                    best.insert(0, (int(m0.group(1)), 0, m0.start(1), m0.start(1)))
+            if len(best) >= 4:
+                cuts = [(nt[1], nt[2]) for nt in best]
+                first_kid = kids[best[0][1]]
+                prefix = (str(first_kid)[:best[0][2]] if best[0][1] == 0 else None)
+                if prefix is not None and re.fullmatch(r"\s*\d{1,4}\s*", prefix or " "):
+                    drop_first = True
+            else:
+                last = 0
+                for k_i, off, gp, pref in sents:
+                    span = gp - last
+                    if total - gp < 350:
+                        break
+                    if (pref and span >= 600) or span >= 1100:
+                        cuts.append((k_i, off))
+                        last = gp
+            if not cuts:
+                continue
+            cut_set: dict[int, list[int]] = {}
+            for k_i, off in cuts:
+                cut_set.setdefault(k_i, []).append(off)
+            groups: list[list] = [[]]
+            for k_i, ch in enumerate(kids):
+                if k_i in cut_set:
+                    t = str(ch)
+                    prev = 0
+                    for off in sorted(set(cut_set[k_i])):
+                        piece = t[prev:off]
+                        if piece:
+                            groups[-1].append(NavigableString(piece.rstrip() if piece.strip() else piece))
+                        groups.append([])
+                        prev = off
+                    rest = t[prev:].lstrip()
+                    if rest:
+                        groups[-1].append(NavigableString(rest))
+                    ch.extract()
+                else:
+                    groups[-1].append(ch.extract())
+            if drop_first and groups and all(isinstance(x, NavigableString) for x in groups[0]):
+                zw = "".join(re.findall("[​‌‍⁠﻿]", "".join(str(x) for x in groups[0])))
+                groups = groups[1:]
+                if zw and groups:
+                    groups[0].insert(0, NavigableString(zw))
+            groups = [gr for gr in groups if "".join(str(x) if isinstance(x, NavigableString) else x.get_text() for x in gr).strip()
+                      or any(not isinstance(x, NavigableString) for x in gr)]
+            if len(groups) < 2:
+                for gr in groups:
+                    for x in gr:
+                        p.append(x)
+                continue
+            for x in groups[0]:
+                p.append(x)
+            anchor = p
+            for gr in groups[1:]:
+                np_ = soup.new_tag("p")
+                for k_a, v_a in p.attrs.items():
+                    if k_a != "id":
+                        np_[k_a] = v_a
+                for x in gr:
+                    np_.append(x)
+                anchor.insert_after(np_)
+                anchor = np_
+            n_new += len(groups) - 1
+            changed = True
+        out.append(str(soup) if changed else sec)
+    return out, n_new
+
+
+_LOI_HEAD_RE = re.compile(
+    r"(?i)spis\s+(?:ilustracji|rycin|rysunków|fotografii|zdjęć)|wykaz\s+(?:ilustracji|rycin|rysunków)|"
+    r"list\s+of\s+(?:illustrations|figures|plates|photographs)|^\W*\d*\.?\s*illustrations\s*$|"
+    r"список\s+(?:иллюстраций|рисунков)|перечень\s+иллюстраций|插图(?:目录|列表)|图表?目录|"
+    r"lista\s+de\s+(?:ilustra|figuras)|índice\s+de\s+(?:ilustra|figuras)|abbildungsverzeichnis|"
+    r"table\s+des\s+(?:illustrations|figures)|elenco\s+delle\s+illustrazioni")
+_LOI_ITEM_RE = re.compile(r"^(.*?\S)[\s.·…_\-–—]*?\s(\d{1,4})\s*$", re.S)
+_IMG_PAGE_RE = re.compile(r"strona_(\d+)_img_(\d+)")
+
+
+def link_list_of_illustrations(chunk_sections: list[str]) -> tuple[list[str], int, int]:
+    """v1.8.1: „Spis ilustracji” z numerami stron druku — numery nie pasują do stron tłumaczenia (a EPUB nie ma stron).
+    Numery są usuwane, a każda pozycja staje się linkiem do swojej ilustracji. Strona druku → strona PDF:
+    przesunięcie dobierane tak, by jak najwięcej pozycji trafiło na stronę z grafiką (strona_NNN_img_K).
+    Zwraca (sekcje, pozycje z linkiem, pozycje bez numeru strony)."""
+    if not any(_LOI_HEAD_RE.search(re.sub("<[^>]+>", " ", sec)) for sec in chunk_sections[:6]):
+        return chunk_sections, 0, 0
+    soups = [BeautifulSoup(sec, "html.parser") for sec in chunk_sections]
+    # 1) nagłówek spisu ilustracji + pozycje (li / p kończące się numerem) do następnego nagłówka
+    head = None
+    head_si = -1
+    for si, sp in enumerate(soups[:6]):
+        for h in sp.find_all(["h1", "h2", "h3", "h4", "p"]):
+            t = re.sub("[​‌‍⁠﻿]", "", h.get_text(" ", strip=True))
+            if len(t) <= 60 and _LOI_HEAD_RE.search(t):
+                head, head_si = h, si
+                break
+        if head is not None:
+            break
+    if head is None:
+        return chunk_sections, 0, 0
+    items = []
+    for el in head.find_all_next(["li", "p", "h1", "h2", "h3", "h4", "figure"]):
+        if el.name in ("h1", "h2", "h3", "h4") or el.name == "figure":
+            break
+        if el.name == "p" and el.find_parent("li") is not None:
+            continue
+        txt = re.sub("[​‌‍⁠﻿]", "", el.get_text(" ", strip=True))
+        m = _LOI_ITEM_RE.match(txt)
+        if not m:
+            if items and len(txt) > 160:
+                break
+            continue
+        items.append((el, int(m.group(2))))
+    if len(items) < 3:
+        return chunk_sections, 0, 0
+    # 2) grafiki w książce wg strony PDF
+    imgs: dict[int, list] = {}
+    for si, sp in enumerate(soups):
+        for im in sp.find_all("img"):
+            mm = _IMG_PAGE_RE.search(im.get("src") or "")
+            if mm and int(mm.group(1)) > 1:
+                imgs.setdefault(int(mm.group(1)), []).append((int(mm.group(2)), im))
+    for k in imgs:
+        imgs[k].sort(key=lambda x: x[0])
+    best_d, best_hit = 0, 0
+    for d in range(-40, 41):
+        hit = sum(1 for _el, pg in items if (pg + d) in imgs)
+        if hit > best_hit:
+            best_d, best_hit = d, hit
+    use_links = best_hit >= max(3, int(len(items) * 0.4))
+    used: set[int] = set()
+    n_link = n_strip = 0
+    fig_no = 0
+    for el, pg in items:
+        # usuń numer strony z końca ostatniego tekstu pozycji
+        last = None
+        for s_node in el.find_all(string=True):
+            if re.sub("[\u200b\u200c\u200d\u2060\ufeff]", "", s_node).strip():
+                last = s_node
+        if last is None:
+            continue
+        new_last = re.sub(r"[\s.·…_\-–—]*?\s*\d{1,4}(\s*[​‌‍⁠﻿]*\s*)$", r"\1", str(last))
+        if new_last == str(last):
+            continue
+        last.replace_with(new_last)
+        n_strip += 1
+        if not use_links:
+            continue
+        target = None
+        for cand_pg in (pg + best_d, pg + best_d + 1, pg + best_d - 1):
+            for _k, im in imgs.get(cand_pg, []):
+                if id(im) not in used:
+                    target = im
+                    break
+            if target is not None:
+                break
+        if target is None:
+            continue
+        used.add(id(target))
+        holder = target.find_parent("figure") or target
+        fig_no += 1
+        if not holder.get("id"):
+            holder["id"] = f"acx-fig-{fig_no}"
+        a = soups[head_si].new_tag("a", href=f"#{holder['id']}")
+        a["class"] = ["acx-pageref", "acx-figref"]
+        for ch in list(el.contents):
+            a.append(ch.extract())
+        el.append(a)
+        n_link += 1
+    if not n_strip:
+        return chunk_sections, 0, 0
+    return [str(sp) for sp in soups], n_link, n_strip
+
+
+_SENT_END_RE = re.compile("[.!?…。！？]+[”\"»’)\\]​‌‍⁠﻿]*(?=\\s|$)")
+_ZW_ANY_RE = re.compile("[​‌‍⁠﻿]")
+
+
+def _sentence_spans(txt: str) -> list[tuple[int, int]]:
+    spans = []
+    start = 0
+    for m in _SENT_END_RE.finditer(txt):
+        if txt[start:m.end()].strip():
+            spans.append((start, m.end()))
+        start = m.end()
+    if txt[start:].strip():
+        spans.append((start, len(txt)))
+    return spans
+
+
+def _sent_similar(a: str, b: str) -> bool:
+    na = _normalize_text(_ZW_ANY_RE.sub("", a))
+    nb = _normalize_text(_ZW_ANY_RE.sub("", b))
+    if len(na) < 30 or len(nb) < 30:
+        return False
+    if not (0.6 <= len(na) / len(nb) <= 1.65):
+        return False
+    return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.72
+
+
+def dedupe_boundary_sentences(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """v1.8.1: koniec akapitu powtórzony innymi słowami na początku następnego
+    („…brodził z powrotem na brzeg i znów założył buty.” ¶ „Gdy rozmyślał nad tą sprawą, brodził z powrotem do brzegu…”).
+    Zostaje pierwsza wersja; z następnego akapitu znikają powtórzone zdania (1–3), a akapit złożony wyłącznie z powtórzeń
+    jest usuwany. Akapity z wewnętrznymi znacznikami są tylko usuwane w całości (nigdy cięte)."""
+    removed = 0
+    out: list[str] = []
+    for sec in chunk_sections:
+        if sec.count("<p") < 2:
+            out.append(sec)
+            continue
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for a in list(soup.find_all("p")):
+            if getattr(a, "decomposed", False) or a.parent is None:
+                continue
+            between = []
+            b = a.find_next_sibling()
+            while b is not None and b.name in ("div", "hr", "br") and not b.find("img") \
+                    and not b.get_text().replace("\xa0", "").strip():
+                between.append(b)  # pusty „scene-break” między akapitami
+                b = b.find_next_sibling()
+            if b is None or b.name != "p" or b.get("id"):
+                continue
+            a_txt = a.get_text()
+            b_txt = b.get_text()
+            sa = [a_txt[x:y] for x, y in _sentence_spans(a_txt)]
+            sb_sp = _sentence_spans(b_txt)
+            sb = [b_txt[x:y] for x, y in sb_sp]
+            if not sa or not sb:
+                continue
+            best_k = 0
+            for k in range(1, min(3, len(sa), len(sb)) + 1):
+                if all(_sent_similar(sa[len(sa) - k + j], sb[j]) for j in range(k)):
+                    best_k = k
+            if not best_k:
+                continue
+            if best_k == len(sb):
+                zw_keep = "".join(_ZW_ANY_RE.findall(b_txt))
+                if zw_keep and a.find(string=True) is not None:
+                    a.append(zw_keep)
+                b.decompose()
+                for x in between:
+                    x.decompose()
+            elif b.find(True) is None:
+                cut = sb_sp[best_k - 1][1]
+                zw_keep = "".join(_ZW_ANY_RE.findall(b_txt[:cut]))
+                b.string = zw_keep + b_txt[cut:].lstrip()
+            else:
+                continue
+            removed += best_k
+            changed = True
+        out.append(str(soup) if changed else sec)
+    return out, removed
+
+
+_LIT_NL_RE = re.compile(r"\\n(?![a-z])")  # „\n” wpisane przez model jako tekst; „\nu”, „\neq” (LaTeX) zostają
+
+
+def fix_literal_newlines(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """v1.8.1: dosłowne „\\n” w tekście akapitu (model zwrócił znak nowej linii jako tekst) → podział akapitu.
+    Poza akapitami (nagłówki, listy, wyróżnienia) → spacja. Nie rusza pre/code/script/style/math."""
+    from bs4 import NavigableString, Comment
+    fixed = 0
+    out: list[str] = []
+    skip = ("pre", "code", "script", "style", "math", "textarea")
+    for sec in chunk_sections:
+        if "\\n" not in sec:
+            out.append(sec)
+            continue
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for s_node in list(soup.find_all(string=_LIT_NL_RE)):
+            if isinstance(s_node, Comment) or s_node.find_parent(skip) is not None or s_node.parent is None:
+                continue
+            par = s_node.parent
+            if par.name == "p":
+                continue  # akapity niżej — dzielone w całości
+            fixed += len(_LIT_NL_RE.findall(str(s_node)))
+            s_node.replace_with(re.sub(r"\s{2,}", " ", _LIT_NL_RE.sub(" ", str(s_node))))
+            changed = True
+        for p in list(soup.find_all("p")):
+            if p.find_parent(skip) is not None:
+                continue
+            if not any(isinstance(c, NavigableString) and not isinstance(c, Comment) and _LIT_NL_RE.search(c) for c in p.contents):
+                continue
+            groups: list[list] = [[]]
+            for ch in list(p.contents):
+                if isinstance(ch, NavigableString) and not isinstance(ch, Comment) and _LIT_NL_RE.search(ch):
+                    pieces = _LIT_NL_RE.split(str(ch))
+                    fixed += len(pieces) - 1
+                    for i_pc, pc in enumerate(pieces):
+                        if i_pc > 0:
+                            groups.append([])
+                            pc = pc.lstrip()
+                        if i_pc < len(pieces) - 1:
+                            pc = pc.rstrip()
+                        if pc:
+                            groups[-1].append(NavigableString(pc))
+                    ch.extract()
+                else:
+                    groups[-1].append(ch.extract())
+            # grupa bez widocznego tekstu (np. same znaki niewidoczne) → doklej do poprzedniej
+            merged: list[list] = []
+            for g in groups:
+                vis = re.sub("[​‌‍⁠﻿\\s]", "", "".join(str(x) if isinstance(x, NavigableString) else x.get_text() for x in g))
+                has_tag = any(not isinstance(x, NavigableString) and x.name in ("img", "br", "sup", "a") for x in g)
+                if merged and not vis and not has_tag:
+                    merged[-1].extend(g)
+                else:
+                    merged.append(g)
+            for x in merged[0]:
+                p.append(x)
+            anchor = p
+            for g in merged[1:]:
+                new_p = soup.new_tag("p")
+                for k_a, v_a in p.attrs.items():
+                    if k_a != "id":
+                        new_p[k_a] = v_a
+                for x in g:
+                    new_p.append(x)
+                anchor.insert_after(new_p)
+                anchor = new_p
+            changed = True
+        out.append(str(soup) if changed else sec)
+    return out, fixed
+
+
+_FRONT_BACK_MATTER_RE = re.compile(
+    r"(?i)^\s*(?:\W*\s*)(?:publisher'?s note|note from the publisher|list of (?:illustrations|figures|plates|tables)|"
+    r"contents|table of contents|foreword|preface|prologue|introduction|acknowledg(?:e)?ments?|dedication|"
+    r"epilogue|afterword|appendix|appendices|notes|endnotes|references|bibliography|further reading|glossary|index|"
+    r"about the author|nota wydawcy|od wydawcy|spis (?:ilustracji|rycin|tabel|treści)|przedmowa|wstęp|wprowadzenie|"
+    r"prolog|epilog|posłowie|podziękowania|dodatek|aneks|przypisy|bibliografia|literatura|słowniczek|indeks|skorowidz|"
+    r"prefacio|prólogo|introducción|introdução|apêndice|apéndice|notas|bibliografía|índice|vorwort|einleitung|anhang|"
+    r"anmerkungen|literaturverzeichnis|préface|avant-propos|annexe|предисловие|введение|приложение|примечания|"
+    r"библиография|содержание|послесловие)\b")
+
+
+def detect_original_chapter_numbers(pdf_path: str, toc_translated: list[list], _try_shifts: bool = True) -> dict[int, int]:
+    """v1.8.1: gdy strony spisu są przesunięte o 1–5 stron (stary spis z progress.json, złe przesunięcie numeracji),
+    próbuje tych samych wpisów z przesunięciem — liczą się tylko indeksy wpisów, nie strony."""
+    res = _detect_original_chapter_numbers_at(pdf_path, toc_translated)
+    if res or not _try_shifts or not toc_translated:
+        return res
+    for shift in (-1, -2, 1, -3, 2, -4, -5):
+        shifted = []
+        for it in toc_translated:
+            it2 = list(it)
+            try:
+                it2[2] = int(it2[2]) + shift
+            except Exception:
+                pass
+            shifted.append(it2)
+        res = _detect_original_chapter_numbers_at(pdf_path, shifted)
+        if res:
+            return res
+    return {}
+
+
+def _detect_original_chapter_numbers_at(pdf_path: str, toc_translated: list[list]) -> dict[int, int]:
     """
     v1.7.6: czyta numery rozdziałów z ORYGINAŁU — strona rozdziału zaczyna się od samodzielnej liczby
     ('14' / 'CAPÍTULO 14' / 'XIV') nad tytułem. Zwraca {indeks wpisu TOC: numer}. Przedmowy bez numeru zostają bez numeru.
@@ -10096,7 +10834,10 @@ def detect_original_chapter_numbers(pdf_path: str, toc_translated: list[list]) -
     steps = [b - a for a, b in zip(nums, nums[1:])]
     if sum(1 for st in steps if st == 1) < len(steps) * 0.5:
         return {}  # numery skaczą co 2–3 — to numery stron, nie rozdziałów
-    if len(out) < max(2, int(len(lvl1) * 0.6)):
+    # v1.8.1: przedmowa, wstęp, dodatki, przypisy, bibliografia itp. nie mają numeru w oryginale — nie liczą się do progu
+    n_core = sum(1 for i, _pg in lvl1 if not _FRONT_BACK_MATTER_RE.search(
+        str(toc_translated[i][3] if len(toc_translated[i]) > 3 else toc_translated[i][1])))
+    if len(out) < max(2, int(max(n_core, len(out)) * 0.6)):
         return {}
     return out
 
@@ -12111,6 +12852,93 @@ def is_aquarius_output_pdf(pdf_path: str) -> bool:
     )
 
 
+PDF_IMAGE_JPEG_QUALITY = 82  # v1.8.1: kompresja grafik w gotowym PDF (Chrome zapisuje PNG bez strat → 10× większy plik)
+
+
+def compress_pdf_images(pdf_path: str, quality: int = PDF_IMAGE_JPEG_QUALITY, min_bytes: int = 60_000) -> tuple[int, int, int]:
+    """v1.8.1: duże grafiki zapisane przez Chrome bezstratnie (Flate, RGB) → JPEG; szare ilustracje → skala szarości.
+    Pomija grafiki z przezroczystością (znak wodny, logo), już skompresowane JPEG i małe. Plik podmieniany tylko,
+    gdy wynik jest mniejszy. Zwraca (liczba grafik, rozmiar przed, rozmiar po)."""
+    if not os.path.exists(pdf_path):
+        return 0, 0, 0
+    before = os.path.getsize(pdf_path)
+    tmp_out = pdf_path + ".img_tmp.pdf"
+    try:
+        from PIL import Image, ImageChops
+        from pypdf import PdfWriter
+        writer = PdfWriter(clone_from=pdf_path)
+        seen: set = set()
+        n = 0
+        for page in writer.pages:
+            try:
+                imgs = list(page.images)
+            except Exception:
+                continue
+            for img in imgs:
+                if not hasattr(img, "replace"):
+                    return 0, before, before  # pypdf bez ImageFile.replace — zostaw PDF bez zmian
+                ref = getattr(img, "indirect_reference", None)
+                key = (ref.idnum, ref.generation) if ref is not None else None
+                if key is not None:
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                try:
+                    obj = ref.get_object() if ref is not None else None
+                    if obj is None or "/SMask" in obj or "/Mask" in obj:
+                        continue
+                    flt = obj.get("/Filter")
+                    flt_s = str(flt) if flt is not None else ""
+                    if "DCTDecode" in flt_s or "JPXDecode" in flt_s:
+                        continue
+                    raw = getattr(obj, "_data", b"") or b""
+                    if len(raw) < min_bytes:
+                        continue
+                    pil = img.image
+                    if pil.mode not in ("RGB", "L"):
+                        pil = pil.convert("RGB")
+                    if pil.mode == "RGB":
+                        th = pil.copy()
+                        th.thumbnail((96, 96))
+                        r_c, g_c, b_c = th.split()
+                        spread = max(ImageChops.difference(r_c, g_c).getextrema()[1],
+                                     ImageChops.difference(g_c, b_c).getextrema()[1])
+                        if spread <= 14:
+                            pil = pil.convert("L")
+                    img.replace(pil, quality=quality)
+                    n += 1
+                except Exception:
+                    continue
+        # strumienie treści stron po nałożeniu znaku wodnego/stopki zostają nieskompresowane (~60 KB/str.)
+        for page in writer.pages:
+            try:
+                page.compress_content_streams()
+            except Exception:
+                pass
+        # podmienione grafiki i stare strumienie zostają w pliku jako „sieroty” — usuń je przed zapisem
+        import io
+        buf = io.BytesIO()
+        writer.write(buf)
+        buf.seek(0)
+        writer = PdfWriter(clone_from=buf)  # kopia tylko obiektów osiągalnych ze strony głównej
+        with open(tmp_out, "wb") as fh:
+            writer.write(fh)
+        after = os.path.getsize(tmp_out)
+        if after < before:
+            os.replace(tmp_out, pdf_path)
+            return n, before, after
+        os.remove(tmp_out)
+        return 0, before, before
+    except Exception as e:
+        print(f"[!] Ostrzeżenie: kompresja grafik PDF pominięta: {e}")
+        try:
+            if os.path.exists(tmp_out):
+                os.remove(tmp_out)
+        except Exception:
+            pass
+        return 0, before, before
+
+
 def apply_pdf_visible_footer(pdf_path: str, skip_first_page: bool = False, text: str = FOOTER_TEXT) -> int:
     """v1.8.0: dyskretna stopka atrybucji (6 pt, szara) na dolnym marginesie każdej strony PDF.
     Nakładka jest renderowana tym samym silnikiem co znak wodny i podkładana pod treść (over=False),
@@ -13879,9 +14707,36 @@ _QG_CAMEL_WHITELIST = {
 }
 
 
+_QG_ADDR_COUNTRY_RE = re.compile(
+    r"\b(?:England|Scotland|Wales|Ireland|Germany|Switzerland|Austria|Sweden|Norway|Denmark|Finland|Holland|"
+    r"Netherlands|Belgium|France|Italy|Spain|Portugal|Poland|Canada|Australia|Japan|India|USA|U\.S\.A\.|UK|"
+    r"Deutschland|Schweiz|Österreich|Polska|Niemcy|Szwajcaria|Szwecja|Anglia|Holandia|Francja|Włochy)\b")
+_QG_ADDR_CODE_RE = re.compile(r"\b(?:[A-Z]{1,3}-\d{3,5}|\d{2}-\d{3}|\d{4,6}|[A-Z]{1,2}\d{1,2}[A-Z]?\s\d[A-Z]{2})\b")
+_QG_ADDR_TITLE_RE = re.compile(r"\b(?:Dr|Prof|Dipl|Ing|Inc|Ltd|GmbH|Str|Box|Tel|Fax)\b\.?")
+
+
+def _qg_looks_like_address_list(plain: str) -> bool:
+    """v1.8.1: lista adresów / instytucji / nazw własnych („Prof. E. A. Muller, D-3400 Gottingen, West Germany”)
+    zostaje w oryginale — to nie jest nieprzetłumaczony tekst. Zwykła proza ma słowa funkcyjne i małe litery."""
+    words = re.findall(r"[^\W\d_]{2,}", plain)
+    if len(words) < 4:
+        return False
+    stop = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"] or w.lower() in _LANG_STOPWORDS["pl"])
+    if stop > max(2, len(words) // 8):
+        return False
+    caps = sum(1 for w in words if w[0].isupper())
+    if caps / len(words) < 0.6:
+        return False
+    markers = (len(_QG_ADDR_COUNTRY_RE.findall(plain)) + len(_QG_ADDR_CODE_RE.findall(plain))
+               + len(_QG_ADDR_TITLE_RE.findall(plain)))
+    return markers >= 2
+
+
 def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> str:
     plain = re.sub(r"\s+", " ", (text or "")).strip()
     if len(plain) < 75:
+        return ""
+    if _qg_looks_like_address_list(plain):
         return ""
     tgt_prof = get_script_profile(target_lang)
     if tgt_prof["is_non_latin"]:
@@ -17487,6 +18342,22 @@ if __name__ == "__main__":
         except Exception as e_rh:
             print(f"[!] Ostrzeżenie: czyszczenie żywych pagin w akapitach pominięte: {e_rh}")
 
+        # v1.8.1: „\n” wpisane przez model jako tekst („…Natury.\n”) → podział akapitu
+        try:
+            chunk_sections, _n_lit_nl = fix_literal_newlines(chunk_sections)
+            if _n_lit_nl:
+                print(f"🧹 Zamieniono {_n_lit_nl} dosłownych znaków „\\n” w tekście na podział akapitu.")
+        except Exception as e_nl:
+            print(f"[!] Ostrzeżenie: czyszczenie dosłownych „\\n” pominięte: {e_nl}")
+
+        # v1.8.1: zdanie z końca akapitu powtórzone (innymi słowami) na początku następnego
+        try:
+            chunk_sections, _n_dup_s = dedupe_boundary_sentences(chunk_sections)
+            if _n_dup_s:
+                print(f"🧹 Usunięto {_n_dup_s} zdublowanych zdań na styku akapitów.")
+        except Exception as e_ds:
+            print(f"[!] Ostrzeżenie: usuwanie zdublowanych zdań pominięte: {e_ds}")
+
         # Etap 1b: KLUCZOWE — wytnij stary drukowany Spis treści (np. z cache Paczki 1) PRZED przypisywaniem zakładek TOC!
         if FIX_STRIP_HEADERS and pre_known_toc_titles:
             _pre_strip_secs = list(chunk_sections)
@@ -17632,6 +18503,33 @@ if __name__ == "__main__":
                           + ("" if n_mv >= n_stk else f" (zostało {n_stk - n_mv} — sprawdź w Analizatorze)"))
             except Exception as e_stk:
                 print(f"[!] Ostrzeżenie: kontrola nagłówków ułożonych w stos pominięta: {e_stk}")
+            # v1.8.1: żywa pagina z tytułem rozdziału sformatowana jako nagłówek → powtórzony nagłówek w środku rozdziału
+            try:
+                chunk_sections, n_rep_h, n_rep_rh = strip_repeated_chapter_headings(chunk_sections)
+                if n_rep_h or n_rep_rh:
+                    print(f"🧹 Usunięto powtórzone nagłówki rozdziałów (żywa pagina jako nagłówek): {n_rep_h} szt.; "
+                          f"żywe paginy z numerem strony: {n_rep_rh} szt.")
+            except Exception as e_rep:
+                print(f"[!] Ostrzeżenie: usuwanie powtórzonych nagłówków rozdziałów pominięte: {e_rep}")
+        # v1.8.1: zdanie przerwane rysunkiem/podpisem → jeden akapit; akapity-kolosy → akapity
+        try:
+            chunk_sections, n_fig_join = rejoin_sentences_split_by_figures(chunk_sections)
+            if n_fig_join:
+                print(f"🧵 Sklejono {n_fig_join} zdań przerwanych rysunkiem lub podpisem (podpis przeniesiony za akapit).")
+        except Exception as e_fj:
+            print(f"[!] Ostrzeżenie: sklejanie zdań przerwanych rysunkiem pominięte: {e_fj}")
+        try:
+            chunk_sections, n_loi_link, n_loi = link_list_of_illustrations(chunk_sections)
+            if n_loi:
+                print(f"🖼️ Spis ilustracji: usunięto numery stron druku ({n_loi} poz.), linki do ilustracji: {n_loi_link}.")
+        except Exception as e_loi:
+            print(f"[!] Ostrzeżenie: linkowanie spisu ilustracji pominięte: {e_loi}")
+        try:
+            chunk_sections, n_wall_p = split_prose_walls(chunk_sections)
+            if n_wall_p:
+                print(f"📐 Podzielono akapity-kolosy (proza, przypisy) — nowych akapitów: {n_wall_p}.")
+        except Exception as e_wp:
+            print(f"[!] Ostrzeżenie: dzielenie akapitów-kolosów pominięte: {e_wp}")
         if lost_formula_report:
             print(f"⚠️ Zgubione wzory (Docling): {sum(n for _, n in lost_formula_report)} w paczkach "
                   + ", ".join(f"#{c}" for c, _ in lost_formula_report[:20])
@@ -17846,6 +18744,9 @@ if __name__ == "__main__":
             ft_pages = apply_pdf_visible_footer(final_pdf, skip_first_page=bool(has_cover))
             if ft_pages:
                 print(f"🏷️ Stopka atrybucji PDF: {ft_pages} str.")
+            n_cimg, sz_b, sz_a = compress_pdf_images(final_pdf)
+            if sz_a < sz_b:
+                print(f"🗜️ Kompresja PDF (grafiki: {n_cimg} szt.): {sz_b / 1048576:.1f} MB → {sz_a / 1048576:.1f} MB.")
         if wm_b64:
             inject_html_print_watermark(final_html, wm_b64)
 

@@ -131,6 +131,47 @@ def _clip(text: str, max_len: int = 220) -> str:
     return s[: max_len - 1].rstrip() + "…"
 
 
+_AZ_SENT_END_RE = re.compile("[.!?…。！？]+[”\"»’)\\]​‌‍⁠﻿]*(?=\\s|$)")
+_AZ_ZW_RE = re.compile("[​‌‍⁠﻿]")
+
+
+def _az_sentences(txt: str) -> list[str]:
+    out, start = [], 0
+    for m in _AZ_SENT_END_RE.finditer(txt):
+        if txt[start:m.end()].strip():
+            out.append(txt[start:m.end()])
+        start = m.end()
+    if txt[start:].strip():
+        out.append(txt[start:])
+    return out
+
+
+def _az_sent_similar(a: str, b: str) -> bool:
+    na = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _AZ_ZW_RE.sub("", a).lower())).strip()
+    nb = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _AZ_ZW_RE.sub("", b).lower())).strip()
+    if len(na) < 30 or len(nb) < 30 or not (0.6 <= len(na) / len(nb) <= 1.65):
+        return False
+    return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.72
+
+
+def _az_boundary_dup_sentences(paragraphs) -> tuple[int, list[str]]:
+    """v1.8.1: ostatnie zdanie akapitu powtórzone (także innymi słowami) na początku następnego akapitu."""
+    n, ex = 0, []
+    for a in paragraphs:
+        b = a.find_next_sibling()
+        while b is not None and b.name in ("div", "hr", "br") and not b.find("img") \
+                and not b.get_text().replace("\xa0", "").strip():
+            b = b.find_next_sibling()
+        if b is None or b.name != "p":
+            continue
+        sa, sb = _az_sentences(a.get_text()), _az_sentences(b.get_text())
+        if sa and sb and _az_sent_similar(sa[-1], sb[0]):
+            n += 1
+            if len(ex) < 4:
+                ex.append(f"{_AZ_ZW_RE.sub('', sa[-1]).strip()[:110]} ⇄ {_AZ_ZW_RE.sub('', sb[0]).strip()[:110]}")
+    return n, ex
+
+
 def _add_snippet(
     snippets: list[dict],
     severity: str,
@@ -2288,7 +2329,7 @@ def audit_final_book_files(
         "lonely_heading_pages": 0,
         "stacked_headings": 0,
         "raw_latex": 0,
-        "wall_text": 0, "fig_refs": 0, "fig_images": 0, "garbled_math": 0, "dead_page_refs": 0,
+        "wall_text": 0, "dup_sentences": 0, "fig_refs": 0, "fig_images": 0, "garbled_math": 0, "dead_page_refs": 0,
         "bookmarks_clustered": None,
         "running_header_leaks": 0,
         "json_leak_final": False,
@@ -2540,6 +2581,12 @@ def audit_final_book_files(
                         _add_snippet(issues, "critical" if len(_walls) >= 10 else "warning", "wall_text",
                                      f"Ściana tekstu: {len(_walls)} akapitów-kolosów (wzory i podtytuły wklejone w jeden akapit)",
                                      _walls[0][:160] + " …")
+                    # v1.8.1: koniec akapitu powtórzony innymi słowami na początku następnego
+                    _n_ds, _ds_ex = _az_boundary_dup_sentences(_body_ps)
+                    if _n_ds:
+                        res["dup_sentences"] = _n_ds
+                        _add_snippet(issues, "warning", "dup_sentence",
+                                     f"Zdublowane zdanie na styku akapitów: {_n_ds} miejsc", " | ".join(_ds_ex[:2]))
                     _fin_txt = soup_fin.get_text(" ", strip=True)
                     _fig_nums = set(re.findall(r"\b(?:Rys\.|Rysun\w*|Fig\.|Figure|Figura|Рис\.)\s*(\d{1,3})\b", _fin_txt))
                     _imgs = [im for im in soup_fin.find_all("img")
@@ -2975,6 +3022,8 @@ def compute_book_quality_score(
             pen_final += min(3.0, final_audit["raw_latex"] * 0.2)
         if final_audit.get("wall_text", 0) > 0:
             pen_final += min(8.0, 1.0 + final_audit["wall_text"] * 0.25)
+        if final_audit.get("dup_sentences", 0) > 0:
+            pen_final += min(3.0, final_audit["dup_sentences"] * 0.3)
         if final_audit.get("fig_refs", 0) >= 5 and final_audit.get("fig_images", 0) < 0.5 * final_audit["fig_refs"]:
             pen_final += round(min(10.0, 10.0 * (1.0 - final_audit["fig_images"] / max(1, final_audit["fig_refs"]))), 1)
         if final_audit.get("garbled_math", 0) > 0:
@@ -3980,6 +4029,8 @@ def analyze_book_dir(
             lines.append(f"⚠️ Surowy zapis LaTeX w tekście: {final_audit['raw_latex']} miejsc (np. „$2.11$”, „\\frac”).")
         if final_audit.get("wall_text", 0) > 0:
             lines.append(f"{'❌' if final_audit['wall_text'] >= 10 else '⚠️'} Ściana tekstu (wzory/podtytuły w jednym akapicie): {final_audit['wall_text']} akapitów — szybka przebudowa je rozbije.")
+        if final_audit.get("dup_sentences", 0) > 0:
+            lines.append(f"⚠️ Zdublowane zdania na styku akapitów (koniec akapitu powtórzony na początku następnego): {final_audit['dup_sentences']} miejsc — szybka przebudowa je usunie.")
         if final_audit.get("fig_refs", 0) >= 5 and final_audit.get("fig_images", 0) < 0.5 * final_audit["fig_refs"]:
             lines.append(f"❌ Brak rysunków: odwołań do rysunków {final_audit['fig_refs']}, rysunków w książce {final_audit['fig_images']}.")
         if final_audit.get("garbled_math", 0) > 0:

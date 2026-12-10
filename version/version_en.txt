@@ -1,18 +1,33 @@
-AQUARIUS CODEX PRO — VERSION 1.7.9
+AQUARIUS CODEX PRO — VERSION 1.8.0
 Hybrid AI Book Translator (PDF / EPUB → HTML + PDF + EPUB 3)
 ════════════════════════════════════════════════════════════
 
-KEY FEATURES (v1.7.9)
+KEY FEATURES (v1.8.0)
 • PDF & EPUB Input: native EPUB parser and PDF pipeline (Docling + Plan B + Markdown cache).
 • Outputs: PDF (bookmarks panel, cover, each chapter on a new page), EPUB 3 (one file per chapter, toc.ncx), and HTML with images & native SVG/MathML formulas.
 • 3 AI Modes with role assignment and filename prefixes (LO_, HY_, CL_, CO_, RE_): Local, Hybrid, and Cloud.
 • Parallel pipeline: draft translation + live 🎓 AI proofreading, Quality Gate, 4-column glossary with Hot-Reload.
 • Backup Analyzer with 0–100 quality score, PDF audit, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
-• 27 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
+• 29 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
 
 CHANGELOG
 ════════════════════════════════════════════════════════════
-v1.7.9 (Current)
+v1.8.0 (Current)
++ 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).
++ 🌍 29 target languages (RTL, Thai, Vietnamese) and a multi-book queue.
++ 🧮 Scientific books: readable formulas, recovered sub/superscripts, vector figures with captions, Vision model for lost formulas.
++ 📐 Cleaner structure: paragraphs instead of text walls, real tables, footnotes, clickable page references.
++ 🛡️ Stricter Quality Gate (JSON leaks, garbage, lost formulas).
++ 🐞 “🐞 Report a bug” button next to the logs (and in the Analyzer report) — an error with the end of the log reaches the author in one click.
++ 🏷️ Discreet attribution footer on PDF pages and program info in PDF, EPUB and HTML metadata.
++ 🇻🇳 Vietnamese: a font with full diacritics instead of Georgia.
++ 🔑 14 days to activate the free key — reminder at start, the program works right away.
++ 🖥️ .exe launchers with icon (Aquarius Codex Pro.exe, Backup Analyzer.exe) and a Windows installer: downloads Python and Microsoft Edge WebView2 by itself, 4 setup languages.
++ Analyzer: “Retranslate this chunk”, remembered sorting, list refresh.
++ Fixes (2026-12-10): a chapter title from the page top no longer repeats as a heading mid-chapter (page number removed too, the sentence split by it is re-joined); UPPERCASE running headers with page numbers removed; literal “\n” in text turned into a paragraph break; Quality Gate no longer flags address / institution lists as untranslated.
++ Fixes (2026-12-10, part 2): chapters whose title is also printed at the top of their pages no longer drop out of the TOC; chapter numbers are taken from the original even when the book has long unnumbered front/back matter; a sentence from the end of a paragraph repeated in other words at the start of the next one is removed (the Analyzer reports it too); PDFs with illustrations are several times smaller (images as JPEG, grey ones in greyscale — e.g. 26 MB → 4 MB). A sentence interrupted by a figure or caption is re-joined (caption moved after the paragraph); oversized paragraphs (> 2,200 chars) are split at sentence boundaries and a glued list of notes by note numbers; running headers are also removed in mixed case and with a differently translated title. List of illustrations: printed page numbers removed, each entry links to its illustration (PDF and EPUB); improved detection of the page-number offset (unnumbered front pages), which original chapter numbers depend on.
+
+v1.7.9
 + ▶ Continue from backup: START TRANSLATION detects a saved translation and offers: continue from the selected backup / start over keeping the old one as a copy / overwrite / 📂 pick another folder — no manual restore to pdf_out/ needed any more.
 + 🔁 Quick Rebuild saves a NEW version (RE_HY_…, then RE1_, RE2_…) — the first translation stays untouched; with several versions the app asks which one to rebuild. AI proofreading now uses the CO_ prefix (old PR_ still recognised).
 + 🐞 Report a bug (Support menu, also in the Analyzer): description + the end of the selected log with API keys, e-mails and user name masked automatically; without internet the report is saved to bug_reports/.
