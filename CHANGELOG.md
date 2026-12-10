@@ -25,7 +25,7 @@ Lista zmian / Changelog. Pełna historia wersji w programie: `version/version_*.
 **Analizator (`analiza_backup.py`)**
 - Nowe ostrzeżenie: zdublowane zdania na styku akapitów (z cytatem i niewielką karą w ocenie).
 
-**Instalator (`installer/`)**
+**Instalator (`installer/`) — w przygotowaniu, jeszcze nieopublikowany**
 - Automatyczna instalacja Microsoft Edge WebView2 Runtime, gdy go brakuje (bez niego okno programu wyświetla się w starym silniku IE — rozjechany interfejs). Najpierw dla użytkownika, w razie potrzeby dla całego komputera (jedno okno UAC); kod błędu w komunikacie i log instalatora w %TEMP%.
 - Naprawa: błąd „IPersistFile::Save 0x80070003” przy tworzeniu skrótu w menu Start (ukośnik w nazwie skrótu); nazwa skrótu naprawy bibliotek w 4 językach.
 - Naprawa: nazwa języka chińskiego na liście wyboru języka instalatora.
@@ -49,7 +49,7 @@ Lista zmian / Changelog. Pełna historia wersji w programie: `version/version_*.
 - Fixed: printed page-number offset is calibrated over a wider window (5 unnumbered front pages gave -3 instead of -5), so original chapter numbers are read from the right pages; a previously saved TOC with shifted pages is checked with a 1–5 page shift.
 - Analyzer: new warning for duplicated sentences at paragraph boundaries.
 
-**Installer**
+**Installer — in preparation, not yet released**
 - Automatically installs Microsoft Edge WebView2 Runtime when missing (per-user first, per-machine with one UAC prompt as fallback); error code in the message and setup log in %TEMP%.
 - Fixed “IPersistFile::Save 0x80070003” when creating the Start-menu shortcut (slash in the shortcut name); repair-libraries shortcut name in 4 languages.
 - Fixed the Chinese language name in the setup language list.
