@@ -12,6 +12,7 @@ from acx_core.shared.latex import (
     _INLINE_DOLLAR_RE,
     _INLINE_PAREN_RE,
     _is_valid_inline_math,
+    normalize_spaced_docling_latex,
 )
 
 WATERMARK_EVERY_N_PAGES = 10
@@ -69,6 +70,7 @@ def _convert_chem_mhchem(chem_inner: str) -> str:
 
 def _preprocess_latex_for_render(expr: str) -> str:
     s = html_lib.unescape(expr or "").strip()
+    s = normalize_spaced_docling_latex(s)
     s = re.sub(r"\\displaystyle\b", "", s)
     s = re.sub(r"\\ce\{([^{}]+)\}", lambda m: _convert_chem_mhchem(m.group(1)), s)
     return s.strip()

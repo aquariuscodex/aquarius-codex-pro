@@ -243,9 +243,47 @@ def _ltx_script(s: str, table: dict, mark: str) -> str:
     return mark + (s if len(s) == 1 else "(" + s + ")")
 
 
+_SPACED_DOCLING_SIG_RE = re.compile(
+    r"(?:\b\d\s+\d\s*\.\s*\d|\b\d\s+\.\s+\d|\b[a-z](?:\s+[a-z]){3,}\b)"
+)
+_SPACED_3LETTER_UNITS = {
+    "mol", "cal", "atm", "bar", "sec", "min", "day", "amp", "ohm", "erg",
+    "rad", "deg", "gas", "ion", "air", "ice", "log", "sin", "cos", "tan",
+    "max", "sum", "lim", "ppm", "ppb", "amu", "vol", "sol",
+}
+_SPACED_LETTERS_RE = re.compile(r"(?<![\\A-Za-z])([a-z](?: [a-z]){2,})(?![A-Za-z])")
+
+
+def normalize_spaced_docling_latex(expr: str) -> str:
+    """Repairs Docling OCR spaced-out LaTeX tokens (e.g. '2 8 . 3 5', 'g l y c i n e', 'm o l')
+    while leaving ordinary algebraic formulas like 'a x + b' untouched."""
+    if not expr or not _SPACED_DOCLING_SIG_RE.search(expr):
+        return expr
+    s = expr
+    # Tighten Docling spaces around command braces / delimiters
+    s = re.sub(r"\\left\s+([(\[{|])", r"\\left\1", s)
+    s = re.sub(r"\\right\s+([)\]}|])", r"\\right\1", s)
+    s = re.sub(r"\\(frac|dfrac|tfrac|sqrt|text|mathrm)\s+\{", r"\\\1{", s)
+    # Collapse spaced decimal numbers: '2 8 . 3 5' -> '28.35', '0 . 3 7 8' -> '0.378'
+    s = re.sub(r"(?<=\d)\s*\.\s*(?=\d)", ".", s)
+    prev = None
+    while prev != s:
+        prev = s
+        s = re.sub(r"(?<=\d) (?=\d)", "", s)
+    # Collapse spaced lowercase words (>=4 letters or known 3-letter scientific units/words)
+    def _join_word(m):
+        joined = m.group(1).replace(" ", "")
+        if len(joined) >= 4 or joined in _SPACED_3LETTER_UNITS:
+            return r"\text{" + joined + "}"
+        return m.group(0)
+
+    s = _SPACED_LETTERS_RE.sub(_join_word, s)
+    return s
+
+
 def latex_to_unicode(expr: str) -> str:
     """Converts a LaTeX expression to readable Unicode (e.g. \\frac{1}{60} -> 1/60, x^{2} -> x²)."""
-    s = expr
+    s = normalize_spaced_docling_latex(expr)
     s = re.sub(r"\\(?:text|textrm|textit|textbf|operatorname|mbox|mathrm|mathbf|mathit)\s*" + _BR, r"\1", s)
     for _ in range(6):
         prev = s

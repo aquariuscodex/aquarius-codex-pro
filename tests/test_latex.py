@@ -117,3 +117,23 @@ class TestLatexToReadableAndParity:
         assert r"<svg>$\times$</svg>" in out_tr
         assert out_ab == out_tr
         assert n_ab == n_tr
+
+    def test_normalize_spaced_docling_latex_fixes_numbers_and_words_safely(self):
+        from acx_core.shared.latex import normalize_spaced_docling_latex
+
+        raw = r"2 8 . 3 5 \div g l y c i n e = 0 . 3 7 8 \, m o l \ g l y c i n e"
+        fixed = normalize_spaced_docling_latex(raw)
+        assert "28.35" in fixed
+        assert "0.378" in fixed
+        assert r"\text{glycine}" in fixed
+        assert r"\text{mol}" in fixed
+        assert "g l y c i n e" not in fixed
+
+        # Plain algebra is untouched
+        algebra = r"a x + b y = c"
+        assert normalize_spaced_docling_latex(algebra) == algebra
+
+        # Both translator and analyzer produce clean Unicode
+        uni = at.latex_to_unicode(raw)
+        assert "28.35" in uni and "0.378" in uni and "mol" in uni and "glycine" in uni
+        assert ab.latex_to_unicode(raw) == uni
