@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>/*__ACX_INLINE_CSS__*/</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="menu-left">
+    <div class="menu-item">
+      <span id="m-file">File</span>
+      <div class="dropdown">
+        <div id="m-new" onclick="newTranslation()">🆕 New translation</div>
+        <hr>
+        <div id="m-save" onclick="fileSave()">💾 Save</div>
+        <div id="m-save-as" onclick="fileSaveAs()">📂 Save as...</div>
+        <hr>
+        <div id="m-exit-file" onclick="pywebview.api.close_app()">❌ Exit</div>
+      </div>
+    </div>
+    <div class="menu-item" onclick="openSettingsModal()"><span id="m-settings">Settings ⚙️</span></div>
+    <div class="menu-item">
+      <span id="m-info">Information</span>
+      <div class="dropdown">
+        <div id="m-manual" onclick="openModal('manual')">📘 User Guide</div>
+        <div id="m-version" onclick="openModal('version')">📚 Version & Features</div>
+        <div id="m-guide" onclick="openModal('guide')">🧭 GUI & Buttons Guide</div>
+        <div id="m-security" onclick="openModal('security')">🔐 Security & Email</div>
+        <div id="m-license" onclick="openModal('license')">📜 License</div>
+        <div id="m-activation" onclick="openActivationModal(false)">🔑 License activation</div>
+        <div id="m-sync-models" onclick="syncFreeModels()">🆕 Update free models</div>
+        <div id="m-check-updates" onclick="checkUpdates(true)">🔄 Check for updates</div>
+      </div>
+    </div>
+    <div class="menu-item">
+      <span id="m-lang">Language 🌐</span>
+      <div class="dropdown" id="lang-dropdown"></div>
+    </div>
+    <div class="menu-item">
+      <span id="m-support">Support ❤️</span>
+      <div class="dropdown">
+        <div id="m-about" onclick="openModal('about')">👤 About the Author</div>
+        <div id="m-bug-report" onclick="openBugModal()">🐞 Report a bug</div>
+        <hr>
+        <div id="m-kofi" onclick="pywebview.api.open_url('kofi')">☕ Buy me a coffee (Ko-fi)</div>
+        <div id="m-tiktok" onclick="pywebview.api.open_url('tiktok')">🎵 TikTok (@jogin87)</div>
+      </div>
+    </div>
+  </div>
+  <div class="topbar-right"><span id="upd-badge" style="display:none;cursor:pointer;margin-right:10px;padding:2px 9px;border-radius:10px;background:rgba(34,197,94,0.2);border:1px solid rgba(34,197,94,0.6);color:#bbf7d0;font-size:12px;" onclick="openUpdateModal()"></span><span id="topbar-ver">Aquarius Codex Pro v__APP_VERSION__</span></div>
+</div>
+
+<div class="container">
+  <div class="header">
+    <div>
+      <div class="header-title" id="hdr-title">Aquarius Codex Pro</div>
+      <div class="header-sub" id="hdr-sub">Hybrid AI Book Translator (PDF / EPUB) → HTML + PDF + EPUB 3</div>
+    </div>
+    __LOGO_HTML__
+  </div>
+
+  <div class="workspace">
+    <div class="drop-col">
+      <div class="drop-zone" id="drop-zone" onclick="browseFile()">
+        <svg class="pdf-wings-svg" viewBox="0 0 160 90" fill="none">
+          <path d="M10 18 C30 28, 44 38, 56 48 C38 45, 24 38, 12 28 Z" fill="#ffffff"/>
+          <path d="M18 36 C34 42, 46 48, 56 54 C42 54, 28 50, 20 44 Z" fill="#9bc0e0"/>
+          <path d="M28 52 C40 55, 48 58, 56 60 C44 62, 34 60, 28 56 Z" fill="#38bdf8"/>
+          <path d="M150 18 C130 28, 116 38, 104 48 C122 45, 136 38, 148 28 Z" fill="#f5c754"/>
+          <path d="M142 36 C126 42, 114 48, 104 54 C118 54, 132 50, 140 44 Z" fill="#e5a932"/>
+          <path d="M132 52 C120 55, 112 58, 104 60 C116 62, 126 60, 132 56 Z" fill="#c98916"/>
+          <rect x="60" y="20" width="40" height="50" rx="5" fill="#0d2239" stroke="#f5c754" stroke-width="2.5"/>
+          <rect x="55" y="37" width="50" height="20" rx="4" fill="#f5c754"/>
+          <text x="80" y="51" text-anchor="middle" fill="#081728" font-size="9.5" font-weight="900" font-family="Segoe UI">PDF/EPUB</text>
+        </svg>
+        <div class="drop-text" id="drop-text">Drag and drop PDF / EPUB file(s) here&#10;(or click to browse)</div>
+      </div>
+      <div class="file-status-row">
+        <div class="file-status" id="file-status">No file selected</div>
+        <button type="button" class="btn-mini" id="btn-queue-cfg" style="display:none; flex-shrink:0; padding:3px 7px;" onclick="openQueueModal()" data-tip-key="queue_manager">⚙</button>
+      </div>
+      <div class="cover-picker-box" id="cover-picker-box" data-tip-key="custom_cover">
+        <img id="cover-thumb" class="cover-thumb" style="display:none;" alt="">
+        <span id="cover-icon" class="cover-icon">🖼️</span>
+        <span class="cover-label" id="cover-status">Cover: Auto</span>
+        <button type="button" class="btn-mini" id="btn-pick-cover" onclick="browseCover()">📂</button>
+        <button type="button" class="btn-mini" id="btn-swap-cover-now" style="display:none; border-color:#f5c754; color:#fef08a;" onclick="swapCoverOnlyNow()" data-tip-key="swap_cover_now">⚡</button>
+        <button type="button" class="btn-rm-engine" id="btn-clear-cover" style="display:none;" onclick="clearCover()">✕</button>
+      </div>
+    </div>
+
+    <div class="tabs-col">
+      <div class="tab-bar">
+        <button class="tab-btn active" id="tab-btn-engine" onclick="switchTab('engine')">⚙️ AI Engine</button>
+        <button class="tab-btn" id="tab-btn-glossary" onclick="switchTab('glossary')">📖 Glossary</button>
+        <button class="tab-btn" id="tab-btn-email" onclick="switchTab('email')">✉️ Email</button>
+        <button class="tab-btn" id="tab-btn-proofread" onclick="switchTab('proofread')">🎓 Proofread</button>
+      </div>
+
+      <div class="tab-panel active" id="panel-engine">
+        <!-- Wiersz 1: Język docelowy + Suwak Stron / paczkę -->
+        <div class="hud-top-row">
+          <div class="hud-field">
+            <label id="lbl-target">Target language:</label>
+            <select id="target-lang" onchange="reloadGlossary()"></select>
+          </div>
+          <div class="hud-field">
+            <label id="lbl-chunk">Pages / chunk:</label>
+            <div class="hud-slider-wrap">
+              <div class="hud-range-track">
+                <input type="range" id="chunk-size" min="1" max="10" value="5" oninput="updateChunkLabel()">
+              </div>
+              <span class="hud-badge-val" id="chunk-val">5 p.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Wiersz 2: Suwak Kreatywności AI -->
+        <div class="hud-field">
+          <label id="lbl-creativity">🎨 AI Creativity:</label>
+          <div class="hud-slider-wrap">
+            <div class="hud-range-track">
+              <input type="range" id="ai-temperature" min="0" max="1" step="0.05" value="0.2" oninput="syncAiTemperature(this.value)">
+            </div>
+            <span class="hud-badge-val" id="temp-val" style="min-width:146px;">0.20 · Balanced</span>
+          </div>
+        </div>
+
+        <!-- Wiersz 3: 4 minimalistyczne pigułki opcji (ikona + krótkie hasło + szklany dymek) -->
+        <div class="hud-pills-row">
+          <label class="hud-pill" id="pill-opt-p1" data-tip-key="p1">
+            <input type="checkbox" id="translate-from-p1" onchange="syncOptionPills()">
+            <span class="pill-dot"></span>
+            <span>📄</span>
+            <span id="lbl-pill-p1">From p. 1</span>
+          </label>
+          <label class="hud-pill" id="pill-opt-toc" data-tip-key="toc">
+            <input type="checkbox" id="number-toc" onchange="syncNumberToc(this.checked)">
+            <span class="pill-dot"></span>
+            <span>🔢</span>
+            <span id="lbl-pill-toc">TOC No.</span>
+          </label>
+          <label class="hud-pill pill-sci" id="pill-opt-sci" data-tip-key="sci">
+            <input type="checkbox" id="scientific-mode" onchange="onScientificModeChanged(this.checked)">
+            <span class="pill-dot"></span>
+            <span>🧪</span>
+            <span id="lbl-pill-sci">Science</span>
+          </label>
+          <label class="hud-pill pill-fast" id="pill-opt-reas" data-tip-key="reas">
+            <input type="checkbox" id="disable-reasoning" checked onchange="syncDisableReasoning(this.checked)">
+            <span class="pill-dot"></span>
+            <span>⚡</span>
+            <span id="lbl-pill-reas">No Think</span>
+          </label>
+          <label class="hud-pill pill-sci" id="pill-opt-imgcap" data-tip-key="img_cap">
+            <input type="checkbox" id="ai-image-captioning" checked onchange="syncAiImageCaptioning(this.checked)">
+            <span class="pill-dot"></span>
+            <span>🖼️</span>
+            <span id="lbl-pill-imgcap">AI Captions</span>
+          </label>
+          <label class="hud-pill pill-sci" id="pill-opt-audit" data-tip-key="vision_audit">
+            <input type="checkbox" id="vision-audit" checked onchange="syncOptionPills()">
+            <span class="pill-dot"></span>
+            <span>👁️</span>
+            <span id="lbl-pill-audit">Vision Audit</span>
+          </label>
+        </div>
+
+        <!-- Wiersz 4: Tryby + ikony odświeżania i pełnych ustawień ról -->
+        <div class="hud-mode-bar">
+          <div class="mode-switch">
+            <div class="mode-cell"><button type="button" class="mode-btn" id="mode-local" onclick="setAiMode('local')" data-tip-key="mode_local">
+              <span class="led" id="btn-led-local"></span><span class="led" id="btn-led-local-pr" style="display:none;"></span><span id="mode-local-txt">Local Only</span>
+            </button><button type="button" class="prof-btn" id="prof-btn-local" onclick="toggleProfileMenu('local', event)" data-tip-key="mode_profile">PR<span id="prof-ico-local">⚖️</span></button><div class="prof-menu" id="prof-menu-local"></div></div>
+            <div class="mode-cell"><button type="button" class="mode-btn" id="mode-hybrid" onclick="setAiMode('hybrid')" data-tip-key="mode_hybrid">
+              <span class="led" id="btn-led-hybrid-1"></span><span class="led" id="btn-led-hybrid-2"></span><span class="led" id="btn-led-hybrid-3" style="display:none;"></span><span class="led" id="btn-led-hybrid-4" style="display:none;"></span><span id="mode-hybrid-txt">Hybrid</span>
+            </button><button type="button" class="prof-btn" id="prof-btn-hybrid" onclick="toggleProfileMenu('hybrid', event)" data-tip-key="mode_profile">PR<span id="prof-ico-hybrid">⚖️</span></button><div class="prof-menu" id="prof-menu-hybrid"></div></div>
+            <div class="mode-cell"><button type="button" class="mode-btn" id="mode-cloud" onclick="setAiMode('cloud')" data-tip-key="mode_cloud">
+              <span class="led" id="btn-led-cloud-1"></span><span class="led" id="btn-led-cloud-2"></span><span class="led" id="btn-led-cloud-3"></span><span class="led" id="btn-led-cloud-pr" style="display:none;"></span><span id="mode-cloud-txt">Cloud Only</span>
+            </button><button type="button" class="prof-btn" id="prof-btn-cloud" onclick="toggleProfileMenu('cloud', event)" data-tip-key="mode_profile">PR<span id="prof-ico-cloud">⚖️</span></button><div class="prof-menu" id="prof-menu-cloud"></div></div>
+          </div>
+          <button type="button" class="hud-icon-btn" id="btn-check-status" onclick="checkEngineStatuses()" data-tip-key="check_status">🔄</button>
+          <button type="button" class="hud-icon-btn" id="btn-open-roles" onclick="openEngineModal('')" data-tip-key="all_engines">🎛️</button>
+        </div>
+        <input type="hidden" id="ai-mode" value="hybrid">
+
+        <!-- Wiersz 5: 4 sześciokątne karty silników HUD -->
+        <div class="hex-grid" id="hex-cards-grid"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-glossary">
+        <div class="gl-sub-bar">
+          <button type="button" class="gl-sub-btn active" id="gl-sub-btn-terms" onclick="switchGlossarySubTab('terms')" data-tip-key="gl_sub_terms">📋 Terms (4 col.)</button>
+          <button type="button" class="gl-sub-btn" id="gl-sub-btn-rules" onclick="switchGlossarySubTab('rules')" data-tip-key="gl_sub_rules">📜 Rules (rules.txt)</button>
+          <button type="button" class="gl-sub-btn" id="gl-sub-btn-prompt" onclick="switchGlossarySubTab('prompt')" data-tip-key="gl_sub_prompt">🎓 Teacher Prompt</button>
+          <button type="button" class="gl-sub-btn" id="gl-sub-btn-versions" onclick="switchGlossarySubTab('versions')" data-tip-key="gl_sub_versions">🗄️ Versions (SQLite)</button>
+        </div>
+
+        <div class="gl-sub-view active" id="gl-view-terms">
+          <div class="glossary-checks" style="gap:10px;">
+            <label class="check-row" style="font-size:11.5px;"><input type="checkbox" id="use-glossary" checked><span id="lbl-chk-glossary">Use glossary</span></label>
+            <label class="check-row" style="font-size:11.5px;"><input type="checkbox" id="auto-glossary" checked><span id="lbl-chk-auto-glossary">Auto every 25 p.</span></label>
+            <label class="check-row" style="font-size:11.5px; color:#5eead4;" data-tip-key="term_guardian"><input type="checkbox" id="term-guardian" checked><span id="lbl-chk-guardian">🛡️ Guardian (Gemma)</span></label>
+            <label class="check-row" style="font-size:11.5px; color:#a7f3d0;" data-tip-key="dyn_gloss_ai"><input type="checkbox" id="dynamic-glossary-ai" checked onchange="syncDynamicGlossaryAI(this.checked)"><span id="lbl-chk-dyn-ai">✨ Dynamic AI</span></label>
+          </div>
+          <div class="glossary-toolbar">
+            <button class="btn-primary-sm" id="btn-scan-glossary" onclick="scanGlossary()">🔍 Detect</button>
+            <button class="btn-clear" id="btn-add-glossary-row" onclick="addGlossaryRow()">➕ Add</button>
+            <button class="btn-clear" id="btn-save-glossary" onclick="saveGlossary()">💾 Save</button>
+            <button class="btn-clear" id="btn-reload-glossary" onclick="reloadGlossary()">🔄</button>
+            <button class="btn-clear" id="btn-import-glossary" onclick="importGlossaryFile()">📂 Load</button>
+            <button class="btn-apply-html" id="btn-apply-glossary" onclick="applyGlossaryToChunks()">🔧 HTML</button>
+            <button class="btn-clear" id="btn-toggle-glossary-view" onclick="toggleGlossaryView()">📝 .txt</button>
+          </div>
+          <div class="glossary-table-wrap" id="glossary-table-wrap" style="max-height:185px;">
+            <table class="glossary-grid">
+              <thead>
+                <tr>
+                  <th style="width:23%;" id="th-gl-orig">1. Original</th>
+                  <th style="width:23%;" id="th-gl-trans">2. Translation</th>
+                  <th style="width:25%;" id="th-gl-human">3. ✍️ Human Edit</th>
+                  <th style="width:24%; color:#a7f3d0;" id="th-gl-ai">4. 🎓 AI Teacher / Gemma</th>
+                  <th style="width:5%;"></th>
+                </tr>
+              </thead>
+              <tbody id="glossary-tbody"></tbody>
+            </table>
+          </div>
+          <textarea class="glossary-area" id="glossary-text" spellcheck="false" style="display:none;"></textarea>
+          <div class="glossary-status" id="glossary-status"></div>
+        </div>
+
+        <div class="gl-sub-view" id="gl-view-rules">
+          <div class="gl-profile-bar">
+            <label id="lbl-gl-profile" style="font-weight:700; color:#7dd3fc; white-space:nowrap;">Profile (glossary\):</label>
+            <select id="glossary-profile" onchange="onGlossaryProfileChanged(this.value)"></select>
+            <button type="button" class="btn-clear" id="btn-new-profile" onclick="createGlossaryProfile()" data-tip-key="new_profile">➕</button>
+            <button type="button" class="btn-primary-sm" id="btn-save-rules" onclick="saveRulesFile()" data-tip-key="save_hot_reload">💾 Save (Hot-Reload)</button>
+            <button type="button" class="btn-clear" id="btn-open-glossary-dir" onclick="pywebview.api.open_glossary_folder()" data-tip-key="open_glossary_dir">📂</button>
+          </div>
+          <textarea class="gl-editor-area" id="rules-editor" spellcheck="false"></textarea>
+          <div class="hint" id="hint-rules-hotreload">🔥 Hot-Reload: Edit &amp; Save even during translation/pause — new rules apply automatically from the next chunk (both #3 Draft &amp; #4 AI Teacher).</div>
+        </div>
+
+        <div class="gl-sub-view" id="gl-view-prompt">
+          <div class="gl-profile-bar">
+            <span id="lbl-prompt-file-badge" style="flex:1; color:#a7f3d0; font-weight:700; font-size:11.5px;">glossary\prompt_template.txt (#4 Teacher)</span>
+            <button type="button" class="btn-primary-sm" id="btn-save-prompt" onclick="savePromptTemplateFile()" data-tip-key="save_hot_reload">💾 Save (Hot-Reload)</button>
+            <button type="button" class="btn-clear" id="btn-reset-prompt" onclick="resetPromptTemplateDefault()">↺ Default</button>
+            <button type="button" class="btn-clear" onclick="pywebview.api.open_glossary_folder()" data-tip-key="open_glossary_dir">📂</button>
+          </div>
+          <textarea class="gl-editor-area" id="prompt-template-editor" spellcheck="false"></textarea>
+          <div class="hint" id="hint-prompt-vars">Placeholders: {TARGET_LANG} {TASK_BLOCK} {RULES} {GLOSSARY} {HUMAN_CORRECTIONS} {SCIENTIFIC_RULES} {DYNAMIC_GLOSSARY}</div>
+        </div>
+
+        <div class="gl-sub-view" id="gl-view-versions">
+          <div class="glossary-toolbar">
+            <button type="button" class="btn-primary-sm" id="btn-check-outdated" onclick="checkOutdatedChunks(false)">🔍 Check outdated chunks (SQLite)</button>
+            <button type="button" class="btn-apply-html" id="btn-reset-outdated" onclick="checkOutdatedChunks(true)">🔄 Reset outdated for re-proofread</button>
+          </div>
+          <div class="sqlite-box" id="sqlite-versions-output"></div>
+          <div class="hint" id="hint-sqlite-versions">🗄️ Every chunk records its glossary/rules hash in SQLite — easily spot chapters processed before a terminology update.</div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-email">
+        <label class="check-row"><input type="checkbox" id="send-email"><span id="lbl-chk-email">Send email with results when finished</span></label>
+        <div class="form-row"><label id="lbl-email">Your email:</label><input type="text" id="email-user"></div>
+        <div class="form-row"><label id="lbl-pass">App password:</label><input type="password" id="email-pass"></div>
+        <div class="hint" id="hint-email"></div>
+        <div class="sec-link" id="link-sec" onclick="openModal('security')">🔐 Open security & configuration guide</div>
+      </div>
+      <div class="tab-panel" id="panel-proofread">
+        <div class="sub-mode-bar">
+          <button type="button" class="sub-mode-btn mode-repair active" id="pr-sub-btn-repair" onclick="setProofreadTabMode('repair')" data-tip-key="pr_sub_repair">
+            <span>🔧</span><span id="lbl-pr-sub-repair">Repair (No AI)</span>
+          </button>
+          <button type="button" class="sub-mode-btn mode-ai" id="pr-sub-btn-ai" onclick="setProofreadTabMode('ai')" data-tip-key="pr_sub_ai">
+            <span>🎓</span><span id="lbl-pr-sub-ai">AI Proofread</span>
+          </button>
+          <button type="button" class="sub-mode-btn mode-scenarios" id="btn-pr-scenarios" onclick="openModal('scenarios')" data-tip-key="pr_scenarios_btn">
+            <span>🧭</span><span id="lbl-pr-scenarios">Scenario?</span>
+          </button>
+        </div>
+
+        <div class="hud-top-row">
+          <div class="hud-field">
+            <label id="lbl-pr-only-lang">Book language:</label>
+            <select id="pr-only-lang" onchange="reloadGlossary()"></select>
+          </div>
+          <div class="hud-field" id="pr-top-repair-right">
+            <label class="hud-pill" id="pill-rep-toc" style="flex:1;" data-tip-key="toc">
+              <input type="checkbox" id="rep-number-toc" onchange="syncNumberToc(this.checked)">
+              <span class="pill-dot"></span><span>🔢</span><span id="lbl-rep-pill-toc">TOC No.</span>
+            </label>
+            <button type="button" class="btn-clear" id="btn-open-typo" onclick="openTypographyModal()" data-tip-key="typo_btn">🔤 <span id="lbl-btn-typo">Text style</span></button>
+          </div>
+          <div class="hud-field" id="pr-top-ai-right" style="display:none;">
+            <label id="lbl-pr-creativity">🎨 AI Creativity:</label>
+            <div class="hud-slider-wrap">
+              <div class="hud-range-track">
+                <input type="range" id="pr-ai-temperature" min="0" max="1" step="0.05" value="0.2" oninput="syncAiTemperature(this.value)">
+              </div>
+              <span class="hud-badge-val" id="pr-temp-val" style="min-width:132px;">0.20 · Balanced</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TRYB A: NAPRAWA BEZ AI (--rebuild) -->
+        <div class="pr-sub-view active" id="pr-view-repair">
+          <div class="hud-sub-strip">
+            <label class="hud-pill" id="pill-fix-dedupe" data-tip-key="fix_dedupe">
+              <input type="checkbox" id="fix-dedupe" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>🧹</span><span id="lbl-fix-dedupe">Deduplicate</span>
+            </label>
+            <label class="hud-pill" id="pill-fix-toc" data-tip-key="fix_toc">
+              <input type="checkbox" id="fix-toc" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>📑</span><span id="lbl-fix-toc">Fix TOC</span>
+            </label>
+            <label class="hud-pill" id="pill-fix-latex" data-tip-key="fix_latex">
+              <input type="checkbox" id="fix-spurious-latex" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>✨</span><span id="lbl-fix-latex">Clean $...$</span>
+            </label>
+            <label class="hud-pill" id="pill-fix-img" data-tip-key="fix_img">
+              <input type="checkbox" id="fix-hide-img-caps" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>🖼️</span><span id="lbl-fix-img">Clean Images</span>
+            </label>
+            <label class="hud-pill" id="pill-fix-hdr" data-tip-key="fix_hdr">
+              <input type="checkbox" id="fix-strip-headers" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>✂️</span><span id="lbl-fix-hdr">Headers &amp; Old TOC</span>
+            </label>
+            <label class="hud-pill pill-sci" id="pill-rebuild-toc-ai" data-tip-key="rebuild_toc_ai">
+              <input type="checkbox" id="rebuild-translate-toc" onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>🧠</span><span id="lbl-rebuild-toc-ai">AI Translate TOC</span>
+            </label>
+            <label class="hud-pill pill-sci" id="pill-rebuild-heal" data-tip-key="rebuild_heal">
+              <input type="checkbox" id="rebuild-heal" onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>🔁</span><span id="lbl-rebuild-heal">Translate &amp; repair chunks</span>
+            </label>
+          </div>
+
+          <div class="scenario-strip" id="repair-scenario-strip">
+            <span id="lbl-repair-scenario-hint">💡 <b>Has bookmarks:</b> all 5 filters ON (no AI) · <b>Printed TOC, no bookmarks:</b> + 🧠 AI Translate TOC · <b>No TOC at all:</b> Fix TOC builds it from H1/H2</span>
+          </div>
+
+          <div class="pr-bottom-bar">
+            <div class="cover-picker-box" id="rebuild-backup-box" data-tip-key="rebuild_backup">
+              <span class="cover-icon">📦</span>
+              <span class="cover-label" id="rebuild-backup-status">Backup (--rebuild): Auto (backup/)</span>
+              <button type="button" class="btn-mini" id="btn-pick-backup" onclick="browseRebuildBackup()">📂 Folder</button>
+              <button type="button" class="btn-rm-engine" id="btn-clear-backup" style="display:none;" onclick="clearRebuildBackup()">✕</button>
+            </div>
+            <div class="pr-gloss-pill" id="pr-gloss-pill" data-tip-key="pr_gloss_box">
+              <span>📖</span>
+              <span style="color:#4ade80; font-weight:700;" id="pr-glossary-info">0</span>
+              <button type="button" class="btn-mini" id="btn-pr-load-glossary" onclick="importGlossaryFile()" data-tip-key="pr_load_gloss">📂</button>
+              <button type="button" class="btn-apply-html" id="btn-pr-apply-glossary" style="padding:2px 7px; font-size:11px;" onclick="applyGlossaryToChunks()" data-tip-key="pr_apply_gloss">🔧 HTML</button>
+            </div>
+          </div>
+
+          <button type="button" class="pill-btn btn-start-rebuild" id="btn-start-rebuild" style="margin-top:4px;" onclick="startRebuildOnly()" data-tip-key="btn_rebuild">
+            🔧 <span id="txt-start-rebuild">QUICK REBUILD (NO AI)</span>
+          </button>
+        </div>
+
+        <!-- TRYB B: KOREKTA AI (NAUCZYCIEL) -->
+        <div class="pr-sub-view" id="pr-view-ai">
+          <div class="hud-pills-flex">
+            <label class="hud-pill" id="pill-pr-toc" data-tip-key="toc">
+              <input type="checkbox" id="pr-number-toc" onchange="syncNumberToc(this.checked)">
+              <span class="pill-dot"></span><span>🔢</span><span id="lbl-pr-pill-toc">TOC No.</span>
+            </label>
+            <label class="hud-pill pill-fast" id="pill-pr-reas" data-tip-key="reas">
+              <input type="checkbox" id="pr-disable-reasoning" checked onchange="syncDisableReasoning(this.checked)">
+              <span class="pill-dot"></span><span>⚡</span><span id="lbl-pr-pill-reas">No Think</span>
+            </label>
+            <label class="hud-pill pill-fast" id="pill-pr-dyn-ai" data-tip-key="dyn_gloss_ai">
+              <input type="checkbox" id="pr-dynamic-glossary-ai" checked onchange="syncDynamicGlossaryAI(this.checked)">
+              <span class="pill-dot"></span><span>✨</span><span id="lbl-pr-pill-dyn">Dyn. Glossary</span>
+            </label>
+            <label class="hud-pill pill-sci" id="pill-pr-imgcap" data-tip-key="img_cap">
+              <input type="checkbox" id="pr-ai-image-captioning" checked onchange="syncAiImageCaptioning(this.checked)">
+              <span class="pill-dot"></span><span>🖼️</span><span id="lbl-pr-pill-imgcap">AI Captions</span>
+            </label>
+            <label class="hud-pill pill-sci" id="pill-pr-gpu" data-tip-key="pr_gpu_parallel" style="display:none;">
+              <input type="checkbox" id="pr-only-parallel-gpu" onchange="syncOptionPills()">
+              <span class="pill-dot"></span><span>🖥️</span><span id="lbl-pr-pill-gpu">GPU Parallel</span>
+            </label>
+          </div>
+
+          <div class="hud-mode-bar">
+            <div class="mode-switch">
+              <button type="button" class="mode-btn" id="pr-mode-local" onclick="setPrOnlyMode('local')" data-tip-key="pr_mode_local">
+                <span class="led" id="pr-btn-led-local"></span><span id="pr-mode-local-txt">Local Only</span>
+              </button>
+              <button type="button" class="mode-btn" id="pr-mode-hybrid" onclick="setPrOnlyMode('hybrid')" data-tip-key="pr_mode_hybrid">
+                <span class="led" id="pr-btn-led-hybrid"></span><span id="pr-mode-hybrid-txt">Hybrid</span>
+              </button>
+              <button type="button" class="mode-btn" id="pr-mode-cloud" onclick="setPrOnlyMode('cloud')" data-tip-key="pr_mode_cloud">
+                <span class="led" id="pr-btn-led-cloud"></span><span id="pr-mode-cloud-txt">Cloud Only</span>
+              </button>
+            </div>
+            <button type="button" class="hud-icon-btn" id="btn-pr-add-engine" onclick="addPrEngine('gemini', true)" data-tip-key="pr_add_cloud">➕</button>
+            <button type="button" class="hud-icon-btn" id="btn-pr-add-local" onclick="addPrEngine('local', true)" data-tip-key="pr_add_local">🏠</button>
+            <button type="button" class="hud-icon-btn" id="btn-pr-import-engines" onclick="importPrEnginesFromMainTab()" data-tip-key="pr_import">📥</button>
+            <button type="button" class="hud-icon-btn" id="btn-pr-check-all" onclick="checkPrOnlyStatus()" data-tip-key="pr_check_all">🔄</button>
+            <button type="button" class="hud-icon-btn" id="btn-pr-info" onclick="openModal('scenarios')" data-tip-key="pr_info">ℹ️</button>
+          </div>
+          <input type="hidden" id="pr-only-mode" value="cloud">
+
+          <div class="hex-grid pr-hex" id="pr-engines-list"></div>
+
+          <div class="pr-profile-mini" data-tip-key="pr_profile_mini">
+            <span style="font-weight:700; color:#7dd3fc;">📜</span>
+            <select id="pr-glossary-profile" onchange="onGlossaryProfileChanged(this.value)"></select>
+            <button type="button" class="btn-mini" id="btn-pr-edit-rules" onclick="switchTab('glossary'); switchGlossarySubTab('rules');">📜 rules.txt</button>
+            <button type="button" class="btn-mini" id="btn-pr-edit-prompt" onclick="switchTab('glossary'); switchGlossarySubTab('prompt');">🎓 Prompt</button>
+            <button type="button" class="btn-mini" id="btn-pr-sqlite" onclick="switchTab('glossary'); switchGlossarySubTab('versions'); checkOutdatedChunks(false);" data-tip-key="gl_sub_versions">🗄️ SQLite</button>
+          </div>
+
+          <button type="button" class="pill-btn btn-start-pr" id="btn-start-pr-only" style="margin-top:2px;" onclick="startProofreadOnly()" data-tip-key="pr_sub_ai">
+            🎓 <span id="txt-start-pr-only">AI PROOFREAD</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="pill-btn btn-start" id="btn-start" onclick="startTranslation()">▶ <span id="txt-start">START TRANSLATION</span></button>
+    <button class="pill-btn btn-stop" id="btn-stop" onclick="stopTranslation()" disabled>⏸ <span id="txt-stop">PAUSE / STOP</span></button>
+    <button class="pill-btn btn-folder" id="btn-folder" onclick="pywebview.api.open_output_folder()">📂 <span id="txt-folder">Open output folder</span></button>
+  </div>
+
+  <div class="progress-wrap">
+    <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="progress-label" id="progress-label">0%</div>
+    <div class="queue-badge" id="queue-badge">✅ 0/0</div>
+  </div>
+
+  <div class="log-row" id="log-row">
+    <div class="log-box">
+      <div class="log-header">
+        <div class="log-title-wrap" onclick="toggleLogsPanel()" data-tip-key="toggle_logs">
+          <button type="button" class="btn-log-toggle" id="btn-toggle-logs">▾</button>
+          <div class="log-title" id="log-title">📋 Progress (live logs)</div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button class="btn-clear" id="btn-copy-logs" onclick="copyLogs()" data-tip-key="copy_logs">📋</button>
+          <button class="btn-clear" id="btn-report-logs" onclick="openBugModalFromLogs()" data-tip-key="report_logs">🐞</button>
+          <button class="btn-clear" id="btn-clear" onclick="clearLogs()" data-tip-key="clear_logs">🗑</button>
+        </div>
+      </div>
+      <div class="log-content" id="log-content"></div>
+    </div>
+
+    <div class="notes-box" id="notes-box">
+      <div class="notes-header" onclick="toggleNotes()">
+        <div class="notes-title" id="notes-title">💡 Notes & Tips</div>
+        <button class="notes-toggle" id="notes-toggle">▶</button>
+      </div>
+      <div class="notes-content" id="notes-content"></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span id="footer-creator">creator: jogin87</span>
+    <span class="social-badge badge-kofi" onclick="pywebview.api.open_url('kofi')">☕ Ko-fi</span>
+    <span class="social-badge badge-tiktok" onclick="pywebview.api.open_url('tiktok')">🎵 TikTok</span>
+  </div>
+</div>
+
+<div class="modal-overlay" id="bug-modal" onclick="if(event.target===this) closeBugModal()">
+  <div class="modal-card" style="width:640px;">
+    <div class="modal-head" id="bug-title">🐞 Report a bug</div>
+    <div class="modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:9px;">
+      <div id="bug-intro" style="font-size:12.5px;opacity:0.9;"></div>
+      <textarea id="bug-desc" rows="5" maxlength="5000" style="padding:8px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.5);background:#081728;color:#e2f1ff;font-size:13px;resize:vertical;"></textarea>
+      <input type="email" id="bug-email" maxlength="200" autocomplete="off" style="padding:7px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.5);background:#081728;color:#e2f1ff;font-size:13px;">
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="bug-include-log" checked onchange="bugPreviewLog()"><span id="bug-include-log-lbl">Attach log</span></label>
+      <select id="bug-log" onchange="bugPreviewLog()" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(56,189,248,0.5);background:#081728;color:#e2f1ff;font-size:12.5px;"></select>
+      <textarea id="bug-log-preview" rows="6" readonly style="padding:6px 8px;border-radius:8px;border:1px solid rgba(155,192,224,0.3);background:#06111f;color:#9fb6cc;font-family:Consolas,monospace;font-size:11px;resize:vertical;"></textarea>
+      <div id="bug-privacy" style="font-size:11.5px;opacity:0.75;"></div>
+      <div id="bug-msg" style="min-height:18px;font-size:13px;white-space:pre-line;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="bug-open-dir" style="display:none;" onclick="pywebview.api.open_bug_reports_dir()">📂</button>
+      <button class="btn-clear" id="bug-send" style="background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.6);" onclick="sendBugReport()">📨 Send</button>
+      <button class="btn-clear" id="bug-close" onclick="closeBugModal()">Close</button>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="upd-modal" onclick="if(event.target===this) closeUpdateModal()">
+  <div class="modal-card" style="width:560px;">
+    <div class="modal-head" id="upd-title">🔄 Updates</div>
+    <div class="modal-body" id="upd-body" style="white-space:pre-line;"></div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="upd-download" style="display:none;background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.6);" onclick="pywebview.api.open_download_page(UPD_STATE.url||'')">⬇️ Download</button>
+      <button class="btn-clear" id="upd-close" onclick="closeUpdateModal()">Close</button>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="ver-modal">
+  <div class="modal-card" style="width:640px;">
+    <div class="modal-head" id="ver-title">📚 Versions</div>
+    <div class="modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:10px;">
+      <div id="ver-intro" style="white-space:pre-line;"></div>
+      <select id="ver-select" style="padding:7px 8px;border-radius:8px;border:1px solid rgba(56,189,248,0.5);background:#081728;color:#e2f1ff;font-size:13px;"></select>
+      <div id="ver-buttons" style="display:flex;flex-direction:column;gap:7px;"></div>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="act-modal" onclick="if(event.target===this && !ACT_LOCKED) closeActivationModal()">
+  <div class="modal-card" style="width:560px;">
+    <div class="modal-head" id="act-title">🔑 License activation</div>
+    <div class="modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:12px;">
+      <div id="act-intro"></div>
+      <div id="act-status-active" style="display:none;padding:8px 10px;border-radius:8px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.45);color:#bbf7d0;"></div>
+      <div id="act-grace" style="display:none;padding:8px 10px;border-radius:8px;background:rgba(250,204,21,0.10);border:1px solid rgba(250,204,21,0.5);color:#fde68a;"></div>
+      <button class="btn-clear" id="act-get-key" style="align-self:flex-start;padding:7px 14px;" onclick="pywebview.api.open_free_key_page()">🌐 Get a free key</button>
+      <div style="display:flex;gap:8px;">
+        <input type="text" id="act-key" spellcheck="false" autocomplete="off" placeholder="ACP-FREE-XXXX-XXXX-XXXX"
+               style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.5);background:#081728;color:#e2f1ff;font-family:Consolas,monospace;font-size:14px;letter-spacing:1px;text-transform:uppercase;"
+               onkeydown="if(event.key==='Enter') doActivate()">
+        <button class="btn-clear" id="act-btn" style="padding:7px 16px;background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.6);" onclick="doActivate()">✅ Activate</button>
+      </div>
+      <div id="act-msg" style="min-height:18px;font-size:13px;"></div>
+      <div id="act-privacy" style="font-size:11.5px;opacity:0.75;"></div>
+    </div>
+    <div class="modal-foot"><button class="btn-clear" id="act-close" onclick="closeActivationModal()">Close</button></div>
+  </div>
+</div>
+<div class="modal-overlay" id="modal" onclick="if(event.target===this) closeModal()">
+  <div class="modal-card">
+    <div class="modal-head" id="modal-title"></div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-foot"><button class="btn-clear" id="modal-close-btn" onclick="closeModal()">Close</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="bp-modal">
+  <div class="modal-card" style="width:600px;">
+    <div class="modal-head" id="bp-title">👁️ Book profile — recommended settings</div>
+    <div class="modal-body" style="white-space:normal;">
+      <div id="bp-book" style="color:#7dd3fc; font-weight:700; margin-bottom:6px;"></div>
+      <div id="bp-intro" style="margin-bottom:10px;"></div>
+      <div id="bp-facts" style="font-size:12.5px; color:#b6d4ee; margin-bottom:12px; line-height:1.7;"></div>
+      <div id="bp-recs" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <div id="bp-timer" style="margin-top:12px; font-size:12px; color:#f5c754;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="bp-keep" onclick="answerBookProfile(false)">Keep my settings</button>
+      <button class="btn-primary-sm" id="bp-apply" onclick="answerBookProfile(true)">✅ Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="settings-modal" onclick="if(event.target===this) closeSettingsModal()">
+  <div class="modal-card">
+    <div class="modal-head" id="settings-title">Settings</div>
+    <div class="modal-body-settings">
+      <label id="lbl-export-dir" style="font-size:13.5px; font-weight:600; color:#e0f0ff;"></label>
+      <div class="settings-btn-row">
+        <button class="btn-primary-sm" id="btn-browse-export" onclick="browseExportDir()">Browse...</button>
+        <button class="btn-clear" id="btn-clear-export" onclick="clearExportDir()">Clear</button>
+      </div>
+      <div class="settings-path-row">
+        <input type="text" class="path-input" id="export-dir-input" readonly>
+        <button class="btn-folder-icon" id="btn-open-export" onclick="openExportDir()">📁 Open</button>
+      </div>
+      <div class="hint" id="hint-export"></div>
+      <hr style="border:none; border-top:1px solid rgba(56,189,248,0.25); margin:4px 0;">
+      <div class="form-row" style="grid-template-columns: 1fr 195px;">
+        <label id="lbl-log-retention" for="log-retention-days"></label>
+        <select id="log-retention-days" onchange="saveLogRetention()">
+          <option id="opt-log-7" value="7"></option>
+          <option id="opt-log-14" value="14"></option>
+          <option id="opt-log-30" value="30"></option>
+          <option id="opt-log-0" value="0"></option>
+        </select>
+      </div>
+      <div class="settings-btn-row">
+        <button class="btn-clear" id="btn-clear-logs-now" onclick="clearLogFilesNow()"></button>
+      </div>
+      <hr style="border:none; border-top:1px solid rgba(56,189,248,0.25); margin:4px 0;">
+      <label class="check-row" style="color:#e0f0ff; font-size:13px;">
+        <input type="checkbox" id="translate-title" checked onchange="saveTranslateTitle()">
+        <span id="lbl-translate-title"></span>
+      </label>
+      <hr style="border:none; border-top:1px solid rgba(56,189,248,0.25); margin:4px 0;">
+      <div class="settings-btn-row" style="justify-content:space-between;">
+        <span id="lbl-settings-typo-info" style="font-size:12.5px; color:#9bc0e0;">🔤 Georgia · 11.5 pt / 15.0 pt</span>
+        <button type="button" class="btn-primary-sm" id="btn-settings-typo" onclick="closeSettingsModal(); openTypographyModal()">🔤 Font &amp; Chapter Style...</button>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn-clear" id="settings-close-btn" onclick="closeSettingsModal()">Close</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="engine-config-modal" onclick="if(event.target===this) closeEngineModal()">
+  <div class="modal-card engine-cfg-card">
+    <div class="modal-head" style="display:flex; justify-content:space-between; align-items:center;">
+      <span id="engine-cfg-title">⚙️ AI Engine Settings</span>
+      <button type="button" class="btn-mini" id="btn-cfg-show-all" onclick="openEngineModal('')">🎛️ All</button>
+    </div>
+    <div class="engine-cfg-body">
+      <div class="status-strip">
+        <div class="status-items" id="status-items-box"></div>
+        <button type="button" class="btn-mini" data-tip-key="check_status" onclick="checkEngineStatuses()">🔄</button>
+      </div>
+
+      <div class="role-legend-box" id="role-legend-box"></div>
+
+      <div id="cloud-hint" class="cloud-hint">
+        <span id="cloud-hint-text"></span>
+        <button type="button" id="btn-cloud-3p" onclick="setRecommendedCloudChunk()">Set 3 p.</button>
+      </div>
+
+      <!-- LOCAL + HYBRID: Silnik lokalny -->
+      <div class="cloud-slot-card" id="local-engine-box" data-cfg-slot="local">
+        <div class="cloud-slot-head">
+          <span id="lbl-local-card-title">🏠 1. Local Engine (#1 TOC, #2 Glossary, #3 Draft)</span>
+          <span class="status-pill"><span class="led" id="led-local-card"></span><span id="txt-local-card"></span></span>
+        </div>
+        <div class="form-row">
+          <label id="lbl-model">Model:</label>
+          <div class="model-input-wrap">
+            <input type="text" id="model-id" list="dl-local" onchange="checkEngineStatuses()">
+            <datalist id="dl-local"></datalist>
+            <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('local', '', 'model-id', 'api-url', 'api-key', 'dl-local', true, this)">🔄</button>
+            <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('local', 'model-id', 'api-url', 'api-key', true, this)">⚡</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label id="lbl-url">API URL:</label>
+          <input type="text" id="api-url" onchange="checkEngineStatuses()">
+        </div>
+        <div class="form-row">
+          <label id="lbl-key">API key:</label>
+          <input type="text" id="api-key">
+        </div>
+        <label class="check-row" id="row-local-parallel" style="font-size:11.5px; color:#38bdf8;">
+          <input type="checkbox" id="local-parallel-gpu">
+          <span id="lbl-local-parallel">⚡ Parallel GPU mode (strong GPUs only)</span>
+        </label>
+        <!-- v1.7.9w: szkic przez Google Translate w trybie Tylko lokalny (model lokalny robi korektę) -->
+        <label class="check-row" id="row-local-gt" style="font-size:11.5px; color:#38bdf8;">
+          <input type="checkbox" id="local-gt-draft" onchange="updateLocalGtPanel(); checkEngineStatuses()">
+          <span id="lbl-local-gt">🌐 Draft via Google Translate (offloads the local model)</span>
+        </label>
+        <div id="local-gt-body" style="display:none; flex-direction:column; gap:4px; padding-left:18px;">
+          <label class="check-row" id="row-local-gt-reserve" style="font-size:11.5px;">
+            <input type="checkbox" id="local-gt-reserve" onchange="updateLocalGtPanel()">
+            <span id="lbl-local-gt-reserve">Allow the Google Cloud Translation backup (your key) when free Google is blocked</span>
+          </label>
+          <div class="hint" id="hint-local-gt" style="margin:0;"></div>
+          <div id="local-gct-slot"></div>
+        </div>
+        <div class="hint" id="hint-api"></div>
+      </div>
+
+      <!-- LOCAL: #4 Korekta AI -->
+      <div class="cloud-slot-card" id="local-pr-card" data-cfg-slot="lpr" style="display:none;">
+        <div class="cloud-slot-head">
+          <span id="lbl-local-pr-title">🎓 #4 AI Proofreading (Language Teacher)</span>
+          <span class="status-pill" id="pill-lpr" style="display:none;"><span class="led" id="led-lpr"></span><span id="txt-lpr"></span></span>
+        </div>
+        <label class="check-row" style="font-size:12px;">
+          <input type="checkbox" id="local-pr-enabled" onchange="updateProofreadPanels()">
+          <span id="lbl-local-pr-chk">Enable #4 AI Proofreading (Language Teacher)</span>
+        </label>
+        <div id="local-pr-body" style="display:none; flex-direction:column; gap:5px;">
+          <div class="form-row">
+            <label id="lbl-local-pr-src">Engine:</label>
+            <select id="local-pr-source" onchange="updateProofreadPanels()">
+              <option value="same" id="opt-lpr-same">🏠 Same local model</option>
+              <option value="lan" id="opt-lpr-lan">🖥️ 2nd local/LAN server (Custom)</option>
+              <option value="cloud" id="opt-lpr-cloud">☁️ Cloud model (parallel)</option>
+            </select>
+          </div>
+          <div id="local-pr-custom-fields" style="display:none; flex-direction:column; gap:5px;">
+            <div class="form-row" id="row-lpr-preset">
+              <label id="lbl-lpr-preset">Preset:</label>
+              <select id="local-pr-preset" onchange="applyPreset('lpr', 'local-pr-preset', 'local-pr-model', 'local-pr-url', 'local-pr-key', 'dl-lpr')"></select>
+            </div>
+            <div class="form-row">
+              <label id="lbl-lpr-model">Model:</label>
+              <div class="model-input-wrap">
+                <input type="text" id="local-pr-model" list="dl-lpr" onchange="onModelChanged('local-pr-preset', 'local-pr-model')">
+                <datalist id="dl-lpr"></datalist>
+                <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('lpr', 'local-pr-preset', 'local-pr-model', 'local-pr-url', 'local-pr-key', 'dl-lpr', document.getElementById('local-pr-source').value === 'lan', this)">🔄</button>
+                <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('lpr', 'local-pr-model', 'local-pr-url', 'local-pr-key', document.getElementById('local-pr-source').value === 'lan', this)">⚡</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label id="lbl-lpr-url">API URL:</label>
+              <input type="text" id="local-pr-url" onchange="checkEngineStatuses()">
+            </div>
+            <div class="form-row">
+              <label id="lbl-lpr-key">API key:</label>
+              <input type="password" id="local-pr-key" onchange="onApiKeyChanged('local-pr-preset', 'local-pr-key')">
+            </div>
+          </div>
+          <div class="hint" id="hint-local-pr"></div>
+        </div>
+      </div>
+
+      <!-- HYBRID: Przydział ról #1/#2/#3 -->
+      <div class="cloud-slot-card" id="hybrid-tasks-card" data-cfg-slot="roles" style="display:none;">
+        <div class="cloud-slot-head">
+          <span id="lbl-hybrid-tasks-title">⚡ Task Assignment (Thread 1: #1/#2/#3)</span>
+          <span class="status-pill" id="pill-h-gt" style="display:none;"><span class="led" id="led-h-gt"></span><span id="txt-h-gt"></span></span>
+        </div>
+        <div class="form-row">
+          <label id="lbl-hybrid-analysis">#1/#2 TOC + Gloss.:</label>
+          <select id="hybrid-analysis-engine" onchange="onHybridRolesChanged()">
+            <option value="cloud" id="opt-ha-cloud">☁️ Cloud #1 → #2 (recommended)</option>
+            <option value="local" id="opt-ha-local">🏠 Local model (LM Studio)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label id="lbl-hybrid-draft">#3 Draft:</label>
+          <select id="hybrid-draft-engine" onchange="onHybridRolesChanged()">
+            <option value="google_translate" id="opt-hd-gt">🌐 Google Translate (fastest)</option>
+            <option value="local" id="opt-hd-local">🏠 Local model (LM Studio)</option>
+            <option value="cloud" id="opt-hd-cloud">☁️ Cloud #1 → #2 (failover)</option>
+          </select>
+        </div>
+        <!-- v1.7.9c: Google Cloud Translation (oficjalny klucz) — rezerwa przy blokadzie darmowego GT -->
+        <div id="gct-box" style="display:none; flex-direction:column; gap:5px; margin-top:6px; padding-top:6px; border-top:1px dashed rgba(255,255,255,0.15);">
+          <div style="font-size:12px; font-weight:600;" id="lbl-gct-title">☁️ Google Cloud Translation (API key) — backup</div>
+          <div class="form-row">
+            <label id="lbl-gct-key">API key:</label>
+            <div class="model-input-wrap">
+              <input type="password" id="gct-api-key" placeholder="AIza…" autocomplete="off" onchange="saveGctSettings(); refreshGctUsage(); _applyGctBackupStatus(); renderStatusStrip();">
+              <button type="button" class="btn-icon-sm" id="btn-gct-test" data-tip-key="test" onclick="testGcloudTranslate(this)">⚡</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label id="lbl-gct-limit">Monthly limit (chars):</label>
+            <input type="number" id="gct-month-limit" min="0" max="5000000" step="10000" value="480000" onchange="saveGctSettings(); refreshGctUsage()">
+          </div>
+          <div class="hint" id="gct-usage" style="margin:0;"></div>
+          <div class="hint" id="hint-gct" style="margin:0;"></div>
+        </div>
+      </div>
+
+      <!-- HYBRID: Korekta AI + Chmura #1 + Chmura #2 -->
+      <div id="hybrid-right-box" style="display:flex; flex-direction:column; gap:8px;">
+        <div class="cloud-slot-card" data-cfg-slot="hpr">
+          <div class="cloud-slot-head">
+            <span id="lbl-hybrid-pr-title">🎓 #4 AI Proofreading (Thread 2: Teacher)</span>
+            <span class="status-pill" id="pill-hpr" style="display:none;"><span class="led" id="led-hpr"></span><span id="txt-hpr"></span></span>
+          </div>
+          <label class="check-row" style="font-size:12px;">
+            <input type="checkbox" id="hybrid-pr-enabled" checked onchange="updateProofreadPanels()">
+            <span id="lbl-hybrid-pr-chk">Enable per-chunk proofreading (Language Teacher)</span>
+          </label>
+          <div id="hybrid-pr-body" style="display:flex; flex-direction:column; gap:5px;">
+            <div class="form-row">
+              <label id="lbl-hybrid-pr-src">Editor:</label>
+              <select id="hybrid-pr-source" onchange="updateProofreadPanels()">
+                <option value="cloud" id="opt-hpr-cloud">☁️ Cloud #1 → #2 (parallel)</option>
+                <option value="local" id="opt-hpr-local">🏠 Local model (LM Studio)</option>
+                <option value="both" id="opt-hpr-both">⚡ Local + Cloud parallel (2+ engines)</option>
+                <option value="custom" id="opt-hpr-custom">🖥️ Dedicated model (LAN / Cloud)</option>
+              </select>
+            </div>
+            <div id="hybrid-pr-custom-fields" style="display:none; flex-direction:column; gap:5px;">
+              <div class="form-row">
+                <label id="lbl-hpr-preset">Preset:</label>
+                <select id="hybrid-pr-preset" onchange="applyPreset('hpr', 'hybrid-pr-preset', 'hybrid-pr-model', 'hybrid-pr-url', 'hybrid-pr-key', 'dl-hpr')"></select>
+              </div>
+              <div class="form-row">
+                <label id="lbl-hpr-model">Model:</label>
+                <div class="model-input-wrap">
+                  <input type="text" id="hybrid-pr-model" list="dl-hpr" onchange="onModelChanged('hybrid-pr-preset', 'hybrid-pr-model')">
+                  <datalist id="dl-hpr"></datalist>
+                  <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('hpr', 'hybrid-pr-preset', 'hybrid-pr-model', 'hybrid-pr-url', 'hybrid-pr-key', 'dl-hpr', false, this)">🔄</button>
+                  <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('hpr', 'hybrid-pr-model', 'hybrid-pr-url', 'hybrid-pr-key', false, this)">⚡</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label id="lbl-hpr-url">API URL:</label>
+                <input type="text" id="hybrid-pr-url" onchange="checkEngineStatuses()">
+              </div>
+              <div class="form-row">
+                <label id="lbl-hpr-key">API key:</label>
+                <input type="password" id="hybrid-pr-key" onchange="onApiKeyChanged('hybrid-pr-preset', 'hybrid-pr-key')">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cloud-slot-card" data-cfg-slot="exp1">
+          <div class="cloud-slot-head">
+            <span id="lbl-hybrid-exp1-title">🧠 Cloud #1 (#1 TOC, #2 Glossary, #4 Teacher)</span>
+            <span class="status-pill"><span class="led" id="led-h-exp1"></span><span id="txt-h-exp1"></span></span>
+          </div>
+          <div class="form-row">
+            <label id="lbl-preset-h1">Preset:</label>
+            <select id="expert-preset" onchange="applyPreset('expert', 'expert-preset', 'expert-model-id', 'expert-api-url', 'expert-api-key', 'dl-exp1')"></select>
+          </div>
+          <div class="form-row">
+            <label id="lbl-expert-model">Model:</label>
+            <div class="model-input-wrap">
+              <input type="text" id="expert-model-id" list="dl-exp1" onchange="onModelChanged('expert-preset', 'expert-model-id')">
+              <datalist id="dl-exp1"></datalist>
+              <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('exp1', 'expert-preset', 'expert-model-id', 'expert-api-url', 'expert-api-key', 'dl-exp1', false, this)">🔄</button>
+              <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('exp1', 'expert-model-id', 'expert-api-url', 'expert-api-key', false, this)">⚡</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label id="lbl-expert-url">API URL:</label>
+            <input type="text" id="expert-api-url" onchange="checkEngineStatuses()">
+          </div>
+          <div class="form-row">
+            <label id="lbl-expert-key">API key:</label>
+            <input type="password" id="expert-api-key" onchange="onApiKeyChanged('expert-preset', 'expert-api-key')">
+          </div>
+        </div>
+
+        <div data-cfg-slot="exp2" style="display:flex; flex-direction:column; gap:6px;">
+          <label class="check-row" style="font-size:12px;">
+            <input type="checkbox" id="use-expert2" onchange="toggleExpert2UI()">
+            <span id="lbl-chk-exp2">➕ Cloud #2 — Backup / Failover</span>
+          </label>
+          <div class="cloud-slot-card" id="hybrid-exp2-card" style="display:none;">
+            <div class="cloud-slot-head">
+              <span id="lbl-hybrid-exp2-title">⚡ Cloud #2 (Failover for #1/#2/#4)</span>
+              <span class="status-pill"><span class="led" id="led-h-exp2"></span><span id="txt-h-exp2"></span></span>
+            </div>
+            <div class="form-row">
+              <label id="lbl-preset-h2">Preset:</label>
+              <select id="expert2-preset" onchange="applyPreset('expert2', 'expert2-preset', 'expert2-model-id', 'expert2-api-url', 'expert2-api-key', 'dl-exp2')"></select>
+            </div>
+            <div class="form-row">
+              <label id="lbl-exp2-model">Model:</label>
+              <div class="model-input-wrap">
+                <input type="text" id="expert2-model-id" list="dl-exp2" onchange="onModelChanged('expert2-preset', 'expert2-model-id')">
+                <datalist id="dl-exp2"></datalist>
+                <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('exp2', 'expert2-preset', 'expert2-model-id', 'expert2-api-url', 'expert2-api-key', 'dl-exp2', false, this)">🔄</button>
+                <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('exp2', 'expert2-model-id', 'expert2-api-url', 'expert2-api-key', false, this)">⚡</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label id="lbl-exp2-url">API URL:</label>
+              <input type="text" id="expert2-api-url" onchange="checkEngineStatuses()">
+            </div>
+            <div class="form-row">
+              <label id="lbl-exp2-key">API key:</label>
+              <input type="password" id="expert2-api-key" onchange="onApiKeyChanged('expert2-preset', 'expert2-api-key')">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CLOUD: 3 sloty kaskady + #4 Korekta -->
+      <div id="cloud-left-box" style="display:none; flex-direction:column; gap:8px;">
+        <div class="col-title" id="lbl-cloud-header">1. ☁️ #1 TOC + #2 Glossary + #3 Draft — Failover</div>
+        <div class="cloud-slot-card" data-cfg-slot="c1">
+          <div class="cloud-slot-head">
+            <span id="lbl-slot1-title">Engine 1 (#1/#2/#3 — primary)</span>
+            <span class="status-pill"><span class="led" id="led-c1"></span><span id="txt-c1"></span></span>
+          </div>
+          <div class="form-row"><label id="lbl-preset-c1">Preset:</label><select id="c1-preset" onchange="applyPreset('c1', 'c1-preset', 'c1-model', 'c1-url', 'c1-key', 'dl-c1')"></select></div>
+          <div class="form-row">
+            <label id="lbl-c1-model">Model:</label>
+            <div class="model-input-wrap">
+              <input type="text" id="c1-model" list="dl-c1" onchange="onModelChanged('c1-preset', 'c1-model')">
+              <datalist id="dl-c1"></datalist>
+              <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('c1', 'c1-preset', 'c1-model', 'c1-url', 'c1-key', 'dl-c1', false, this)">🔄</button>
+              <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('c1', 'c1-model', 'c1-url', 'c1-key', false, this)">⚡</button>
+            </div>
+          </div>
+          <div class="form-row"><label id="lbl-c1-url">API URL:</label><input type="text" id="c1-url" onchange="checkEngineStatuses()"></div>
+          <div class="form-row"><label id="lbl-c1-key">API key:</label><input type="password" id="c1-key" onchange="onApiKeyChanged('c1-preset', 'c1-key')"></div>
+        </div>
+
+        <div class="cloud-slot-card" data-cfg-slot="c2">
+          <div class="cloud-slot-head">
+            <span id="lbl-slot2-title">Engine 2 (failover / #4)</span>
+            <span class="status-pill"><span class="led" id="led-c2"></span><span id="txt-c2"></span></span>
+          </div>
+          <div class="form-row"><label id="lbl-preset-c2">Preset:</label><select id="c2-preset" onchange="applyPreset('c2', 'c2-preset', 'c2-model', 'c2-url', 'c2-key', 'dl-c2')"></select></div>
+          <div class="form-row">
+            <label id="lbl-c2-model">Model:</label>
+            <div class="model-input-wrap">
+              <input type="text" id="c2-model" list="dl-c2" onchange="onModelChanged('c2-preset', 'c2-model')">
+              <datalist id="dl-c2"></datalist>
+              <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('c2', 'c2-preset', 'c2-model', 'c2-url', 'c2-key', 'dl-c2', false, this)">🔄</button>
+              <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('c2', 'c2-model', 'c2-url', 'c2-key', false, this)">⚡</button>
+            </div>
+          </div>
+          <div class="form-row"><label id="lbl-c2-url">API URL:</label><input type="text" id="c2-url" onchange="checkEngineStatuses()"></div>
+          <div class="form-row"><label id="lbl-c2-key">API key:</label><input type="password" id="c2-key" onchange="onApiKeyChanged('c2-preset', 'c2-key')"></div>
+        </div>
+
+        <div class="cloud-slot-card" data-cfg-slot="c3">
+          <div class="cloud-slot-head">
+            <span id="lbl-slot3-title">Engine 3 (backup / GT)</span>
+            <span class="status-pill"><span class="led" id="led-c3"></span><span id="txt-c3"></span></span>
+          </div>
+          <div class="form-row"><label id="lbl-preset-c3">Preset:</label><select id="c3-preset" onchange="applyPreset('c3', 'c3-preset', 'c3-model', 'c3-url', 'c3-key', 'dl-c3')"></select></div>
+          <div class="form-row">
+            <label id="lbl-c3-model">Model:</label>
+            <div class="model-input-wrap">
+              <input type="text" id="c3-model" list="dl-c3" onchange="onModelChanged('c3-preset', 'c3-model')">
+              <datalist id="dl-c3"></datalist>
+              <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('c3', 'c3-preset', 'c3-model', 'c3-url', 'c3-key', 'dl-c3', false, this)">🔄</button>
+              <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('c3', 'c3-model', 'c3-url', 'c3-key', false, this)">⚡</button>
+            </div>
+          </div>
+          <div class="form-row"><label id="lbl-c3-url">API URL:</label><input type="text" id="c3-url" onchange="checkEngineStatuses()"></div>
+          <div class="form-row"><label id="lbl-c3-key">API key:</label><input type="password" id="c3-key" onchange="onApiKeyChanged('c3-preset', 'c3-key')"></div>
+        </div>
+      </div>
+
+      <div id="cloud-right-box" data-cfg-slot="cpr" style="display:none; flex-direction:column; gap:6px;">
+        <div class="col-title" id="lbl-cloud-pr-col">2. 🎓 #4 AI Proofreading (Thread 2: Teacher)</div>
+        <div class="cloud-slot-card">
+          <div class="cloud-slot-head">
+            <span id="lbl-cloud-pr-title">🎓 #4 Language Teacher (parallel)</span>
+            <span class="status-pill" id="pill-cpr" style="display:none;"><span class="led" id="led-cpr"></span><span id="txt-cpr"></span></span>
+          </div>
+          <label class="check-row" style="font-size:12px;">
+            <input type="checkbox" id="cloud-pr-enabled" checked onchange="updateProofreadPanels()">
+            <span id="lbl-cloud-pr-chk">Enable #4 AI Proofreading after each chunk</span>
+          </label>
+          <div id="cloud-pr-body" style="display:flex; flex-direction:column; gap:5px;">
+            <div class="form-row">
+              <label id="lbl-cloud-pr-src">Editor:</label>
+              <select id="cloud-pr-source" onchange="updateProofreadPanels()">
+                <option value="cascade" id="opt-cpr-cascade">☁️ Left cascade (Slot #1 → #2)</option>
+                <option value="slot2" id="opt-cpr-slot2">⚡ Prefer Slot #2 → #1 (split RPM)</option>
+                <option value="custom" id="opt-cpr-custom">🌟 Dedicated Teacher model</option>
+              </select>
+            </div>
+            <div id="cloud-pr-custom-fields" style="display:none; flex-direction:column; gap:5px;">
+              <div class="form-row"><label id="lbl-cpr-preset">Preset:</label><select id="cloud-pr-preset" onchange="applyPreset('cpr', 'cloud-pr-preset', 'cloud-pr-model', 'cloud-pr-url', 'cloud-pr-key', 'dl-cpr')"></select></div>
+              <div class="form-row">
+                <label id="lbl-cpr-model">Model:</label>
+                <div class="model-input-wrap">
+                  <input type="text" id="cloud-pr-model" list="dl-cpr" onchange="onModelChanged('cloud-pr-preset', 'cloud-pr-model')">
+                  <datalist id="dl-cpr"></datalist>
+                  <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsFor('cpr', 'cloud-pr-preset', 'cloud-pr-model', 'cloud-pr-url', 'cloud-pr-key', 'dl-cpr', false, this)">🔄</button>
+                  <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineFor('cpr', 'cloud-pr-model', 'cloud-pr-url', 'cloud-pr-key', false, this)">⚡</button>
+                </div>
+              </div>
+              <div class="form-row"><label id="lbl-cpr-url">API URL:</label><input type="text" id="cloud-pr-url" onchange="checkEngineStatuses()"></div>
+              <div class="form-row"><label id="lbl-cpr-key">API key:</label><input type="password" id="cloud-pr-key" onchange="onApiKeyChanged('cloud-pr-preset', 'cloud-pr-key')"></div>
+            </div>
+            <div class="hint" id="hint-cloud-pr"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-primary-sm" id="engine-cfg-close-btn" onclick="closeEngineModal()">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="pr-engine-modal" onclick="if(event.target===this) closePrEngineModal()">
+  <div class="modal-card engine-cfg-card">
+    <div class="modal-head" style="display:flex; justify-content:space-between; align-items:center;">
+      <span id="pr-modal-title">🎓 Engine Configuration</span>
+      <span class="status-pill"><span class="led" id="pr-modal-led"></span><span id="pr-modal-status"></span></span>
+    </div>
+    <div class="engine-cfg-body">
+      <div class="cloud-slot-card">
+        <div class="form-row">
+          <label id="lbl-pr-m-preset">Preset:</label>
+          <select id="pr-m-preset" onchange="onPrModalPresetChange()"></select>
+        </div>
+        <div class="form-row">
+          <label id="lbl-pr-m-model">Model:</label>
+          <div class="model-input-wrap">
+            <input type="text" id="pr-m-model" list="dl-pr-modal" onchange="onPrModalModelChange()">
+            <datalist id="dl-pr-modal"></datalist>
+            <button type="button" class="btn-icon-sm" data-tip-key="fetch" onclick="fetchModelsForPrModal(this)">🔄</button>
+            <button type="button" class="btn-icon-sm" data-tip-key="test" onclick="testEngineForPrModal(this)">⚡</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label id="lbl-pr-m-url">API URL:</label>
+          <input type="text" id="pr-m-url" onchange="onPrModalUrlChange()">
+        </div>
+        <div class="form-row">
+          <label id="lbl-pr-m-key">API key:</label>
+          <input type="password" id="pr-m-key" onchange="onPrModalKeyChange()">
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button type="button" class="btn-rm-engine-lg" id="btn-pr-m-remove" onclick="removePrEngineFromModal()">🗑 Remove</button>
+      <button type="button" class="btn-primary-sm" id="btn-pr-m-ok" onclick="closePrEngineModal()">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="typo-modal" onclick="if(event.target===this) closeTypographyModal()">
+  <div class="modal-card" style="width:540px;">
+    <div class="modal-head" id="typo-modal-title">🔤 Font &amp; Chapter Style (PDF / EPUB)</div>
+    <div class="modal-body-settings">
+      <div class="form-row" style="grid-template-columns: 155px 1fr;">
+        <label id="lbl-typo-family" for="book-font-family">Font family:</label>
+        <select id="book-font-family" onchange="updateTypographyPreview(true)">
+          <option value="georgia" id="opt-font-georgia">Georgia (default — serif)</option>
+          <option value="times" id="opt-font-times">Times New Roman (classic serif)</option>
+          <option value="palatino" id="opt-font-palatino">Palatino / Book Antiqua (literary)</option>
+          <option value="cambria" id="opt-font-cambria">Cambria (modern serif)</option>
+          <option value="segoe" id="opt-font-segoe">Segoe UI (clean sans-serif)</option>
+          <option value="arial" id="opt-font-arial">Arial / Helvetica (sans-serif)</option>
+          <option value="verdana" id="opt-font-verdana">Verdana (high readability)</option>
+        </select>
+      </div>
+      <div class="form-row" style="grid-template-columns: 155px 1fr;">
+        <label id="lbl-typo-body-size" for="book-font-size">Body text size:</label>
+        <div class="hud-slider-wrap">
+          <div class="hud-range-track">
+            <input type="range" id="book-font-size" min="9.5" max="18.0" step="0.5" value="11.5" oninput="updateTypographyPreview(false)" onchange="updateTypographyPreview(true)">
+          </div>
+          <span class="hud-badge-val" id="book-font-size-val">11.5 pt</span>
+        </div>
+      </div>
+      <div class="form-row" style="grid-template-columns: 155px 1fr;">
+        <label id="lbl-typo-head-size" for="book-heading-size">Chapter heading size:</label>
+        <div class="hud-slider-wrap">
+          <div class="hud-range-track">
+            <input type="range" id="book-heading-size" min="12.0" max="24.0" step="0.5" value="15.0" oninput="updateTypographyPreview(false)" onchange="updateTypographyPreview(true)">
+          </div>
+          <span class="hud-badge-val" id="book-heading-size-val">15.0 pt</span>
+        </div>
+      </div>
+      <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap; padding-top:2px;">
+        <label class="check-row" style="color:#e0f0ff; font-size:12.5px;">
+          <input type="checkbox" id="book-heading-bold" checked onchange="updateTypographyPreview(true)">
+          <span id="lbl-typo-bold">Bold chapter titles</span>
+        </label>
+        <label class="check-row" style="color:#e0f0ff; font-size:12.5px;">
+          <input type="checkbox" id="book-heading-underline" onchange="updateTypographyPreview(true)">
+          <span id="lbl-typo-underline">Underline chapter titles</span>
+        </label>
+      </div>
+      <div class="typo-preview-box" id="typo-preview-box">
+        <div class="typo-preview-h" id="typo-preview-h">4. ROZDZIAŁ 1 — Wprowadzenie</div>
+        <p class="typo-preview-p" id="typo-preview-p">Tak będzie wyglądał zwykły akapit tekstu w wynikowych plikach PDF oraz EPUB 3. Możesz dostosować czcionkę, jej rozmiar oraz wyróżnienie nagłówków rozdziałów.</p>
+      </div>
+      <div class="hint" id="hint-typo-apply">💡 Działa w Pierwszym tłumaczeniu, Korekcie AI oraz Szybkiej przebudowie (Naprawa bez AI).</div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button type="button" class="btn-clear" id="btn-typo-reset" onclick="resetTypographyDefaults()">↺ Default</button>
+      <button type="button" class="btn-primary-sm" id="btn-typo-ok" onclick="closeTypographyModal()">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="queue-modal" onclick="if(event.target===this) closeQueueModal()">
+  <div class="modal-card" style="width:650px; max-width:94vw;">
+    <div class="modal-head" id="queue-modal-title">📚 Queue &amp; Target Languages</div>
+    <div class="modal-body-settings" style="gap:10px;">
+      <div class="hint" id="queue-modal-hint" style="margin:0;">Set an individual target language for each book in the queue. You can also drag &amp; drop new PDF/EPUB files (or folders) while translation is running.</div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button type="button" class="btn-primary-sm" id="btn-q-add" onclick="addFilesToQueue()">➕ Add file(s)</button>
+        <button type="button" class="btn-clear" id="btn-q-apply-global" onclick="applyGlobalLangToQueue()">🌐 Apply main language to pending</button>
+        <span id="queue-modal-count" style="margin-left:auto; font-size:12px; color:#9bc0e0; font-weight:600;"></span>
+      </div>
+      <div class="queue-list" id="queue-modal-list"></div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button type="button" class="btn-clear" id="btn-q-clear-pending" onclick="clearPendingQueue()">🗑 Clear pending</button>
+      <button type="button" class="btn-primary-sm" onclick="closeQueueModal()">OK</button>
+    </div>
+  </div>
+</div>
+
+<div id="hud-tooltip"><div class="tt-title"></div><div class="tt-body"></div><div class="tt-arrow"></div></div>
+
+<script>/*__ACX_INLINE_JS__*/</script>
+</body>
+</html>
