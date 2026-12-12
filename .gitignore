@@ -35,6 +35,8 @@ desktop.ini
 
 # Testy i robocze
 TEST/
+.pytest_cache/
+.pytest_tmp/
 
 patch*.py
 glossary/private/

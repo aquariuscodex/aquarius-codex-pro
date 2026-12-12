@@ -24,7 +24,8 @@ A. FIRST TRANSLATION OF A BOOK
    • Target language and Pages / chunk (default 5; free cloud plans: 2–3).
    • Pills: From p. 1 (document without a cover), TOC No. (chapter numbers
      taken from the original), Science (formulas), No Think (faster for Gemma/Qwen),
-     Dyn. Glossary, AI Captions.
+     Dyn. Glossary, AI Captions, Vision Audit (looks at ~20 pages before the start
+     and suggests settings in a “Book profile” window).
    • Glossary tab: 🔍 Detect terms or load a ready glossary.
      Column 3 (✍️ Human Edit) always takes priority.
    • Settings ⚙️ → export folder (e.g. Google Drive) — finished files are copied there.

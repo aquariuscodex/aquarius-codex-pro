@@ -151,6 +151,15 @@ def _az_sent_similar(a: str, b: str) -> bool:
     nb = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _AZ_ZW_RE.sub("", b).lower())).strip()
     if len(na) < 30 or len(nb) < 30 or not (0.6 <= len(na) / len(nb) <= 1.65):
         return False
+    # kolejne wiersze obliczeń / ćwiczeń (inne liczby) i wiersze wzorów to nie duble
+    if sorted(re.findall(r"\d+", na)) != sorted(re.findall(r"\d+", nb)):
+        return False
+    for t in (na, nb):
+        if len(re.findall(r"[^\W\d_]{3,}", t)) < 5:
+            return False
+        compact = t.replace(" ", "")
+        if not compact or sum(ch.isalpha() for ch in compact) / len(compact) < 0.6:
+            return False
     return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.72
 
 
@@ -2391,7 +2400,12 @@ def audit_final_book_files(
                 drop_pp = tot_pct - fin_pct
                 res["final_pct"] = round(fin_pct, 1)
                 res["volume_drop_pp"] = round(drop_pp, 1)
-                if fin_pct < 78.0 or drop_pp > 8.0:
+                # v1.8.1: chiński/japoński/koreański ma 2–3× mniej znaków niż oryginał — dla nich liczy się tylko
+                # spadek względem paczek, nie próg 78% (fałszywy „krytyczny” przy Calculus ZH: paczki 41%, plik 54%)
+                _ns = re.sub(r"\s+", "", fin_plain)
+                _cjk_share = (len(_SCRIPT_CHAR_RES["cjk"].findall(_ns)) / len(_ns)) if _ns else 0.0
+                _abs_low = fin_pct < 78.0 and _cjk_share < 0.2
+                if _abs_low or drop_pp > 8.0:
                     _add_snippet(
                         issues, "critical", "final_volume",
                         f"Finalny HTML stracił tekst: {fin_pct:.1f}% oryginału (spadek o {drop_pp:.1f} p.p. względem paczek)",

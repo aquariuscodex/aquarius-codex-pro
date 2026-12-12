@@ -44,8 +44,45 @@ import warnings
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject
 import logging
 logging.getLogger("pypdf").setLevel(logging.ERROR)
+
+_PDF_SLICE_STRIP_KEYS = ("/Annots", "/StructParents", "/B", "/Beads")
+
+
+def _compress_pdf_writer_objects(writer: PdfWriter) -> None:
+    """Deduplicates identical objects safely across pypdf 4.x–7.x (keeps ICC color profiles intact)."""
+    if not hasattr(writer, "compress_identical_objects"):
+        return
+    try:
+        writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=False)
+    except TypeError:
+        try:
+            writer.compress_identical_objects(remove_identicals=True, remove_orphans=False)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def write_clean_pdf_slice(reader: PdfReader, page_indices: list[int], out_path: str) -> None:
+    """Writes selected PDF pages without cross-book link/structure graphs that bloat chunks to 60–100 MB."""
+    writer = PdfWriter()
+    for idx in page_indices:
+        pg = reader.pages[idx]
+        saved = {}
+        for key in _PDF_SLICE_STRIP_KEYS:
+            if key in pg:
+                saved[key] = pg.pop(key)
+        try:
+            writer.add_page(pg)
+        finally:
+            for key, val in saved.items():
+                pg[NameObject(key)] = val
+    _compress_pdf_writer_objects(writer)
+    with open(out_path, "wb") as f_out:
+        writer.write(f_out)
 
 try:
     import pypdfium2 as pdfium
@@ -117,6 +154,14 @@ elif RUN_PROFILE == "premium":
     QUALITY_GATE_MAX_PASSES = max(QUALITY_GATE_MAX_PASSES, 2)
 # v1.7.9w: Tylko lokalny + szkic przez Google Translate (model lokalny robi korektę)
 LOCAL_GT_DRAFT = os.environ.get("AQUARIUS_LOCAL_GT_DRAFT", "0").strip() == "1"
+# v1.8.1: „Vision 0.5” — szybki wzrokowy audyt książki przed tłumaczeniem (ok. 20 stron, kilka wywołań Vision);
+# dobiera ustawienia do rodzaju książki. Wyłączenie: AQUARIUS_VISION_AUDIT=0
+VISION_AUDIT = os.environ.get("AQUARIUS_VISION_AUDIT", "1").strip() != "0"
+BOOK_KIND = "unknown"  # ustawia audyt: fiction | nonfiction | scientific | manual | unknown
+CAREFUL_FILTERS = False  # v1.8.1: ostrożne filtry składu (książki naukowe / instrukcje) — z audytu Vision
+# GUI pokazuje okno „Profil książki” i odsyła wybór plikiem; bez GUI zalecenia stosowane od razu
+VISION_AUDIT_CONFIRM = os.environ.get("AQUARIUS_VISION_AUDIT_CONFIRM", "0").strip() == "1"
+VISION_AUDIT_CONFIRM_TIMEOUT = 120
 
 FONT_FAMILIES = {
     "georgia": ("'Georgia', serif", "'Segoe UI', Arial, sans-serif"),
@@ -1468,16 +1513,46 @@ class TeeLogger:
         self.log_file = open(log_path, "a", encoding="utf-8", buffering=1)
         self._lock = threading.Lock()
         self._tls = threading.local()
+        # v1.8.1: okno programu dostaje log przez kolejkę — gdy nie odbiera (uśpione/zamknięte okno),
+        # tłumaczenie i plik logu idą dalej zamiast stanąć na zapisie do potoku
+        self._term_q: queue.Queue = queue.Queue()
+        self._term_dead = False
+        self._term_thread = threading.Thread(target=self._term_writer, daemon=True)
+        self._term_thread.start()
+        try:
+            import atexit
+            atexit.register(self._drain_quick)
+        except Exception:
+            pass
+
+    def _drain_quick(self):
+        _t_end = time.time() + 3
+        while self._term_q.unfinished_tasks and time.time() < _t_end and not self._term_dead:
+            time.sleep(0.05)
+
+    def _term_writer(self):
+        while True:
+            item = self._term_q.get()
+            if item is None:
+                self._term_q.task_done()
+                break
+            if not self._term_dead:
+                try:
+                    self.terminal.write(item)
+                    self.terminal.flush()
+                except Exception:
+                    self._term_dead = True  # okno programu zamknięte — dalej tylko plik logu
+            self._term_q.task_done()
 
     def _emit_locked(self, text: str):
         if not text:
             return
         if _UI_LOG_LANG != "pl":
             text = _localize_live_log_text(text, _UI_LOG_LANG)
-        self.terminal.write(text)
         if not self.log_file.closed:
             self.log_file.write(text)
             self.log_file.flush()
+        self._term_q.put(text)
 
     def write(self, message):
         if not message:
@@ -1498,12 +1573,15 @@ class TeeLogger:
             with self._lock:
                 self._emit_locked(rem)
         with self._lock:
-            self.terminal.flush()
             if not self.log_file.closed:
                 self.log_file.flush()
 
     def close(self):
         self.flush()
+        # poczekaj chwilę, aż okno programu odbierze resztę logu (bez blokowania na zawsze)
+        _t_end = time.time() + 5
+        while self._term_q.unfinished_tasks and time.time() < _t_end and not self._term_dead:
+            time.sleep(0.05)
         with self._lock:
             try:
                 if not self.log_file.closed:
@@ -3014,7 +3092,7 @@ def translate_text_google_free(text: str, target_lang: str) -> str:
     merged = "\n\n".join(translated_batches)
     merged = _restore_latex_tokens(merged, math_tokens)
     for tok, orig_tag in img_tokens.items():
-        merged = re.sub(re.escape(tok), orig_tag, merged, flags=re.IGNORECASE)
+        merged = re.sub(re.escape(tok), lambda _, v=orig_tag: v, merged, flags=re.IGNORECASE)
     return merged.strip()
 
 
@@ -5264,6 +5342,92 @@ def _docling_prefetch_pending(chunk_pdf_path: str) -> bool:
         return os.path.abspath(chunk_pdf_path) in _DOCLING_PREFETCH
 
 
+def _docling_pics_cache_path(chunk_pdf_path: str) -> str:
+    """v1.8.1: plik z mapą obrazków Doclinga obok cache Markdownu (osobny dla trybu naukowego)."""
+    return chunk_pdf_path + (".docling_sci_pics.json" if SCIENTIFIC_MODE else ".docling_pics.json")
+
+
+def load_docling_pics(chunk_pdf_path: str) -> list[dict] | None:
+    """v1.8.1: lista obrazków Doclinga w kolejności „<!-- image -->” w Markdownie: {'page': nr strony paczki, 'bbox': [l,t,r,b]}."""
+    if not chunk_pdf_path:
+        return None
+    pth = _docling_pics_cache_path(chunk_pdf_path)
+    if not os.path.exists(pth):
+        return None
+    try:
+        with open(pth, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list) and all(isinstance(d, dict) for d in data):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def _img_page_from_name(fname: str) -> int:
+    m = re.search(r"strona_(\d+)", fname or "")
+    return int(m.group(1)) if m else 0
+
+
+def _assign_images_to_slots_by_page(
+    slot_pages: list[int],
+    slot_aspects: list[float | None],
+    images: list[str],
+    images_dir: str,
+) -> tuple[list[str | None], list[str]]:
+    """v1.8.1: przypisuje grafiki do slotów TEJ SAMEJ strony (najbliższe proporcje, potem kolejność).
+    Zwraca (plik albo None dla każdego slotu, grafiki bez slotu)."""
+    import itertools, math
+    from collections import defaultdict
+
+    def _aspect(fname: str) -> float | None:
+        try:
+            from PIL import Image
+            with Image.open(os.path.join(images_dir, fname)) as im:
+                w, h = im.size
+            return (w / h) if w > 0 and h > 0 else None
+        except Exception:
+            return None
+
+    by_page_imgs: dict[int, list[str]] = defaultdict(list)
+    for f in images:
+        by_page_imgs[_img_page_from_name(f)].append(f)
+    by_page_slots: dict[int, list[int]] = defaultdict(list)
+    for i, pg in enumerate(slot_pages):
+        by_page_slots[pg].append(i)
+
+    result: list[str | None] = [None] * len(slot_pages)
+    used: set[str] = set()
+    for pg, s_idx in by_page_slots.items():
+        imgs = by_page_imgs.get(pg, [])
+        if not imgs or pg <= 0:
+            continue
+        i_asp = [_aspect(f) for f in imgs]
+
+        def _cost(si: int, ii: int, rank_s: int) -> float:
+            a, b = slot_aspects[si], i_asp[ii]
+            c = abs(math.log(a / b)) if (a and b and a > 0 and b > 0) else 0.5
+            return c + 0.08 * abs(rank_s - ii)
+
+        k = min(len(s_idx), len(imgs))
+        best = None
+        if len(s_idx) <= 7 and len(imgs) <= 7:
+            # wybór k slotów i k grafik (gdy slotów jest więcej — nadmiarowe sloty zostają puste)
+            for s_sel in itertools.combinations(range(len(s_idx)), k):
+                for perm in itertools.permutations(range(len(imgs)), k):
+                    tot = sum(_cost(s_idx[s_sel[j]], perm[j], s_sel[j]) for j in range(k))
+                    if best is None or tot < best[0]:
+                        best = (tot, s_sel, perm)
+            pairs = [(s_idx[best[1][j]], imgs[best[2][j]]) for j in range(k)]
+        else:
+            pairs = list(zip(s_idx, imgs))  # dużo grafik na stronie: zwykła kolejność w obrębie strony
+        for si, f in pairs:
+            result[si] = f
+            used.add(f)
+    leftovers = [f for f in images if f not in used]
+    return result, leftovers
+
+
 def extract_pdf_markdown_docling(
     chunk_pdf_path: str,
     doctranslate_exe: str,
@@ -5318,18 +5482,53 @@ def extract_pdf_markdown_docling(
                 "except Exception:\n"
                 "    conv = DocumentConverter()\n"
                 "res = conv.convert(sys.argv[1])\n"
-                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())"
+                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())\n"
+                "try:\n"
+                "    import json as _j\n"
+                "    from docling_core.types.doc import PictureItem as _PI\n"
+                "    _pics = []\n"
+                "    for _it, _lv in res.document.iterate_items():\n"
+                "        if isinstance(_it, _PI):\n"
+                "            _pv = _it.prov[0] if getattr(_it, 'prov', None) else None\n"
+                "            _bb = _pv.bbox if _pv is not None else None\n"
+                "            _pics.append({'page': int(_pv.page_no) if _pv is not None else 0, "
+                "'bbox': [float(_bb.l), float(_bb.t), float(_bb.r), float(_bb.b)] if _bb is not None else None})\n"
+                "    open(sys.argv[3], 'w', encoding='utf-8').write(_j.dumps(_pics))\n"
+                "except Exception:\n"
+                "    pass\n"
             )
         else:
             code = (
-                "import sys; from docling.document_converter import DocumentConverter; "
-                "res = DocumentConverter().convert(sys.argv[1]); "
-                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())"
+                "import sys; from docling.document_converter import DocumentConverter\n"
+                "res = DocumentConverter().convert(sys.argv[1])\n"
+                "open(sys.argv[2], 'w', encoding='utf-8').write(res.document.export_to_markdown())\n"
+                "try:\n"
+                "    import json as _j\n"
+                "    from docling_core.types.doc import PictureItem as _PI\n"
+                "    _pics = []\n"
+                "    for _it, _lv in res.document.iterate_items():\n"
+                "        if isinstance(_it, _PI):\n"
+                "            _pv = _it.prov[0] if getattr(_it, 'prov', None) else None\n"
+                "            _bb = _pv.bbox if _pv is not None else None\n"
+                "            _pics.append({'page': int(_pv.page_no) if _pv is not None else 0, "
+                "'bbox': [float(_bb.l), float(_bb.t), float(_bb.r), float(_bb.b)] if _bb is not None else None})\n"
+                "    open(sys.argv[3], 'w', encoding='utf-8').write(_j.dumps(_pics))\n"
+                "except Exception:\n"
+                "    pass\n"
             )
         creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        # v1.8.1: mapa obrazków Doclinga (strona + ramka każdego „<!-- image -->”) — grafiki trafiają do slotów swojej strony
+        pics_cache = _docling_pics_cache_path(chunk_pdf_path)
+        pics_tmp = chunk_pdf_path + ".docling_pics_tmp.json"
+        for _old in (pics_cache, pics_tmp):
+            if os.path.exists(_old):
+                try:
+                    os.remove(_old)
+                except OSError:
+                    pass
         try:
             subprocess.run(
-                [py_exe, "-c", code, chunk_pdf_path, out_md],
+                [py_exe, "-c", code, chunk_pdf_path, out_md, pics_tmp],
                 check=True,
                 # v1.7.9c: ze wzorami max 4 min (Calculus: >10 min na KAŻDĄ paczkę), bez wzorów 5 min
                 timeout=(240 if (SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]) else 300),
@@ -5346,6 +5545,11 @@ def extract_pdf_markdown_docling(
                             fc.write(md_out)
                     except Exception:
                         pass
+                    if os.path.exists(pics_tmp):
+                        try:
+                            os.replace(pics_tmp, pics_cache)
+                        except OSError:
+                            pass
             with _DOCLING_LOCK:
                 _DOCLING_STATE["timeouts"] = 0
         except subprocess.TimeoutExpired:
@@ -5370,11 +5574,12 @@ def extract_pdf_markdown_docling(
             if not _prefetch:
                 print(f"  [!] Docling (Markdown) nie powiódł się ({str(e)[:160]}) — wracam do pypdf.")
         finally:
-            if os.path.exists(out_md):
-                try:
-                    os.remove(out_md)
-                except Exception:
-                    pass
+            for _tmp in (out_md, pics_tmp):
+                if os.path.exists(_tmp):
+                    try:
+                        os.remove(_tmp)
+                    except Exception:
+                        pass
 
     # v1.7.9zs: indeksy górne/dolne także w Markdownie Doclinga (chemia „H2O”, „Sm3+”, „1s22s22p6”)
     if md_out and FIX_SCRIPTS and not _prefetch:
@@ -5481,12 +5686,37 @@ def translate_chunk_fallback_llm(
             if _pp_len >= 800 and (
                 _dl_len < 0.55 * _pp_len or _n_formula >= 2
             ):
-                if _FORMULA_VISION_CHAIN:
+                _v_key = (os.path.abspath(pdf_path), start_page_1based, end_page_1based, target_lang_name)
+                if _v_key in _VISION_MD_CACHE:
+                    # v1.8.1: ten sam odczyt obrazem już był (zmiana silnika tekstowego nie zmienia wyniku Vision)
+                    _vision_md = _VISION_MD_CACHE[_v_key]
+                    if _vision_md:
+                        print("  ⚡ Vision: używam odczytu obrazem z poprzedniej próby (bez ponownego wywołania).", flush=True)
+                elif _FORMULA_VISION_CHAIN:
                     _v_names = " → ".join(e["model_id"] for e in _FORMULA_VISION_CHAIN[:2])
                     print(f"  👁️ Docling zgubił wzory ({_dl_len / _pp_len:.0%} tekstu PDF, nieodczytanych: {_n_formula}) — "
                           f"czytam strony obrazem przez model Vision [{_v_names}] (wzory w LaTeX)...", flush=True)
                     _vision_md = vision_translate_pdf_pages(
                         pdf_path, start_page_1based, end_page_1based, target_lang_name, skip_pages=skip_pages)
+                    # v1.8.1: ta sama miara co kontrola „zapętlonego szkicu” — Vision nie może dać szkicu, który i tak
+                    # zostanie odrzucony (K7: 4 silniki × ten sam odczyt 23,7 tys. zn. przy 5,6 tys. zn. źródła)
+                    if _vision_md:
+                        _v_len = len(re.sub(r"\s+", " ", re.sub(r"[#*_>`]", " ", _vision_md)).strip())
+                        _v_thr = get_length_thresholds(_pp_text, target_lang, _pp_len)["sse_mult"]
+                        if _v_len > 0.9 * _v_thr * _pp_len:
+                            print(f"  ✗ Vision: {_v_len} zn. przy {_pp_len} zn. tekstu PDF (×{_v_len / max(1, _pp_len):.1f}) — "
+                                  f"odczyt obrazem odrzucony (pętla modelu), tłumaczę tekst PDF.", flush=True)
+                            try:
+                                _diag = os.path.splitext(chunk_pdf_path or pdf_path)[0] + "_vision_odrzucony.txt"
+                                with open(_diag, "w", encoding="utf-8") as _fd:
+                                    _fd.write(_vision_md)
+                                print(f"     (odrzucony odczyt zapisany do diagnostyki: {os.path.basename(_diag)})", flush=True)
+                            except Exception:
+                                pass
+                            _vision_md = ""
+                    _VISION_MD_CACHE[_v_key] = _vision_md
+                    if len(_VISION_MD_CACHE) > 16:
+                        _VISION_MD_CACHE.pop(next(iter(_VISION_MD_CACHE)))
                     if _vision_md:
                         print(f"  ✓ Vision: przepisano i przetłumaczono {end_page_1based - start_page_1based + 1} str. ze wzorami.", flush=True)
                 if not _vision_md:
@@ -5523,8 +5753,11 @@ def translate_chunk_fallback_llm(
         try:
             # Ochrona znaczników obrazów Doclinga przed translatorem
             protected_md = re.sub(r"<!--\s*image\s*-->", "[[IMG:DOCLING_SLOT]]", raw_text, flags=re.IGNORECASE)
+            # v1.8.1: znacznik zgubionego wzoru też chroniony (Google tłumaczył go na „formuła-nie-dekodowana”)
+            protected_md = re.sub(r"<!--\s*formula-not-decoded\s*-->", "[[FX:LOST]]", protected_md, flags=re.IGNORECASE)
             translated_text = translate_text_google_free(protected_md, target_lang)
             translated_text = translated_text.replace("[[IMG:DOCLING_SLOT]]", "\n\n<!-- image -->\n\n")
+            translated_text = re.sub(r"\[\[\s*FX\s*:\s*LOST\s*\]\]", " <!-- formula-not-decoded --> ", translated_text)
         except Exception as e:
             # v1.7.9b: bez długiego adresu zapytania (z całym tekstem) w logu
             err_short = re.sub(r"\s*\|?\s*https?://\S+", "", str(e)).strip()[:200] or "błąd połączenia"
@@ -5681,6 +5914,384 @@ def translate_chunk_fallback_llm(
 _FORMULA_VISION_CHAIN: list[dict] = []
 
 
+_AUDIT_PROFILE_VERSION = 1
+_AUDIT_KINDS = ("fiction", "nonfiction", "scientific", "manual")
+_AUDIT_PAGE_TYPES = ("cover", "title", "imprint", "toc", "body", "index", "notes", "bibliography", "blank", "other")
+
+
+def _audit_sample_pages(total: int) -> list[int]:
+    """1-bazowe strony do audytu: początek (okładka, stopka, spis), równo rozłożony środek, koniec."""
+    if total <= 0:
+        return []
+    pages = list(range(1, min(8, total) + 1))
+    body_from, body_to = 9, max(9, total - 3)
+    if body_to > body_from:
+        k = 10
+        for i in range(k):
+            pages.append(body_from + round(i * (body_to - body_from) / max(1, k - 1)))
+    pages += list(range(max(1, total - 2), total + 1))
+    return sorted({pg for pg in pages if 1 <= pg <= total})
+
+
+def _audit_render_pages(pdf_path: str, pages: list[int], max_side: int = 900) -> dict[int, tuple[str, int]]:
+    """Strona → (obraz JPEG data-URI, długość tekstu warstwy PDF)."""
+    import io
+    out: dict[int, tuple[str, int]] = {}
+    try:
+        doc = pdfium.PdfDocument(pdf_path)
+    except Exception:
+        return out
+    try:
+        for pg in pages:
+            try:
+                page = doc[pg - 1]
+                pil = page.render(scale=1.3).to_pil().convert("RGB")
+                pil.thumbnail((max_side, max_side))
+                buf = io.BytesIO()
+                pil.save(buf, format="JPEG", quality=70)
+                txt_len = len(re.sub(r"\\s+", " ", (page.get_textpage().get_text_range() or "")).strip())
+                out[pg] = ("data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), txt_len)
+            except Exception:
+                continue
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    return out
+
+
+_AUDIT_PROMPT = (
+    "You are auditing a book before machine translation. You see several of its pages.\n"
+    "Answer in plain text lines only. Do NOT use JSON, lists or code blocks, no explanations. For EACH page write one line:\n"
+    "P<page>|<type>|<formulas 0/1>|<tables 0/1>|<number of pictures>|<captions 0/1>|<columns 1/2>|<numbered lists 0/1>\n"
+    "type is one of: cover, title, imprint, toc, body, index, notes, bibliography, blank, other.\n"
+    "After the page lines write two lines:\n"
+    "KIND|fiction or nonfiction or scientific or manual\n"
+    "NUMBERING|word or digits or none\n"
+    "Example:\nP1|cover|0|0|1|0|1|0\nP2|toc|0|0|0|0|1|0\nKIND|nonfiction\nNUMBERING|digits\n"
+    "Definitions: cover = book cover artwork; imprint = copyright/publisher page; toc = table of contents; "
+    "formulas = mathematical/chemical formulas (not just numbers); scientific = mathematics, physics, chemistry, "
+    "engineering textbook; manual = instructions, procedures, field manual, how-to with numbered steps; "
+    "NUMBERING = how chapters are numbered in headings or the table of contents: word = 'Chapter IX', 'Part II', "
+    "'I. Title'; digits = '1.', '2.'; none = no numbers."
+)
+_AUDIT_ANY_RE = re.compile(r"\bP\s*(\d{1,4})\s*\|\s*([A-Za-z]+)((?:\s*\|\s*\d+){0,6})")
+_AUDIT_LINE_RE = re.compile(r"^\W*P\s*(\d{1,4})\s*[|;:,]\s*([a-z]+)\s*(?:[|;:,]\s*(.*))?$", re.I)
+
+
+def _audit_parse(raw: str) -> dict | None:
+    """Linie „P3|toc|0|0|1|0|1|0” + „KIND|…” + „NUMBERING|…”; zapasowo JSON. Częściowa odpowiedź też się liczy."""
+    raw = re.sub(r"<(?:think|thought)>.*?(?:</(?:think|thought)>|$)", "", raw or "", flags=re.DOTALL | re.IGNORECASE)
+    raw = raw.replace("```", "\n")
+    pages: list[dict] = []
+    seen_p: set[int] = set()
+    # linie „P3|toc|0|0|1|0|1|0” w dowolnym opakowaniu (Gemma zwraca np. [{"id":"P1","output":"P1|imprint|…"}])
+    for m in _AUDIT_ANY_RE.finditer(raw):
+        pg = int(m.group(1))
+        if pg in seen_p:
+            continue
+        seen_p.add(pg)
+        vals = re.findall(r"\d+", m.group(3) or "")
+        def _iv(k: int, default: int = 0) -> int:
+            try:
+                return int(vals[k])
+            except Exception:
+                return default
+        pages.append({"p": pg, "type": m.group(2).lower(), "formulas": _iv(0) == 1,
+                      "tables": _iv(1) == 1, "figures": _iv(2), "captions": _iv(3) == 1,
+                      "columns": _iv(4, 1) or 1, "numbered_lists": _iv(5) == 1})
+    mk = re.search(r"KIND\W{0,4}\|?\W{0,3}(fiction|nonfiction|non-fiction|scientific|manual)", raw, re.I)
+    kind = mk.group(1).lower().replace("-", "") if mk else ""
+    mn = re.search(r"NUMBERING\W{0,4}\|?\W{0,3}(word|digits|none)", raw, re.I)
+    numbering = mn.group(1).lower() if mn else ""
+    if not pages:
+        mt = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+        if mt:
+            try:
+                data = json.loads(mt.group(0))
+                if isinstance(data, dict) and isinstance(data.get("pages"), list) and data["pages"]:
+                    return data
+            except Exception:
+                pass
+        return None
+    return {"pages": pages, "kind": kind, "chapter_numbering": numbering}
+
+
+def _audit_call_batch(chain: list[dict], items: list[tuple[int, str]]) -> dict | None:
+    content = [{"type": "text", "text": _AUDIT_PROMPT + "\nPages in this batch: " + ", ".join(str(p) for p, _ in items)}]
+    for p_num, uri in items:
+        content.append({"type": "text", "text": f"Page {p_num}:"})
+        content.append({"type": "image_url", "image_url": {"url": uri}})
+    for eng in chain:
+        u, k, m = eng["api_url"], eng["api_key"], eng["model_id"]
+        if (u.rstrip("/").lower(), m.lower()) in _NON_VISION_ENGINES:
+            continue
+        is_local = u.lower().startswith("http://")
+        payload = {"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 2500, "temperature": 0.0}
+        try:
+            raw = safe_chat_completion(
+                u, k, payload,
+                idle_timeout=180 if is_local else 90,
+                total_timeout=420 if is_local else 180,
+                max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
+            ) or ""
+        except Exception as e:
+            low_e = str(e).lower()
+            if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "unsupported",
+                                            "content.type", '"1210"', "404", "model_not_found", "does not exist")):
+                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
+            print(f"   ↪ Audyt: {m} — błąd: {str(e)[:90]}", flush=True)
+            continue
+        data = _audit_parse(raw)
+        if data:
+            data["_engine"] = m
+            return data
+        print(f"   ↪ Audyt: {m} — odpowiedź bez danych stron ({len(raw)} zn.: {re.sub(chr(10), ' ', raw)[:80]!r})", flush=True)
+    return None
+
+def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict]) -> dict:
+    """v1.8.1 „Vision 0.5”: wzrokowy audyt ok. 20 stron (paczki po 6 obrazów) + liczby z warstwy tekstu PDF.
+    Zwraca profil książki; pusty słownik, gdy żaden model Vision nie odpowiedział (wtedy nic się nie zmienia)."""
+    chain = [e for e in (vision_chain or []) if _is_likely_vision_engine(e)]
+    if not chain or not pdf_path.lower().endswith(".pdf"):
+        return {}
+    pages = _audit_sample_pages(total_pages)
+    rendered = _audit_render_pages(pdf_path, pages, max_side=768)
+    if not rendered:
+        return {}
+    page_info: dict[int, dict] = {}
+    kinds: list[str] = []
+    numbering: list[str] = []
+    notes: list[str] = []
+    engine = ""
+    order = sorted(rendered)
+    # lokalny model (LM Studio) ma zwykle mały kontekst — po 2 strony; chmura po 4
+    step = 2 if (chain[0].get("api_url") or "").lower().startswith("http://") else 4
+    for i in range(0, len(order), step):
+        batch = [(pg, rendered[pg][0]) for pg in order[i:i + step]]
+        data = _audit_call_batch(chain, batch)
+        if not data:
+            continue
+        engine = engine or data.get("_engine", "")
+        for it in data.get("pages") or []:
+            try:
+                pg = int(it.get("p"))
+            except Exception:
+                continue
+            if pg in rendered:
+                page_info[pg] = it
+        k = str(data.get("kind") or "").strip().lower()
+        if k in _AUDIT_KINDS:
+            kinds.append(k)
+        cn = str(data.get("chapter_numbering") or "").strip().lower()
+        if cn in ("word", "digits", "none"):
+            numbering.append(cn)
+        if data.get("notes"):
+            notes.append(str(data["notes"])[:200])
+    if not page_info:
+        return {}
+
+    def _ptype(pg: int) -> str:
+        t = str((page_info.get(pg) or {}).get("type") or "").strip().lower()
+        return t if t in _AUDIT_PAGE_TYPES else ""
+
+    body = [pg for pg in page_info if _ptype(pg) == "body"]
+    formula_pages = [pg for pg in body if bool((page_info[pg] or {}).get("formulas"))]
+    figures = sum(int((page_info[pg] or {}).get("figures") or 0) for pg in page_info if str((page_info[pg] or {}).get("figures") or "0").isdigit())
+    captioned = sum(1 for pg in page_info if (page_info[pg] or {}).get("captions"))
+    two_cols = sum(1 for pg in body if int((page_info[pg] or {}).get("columns") or 1) == 2)
+    lists = sum(1 for pg in body if (page_info[pg] or {}).get("numbered_lists"))
+    scanned = sum(1 for pg in body if rendered.get(pg, ("", 0))[1] < 40)
+    p1_text = rendered.get(1, ("", 0))[1]
+    has_cover = _ptype(1) == "cover" or (_ptype(1) in ("", "other", "title") and p1_text < 40 and total_pages > 4)
+    kind = max(set(kinds), key=kinds.count) if kinds else "unknown"
+    if formula_pages and len(formula_pages) >= max(2, int(len(body) * 0.25)):
+        kind = "scientific"
+    return {
+        "version": _AUDIT_PROFILE_VERSION,
+        "engine": engine,
+        "pages_seen": sorted(page_info),
+        "kind": kind,
+        "has_cover": bool(has_cover),
+        "imprint_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "imprint"],
+        "toc_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "toc"],
+        "formula_share": round(len(formula_pages) / max(1, len(body)), 2),
+        "figures": figures,
+        "captioned_pages": captioned,
+        "two_column_pages": two_cols,
+        "numbered_list_pages": lists,
+        "scanned_pages": scanned,
+        "body_pages_seen": len(body),
+        "chapter_numbering": (max(set(numbering), key=numbering.count) if numbering else ""),
+        "notes": notes[:3],
+    }
+
+
+_AUDIT_KIND_PL = {"fiction": "beletrystyka", "nonfiction": "literatura faktu / poradnik", "scientific": "naukowa / techniczna",
+                  "manual": "instrukcja / podręcznik praktyczny", "unknown": "nieokreślony"}
+
+
+def _vision_block_sig(b: str) -> tuple[list[str], set[str], str]:
+    nums = [x.replace(",", ".") for x in re.findall(r"\d+(?:[.,]\d+)?", b)]
+    txt = re.sub(r"\$\$.*?\$\$|\$[^$]*\$", " ", b, flags=re.S)
+    words = {w.lower() for w in re.findall(r"[^\W\d_]{3,}", txt)}
+    return nums, words, re.sub(r"\s+", " ", txt.lower()).strip()
+
+
+def _vision_blocks_match(a: tuple, b: tuple) -> bool:
+    na, wa, ta = a
+    nb, wb, tb = b
+    if (na or nb) and sorted(na) != sorted(nb):
+        return False  # inne liczby/wzory = inna treść (daty, numery wersetów, kolejne przykłady)
+    jac = len(wa & wb) / max(1, len(wa | wb))
+    if min(len(ta), len(tb)) < 60:
+        return bool(na) and jac >= 0.15  # krótkie: nagłówek z tym samym numerem („SPRAWDŹ … 1.3”)
+    if min(len(ta), len(tb)) / max(len(ta), len(tb)) < 0.5:
+        return False
+    return jac >= 0.45 or (jac >= 0.28 and difflib.SequenceMatcher(None, ta[:400], tb[:400]).ratio() >= 0.45) \
+        or (bool(na) and len(na) >= 2 and jac >= 0.2)
+
+
+# v1.8.1: znacznik zgubionego wzoru Doclinga — także przetłumaczony przez Google („formuła-nie-dekodowana”, K7 chemia)
+_LOST_FORMULA_RE = re.compile(
+    r"<!--\s*formula-not-decoded\s*-->|\[\s*(?:formula|wzór|formuła)\s*\]|"
+    r"(?:formula|formuła|formule|formel|fórmula|wz[oó]r|формула)[\s-]+(?:not|nie|no|non|nicht|não|не)[\s-]+"
+    r"(?:(?:jest|została|został|został[ao]?|est|ist|é)[\s-]+)?"
+    r"(?:decoded|de-?coded|dekodowan\w*|zdekodowan\w*|odkodowan\w*|rozkodowan\w*|decodificad\w*|décodée?s?|"
+    r"decodificat\w*|dekodiert\w*|декодирован\w*)",
+    flags=re.IGNORECASE,
+)
+
+
+def _vision_strip_structure_arrays(md: str) -> tuple[str, int]:
+    """v1.8.1: mały model Vision „rysuje” wzory strukturalne (szkielety C–H) w LaTeX: $$\\begin{array}…\\text{H} \\\\ | \\\\…$$.
+    Na stronie są one obrazkami — taki blok to śmieci (K7 chemia: surowy LaTeX na 5 stronach PDF, ucięta strona przez
+    limit tokenów, korekta odrzucana za „brak polskich znaków”). Usuwa bloki array złożone prawie wyłącznie z symboli
+    pierwiastków, kresek wiązań i „|”."""
+    if not md or "array" not in md:
+        return md, 0
+    removed = 0
+
+    def _is_structure(block: str) -> bool:
+        if "\\begin{array}" not in block:
+            return False
+        n_atoms = len(re.findall(r"\\text\{\s*[A-Z][a-z]?\d*\s*\}", block))
+        if n_atoms < 4:
+            return False
+        rest = re.sub(r"\\text\{[^{}]*\}|\\(?:begin|end)\{array\}(?:\{[lcr|]*\})?|\\(?:quad|qquad|equiv|longrightarrow|rightarrow|,|;|!)",
+                      "", block)
+        rest = re.sub(r"[\s|\\{}()\-=≡+.:,$]|\b[A-Z][a-z]?\d*\b", "", rest)
+        return len(rest) <= 12
+
+    def _sub(m: "re.Match") -> str:
+        nonlocal removed
+        if _is_structure(m.group(0)):
+            removed += 1
+            return "\n"
+        return m.group(0)
+
+    md2 = re.sub(r"\$\$.*?\$\$", _sub, md, flags=re.DOTALL)
+    md2 = re.sub(r"\\begin\{array\}.*?\\end\{array\}", _sub, md2, flags=re.DOTALL)
+    md2 = re.sub(r"(?:\$\$\s*)?\\begin\{array\}(?:(?!\\end\{array\}).)*\Z", _sub, md2, flags=re.DOTALL)  # niedomknięty (limit tokenów)
+    md2 = re.sub(r"(?m)^\s*\$\$\s*\$\$\s*$", "", md2)
+    md2 = re.sub(r"\n{3,}", "\n\n", md2)
+    return md2, removed
+
+
+# v1.8.1: wynik odczytu obrazem na paczkę (także porażka "") — zmiana silnika tekstowego nie powtarza Vision
+_VISION_MD_CACHE: dict[tuple, str] = {}
+
+
+def _vision_collapse_loops(md: str) -> tuple[str, int]:
+    """v1.8.1: model Vision w pętli (K7 chemia, str. 11–15: ×4,2 objętości, finish_reason=length) powtarza ten sam
+    wiersz lub fragment aż do limitu tokenów. Usuwa kolejne identyczne wiersze, wiersze (≥20 zn.) powtórzone
+    więcej niż 3 razy na stronie i ciągi tego samego fragmentu (≥20×; łańcuch CH₂ stearynianu ma 16). Zwraca (md, liczba usuniętych powtórzeń)."""
+    if not md:
+        return md, 0
+    removed = 0
+    out_lines: list[str] = []
+    seen: dict[str, int] = {}
+    prev_norm = None
+    for ln in md.split("\n"):
+        norm = re.sub(r"\s+", " ", ln).strip().lower()
+        if norm and norm == prev_norm:
+            removed += 1
+            continue
+        if len(norm) >= 20:
+            seen[norm] = seen.get(norm, 0) + 1
+            if seen[norm] > 3:
+                removed += 1
+                continue
+        out_lines.append(ln)
+        if norm:
+            prev_norm = norm
+    md2 = "\n".join(out_lines)
+    md3, n_runs = re.subn(r"(.{2,40}?)\1{19,}", r"\1\1", md2)
+    return md3, removed + n_runs
+
+
+def _vision_trim_self_repeat(md: str) -> tuple[str, int]:
+    """v1.8.1: mały model Vision bywa, że po przetłumaczeniu strony pisze ją drugi raz innymi słowami
+    („SPRAWDŹ, CZY ROZUMIESZ 1.3 …” → „SPRAWDŹ SWOJĄ WIEDZĘ 1.3 …”). Usuwa taką powtórkę (≥3 kolejne
+    bloki zgodne z wcześniejszą serią: te same liczby/wzory lub podobna treść). Zwraca (md, usunięte bloki)."""
+    blocks = [b for b in re.split(r"\n\s*\n", md or "") if b.strip()]
+    rng = _find_paraphrased_repeat(blocks)
+    if not rng:
+        return md, 0
+    j, last = rng
+    return "\n\n".join(blocks[:j] + blocks[last + 1:]), last + 1 - j
+
+
+def _find_paraphrased_repeat(blocks: list[str]) -> tuple[int, int] | None:
+    """v1.8.1: zwraca (początek, koniec) serii bloków powtarzającej wcześniejszą serię innymi słowami, albo None."""
+    n = len(blocks)
+    if n < 6:
+        return None
+    sig = [_vision_block_sig(b) for b in blocks]
+    for i in range(n - 5):
+        for j in range(i + 3, n - 2):
+            if not all(_vision_blocks_match(sig[i + t], sig[j + t]) for t in range(3)):
+                continue
+            if sum(1 for t in range(3) if len(sig[j + t][2]) >= 80) < 2:
+                continue
+            span = j - i
+            last = -1
+            hits = 0
+            for r in range(j, min(n, j + span)):
+                if any(_vision_blocks_match(sig[r], sig[q]) for q in range(i, j)):
+                    hits += 1
+                    last = r
+            if last >= 0 and hits >= max(3, int(0.6 * span)) \
+                    and sum(len(blocks[r]) for r in range(j, last + 1)) >= 300:
+                return j, last
+    return None
+
+
+_ZW_SIG_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def remove_paraphrased_repeats_html(body_html: str, max_runs: int = 4) -> tuple[str, int]:
+    """v1.8.1: usuwa z paczki HTML serię ≥3 akapitów, która powtarza wcześniejszą serię innymi słowami
+    (ta sama treść przetłumaczona dwa razy). Akapity ze znakami zerowej szerokości nie są ruszane."""
+    soup = BeautifulSoup(body_html or "", "html.parser")
+    removed = 0
+    for _ in range(max_runs):
+        els = [e for e in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "table", "blockquote"])
+               if e.get_text(strip=True) and not e.find_parent(["p", "li", "table", "blockquote"])]
+        rng = _find_paraphrased_repeat([e.get_text(" ", strip=True) for e in els])
+        if not rng:
+            break
+        j, last = rng
+        victims = els[j:last + 1]
+        if any(_ZW_SIG_RE.search(str(v)) for v in victims):
+            break
+        for v in victims:
+            v.decompose()
+        removed += len(victims)
+    return (str(soup), removed) if removed else (body_html, 0)
+
+
 def vision_translate_pdf_pages(
     pdf_path: str,
     start_page_1based: int,
@@ -5710,7 +6321,11 @@ def vision_translate_pdf_pages(
         "4. Section headings as '## Heading'. Short labels like 'Case 2.' / 'Example.' as their own line in *italics*.\n"
         "5. SKIP: the running header and page number at the top/bottom, and text labels INSIDE diagrams/graphs (axis numbers, x, y). "
         "Keep figure captions (e.g. 'Fig. 3.') translated (e.g. 'Rys. 3.') on their own line.\n"
-        "6. Exercise/answer numbers like (1), (2) stay as they are, each item on its own line."
+        "6. Exercise/answer numbers like (1), (2) stay as they are, each item on its own line.\n"
+        "7. Output plain Markdown text only — never JSON, never wrap the answer in quotes or code blocks.\n"
+        "8. Chemical STRUCTURAL formulas, skeletal/Lewis structures and molecule drawings are pictures — SKIP them "
+        "completely (they are kept as images). Never draw them with \\begin{array}, \\text{H}, | or bond dashes. "
+        "Molecular formulas and reaction equations in the text (e.g. $\\text{HNO}_3$, $2H_2 + O_2 \\longrightarrow 2H_2O$) stay in LaTeX."
     )
     pages_md: list[str] = []
     try:
@@ -5754,7 +6369,20 @@ def vision_translate_pdf_pages(
                     continue
                 raw = re.sub(r"<(?:think|thought)>.*?</(?:think|thought)>", "", raw, flags=re.DOTALL | re.IGNORECASE)
                 raw = re.sub(r"^\s*```(?:markdown|md)?\s*|\s*```\s*$", "", raw.strip())
+                if '"output"' in raw:
+                    raw = _salvage_json_output(raw)
+                raw, _struct_n = _vision_strip_structure_arrays(raw)
+                if _struct_n:
+                    print(f"  ↪ Vision: str. {p_num} — pominięto {_struct_n} wzorów strukturalnych narysowanych w LaTeX "
+                          f"(zostają jako obrazki).", flush=True)
+                raw, _loop_n = _vision_collapse_loops(raw)
+                if _loop_n:
+                    print(f"  ↪ Vision: str. {p_num} — model się zapętlił; usunięto {_loop_n} powtórzeń.", flush=True)
                 out_len = len(re.sub(r"\s+", " ", re.sub(r"\$[^$]*\$", "M", raw)).strip())
+                if ref_len >= 150 and out_len > max(2500, 3.0 * ref_len):
+                    print(f"  ↪ Vision: str. {p_num} — odpowiedź {m} za długa ({out_len} zn. przy {ref_len} zn. strony) "
+                          f"— odrzucam ją.", flush=True)
+                    continue
                 # strona prawie pusta w oryginale (np. sam rysunek) — krótka odpowiedź jest w porządku
                 if raw and (ref_len < 150 or out_len >= 0.45 * ref_len) and not re.search(
                         r"(?i)\b(I can(?:not|'t)|I'm unable|as an AI|nie mogę)\b", raw[:200]):
@@ -5762,6 +6390,9 @@ def vision_translate_pdf_pages(
                     break
             if not page_md:
                 return ""
+            page_md, _rep_n = _vision_trim_self_repeat(page_md)
+            if _rep_n:
+                print(f"  ↪ Vision: str. {p_num} — model przetłumaczył ją dwa razy; usunięto powtórkę ({_rep_n} akap.)")
             pages_md.append(page_md)
     finally:
         try:
@@ -6147,6 +6778,22 @@ def _normalize_dialogue_lists_file(html_path: str) -> bool:
     return False
 
 
+_JSON_LATEX_ESC_RE = re.compile(
+    r'(?<!\\)((?:\\\\)*)\\(?=(?:'
+    r'(?:[dt]?frac|text(?:bf|it|rm|sf|tt)?|tilde|begin|binom|boxed)\s*\{'
+    r'|(?:forall|times|theta|triangle|bullet|beta|bigl|bigr|bmod|rightarrow|rho|rangle|rfloor|rceil|nabla|neq|nleq|ngeq)(?![A-Za-z])'
+    r'|right(?=[)\]\}|.\\])'
+    r'))'
+)
+
+
+def _escape_latex_in_json_text(raw: str) -> str:
+    """Doubles unescaped LaTeX backslashes (\\text, \\times, \\frac, \\begin, \\rho...) before json.loads."""
+    if not raw or "\\" not in raw:
+        return raw
+    return _JSON_LATEX_ESC_RE.sub(r"\1\\\\", raw)
+
+
 def _extract_json_outputs_robust(block: str) -> list[str]:
     """
     Pancerny ekstraktor pól "output" z wycieków JSON DocuTranslate.
@@ -6157,15 +6804,17 @@ def _extract_json_outputs_robust(block: str) -> list[str]:
         return []
 
     def _unescape_val(raw_s: str) -> str:
+        safe_s = _escape_latex_in_json_text(raw_s)
         try:
-            return json.loads(f'"{raw_s}"')
+            return json.loads(f'"{safe_s}"')
         except Exception:
-            s = raw_s.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
+            s = safe_s.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
             s = s.replace('\\"', '"').replace("\\\\", "\\")
             return s
 
     out_items: list[str] = []
-    safe_block = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', block)
+    safe_block = _escape_latex_in_json_text(block)
+    safe_block = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', safe_block)
 
     # 1. Próba sekwencyjnego raw_decode na blokach JSON [...] i {...}
     pos = 0
@@ -6203,6 +6852,27 @@ def _extract_json_outputs_robust(block: str) -> list[str]:
     return out_items
 
 
+def _salvage_json_output(text: str) -> str:
+    """v1.8.1: Gemma owija odpowiedź w [{"id":…, "output": "…"}], czasem uciętą limitem tokenów.
+    Najpierw pełne rozpakowanie; jeśli JSON jest ucięty — wartości wszystkich pól "output" (ostatnia do końca tekstu)."""
+    if not text or '"output"' not in text:
+        return text
+    truncated = not text.rstrip().endswith(("}", "]"))
+    out = _unwrap_llm_json_response(text)
+    if '"output"' not in out and not truncated:
+        return out
+    vals = []
+    for m in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)(?:"|$)', text, flags=re.S):
+        v = _escape_latex_in_json_text(m.group(1))
+        try:
+            v = json.loads('"' + v.rstrip("\\") + '"')
+        except Exception:
+            v = v.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+        if v.strip():
+            vals.append(v.strip())
+    return "\n\n".join(vals) if vals else text
+
+
 def _unwrap_llm_json_response(text: str) -> str:
     """Rozpakowuje odpowiedź LLM, jeśli model mimo zakazu owinął tekst/HTML w JSON typu {"output": "..."} lub [{"output": "..."}]."""
     if not text or '"output"' not in text:
@@ -6210,7 +6880,7 @@ def _unwrap_llm_json_response(text: str) -> str:
     s = text.strip()
     if s.startswith("{") or s.startswith("["):
         try:
-            parsed = json.loads(s)
+            parsed = json.loads(_escape_latex_in_json_text(s))
             if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
                 return parsed["output"].strip()
             if isinstance(parsed, list):
@@ -7268,6 +7938,7 @@ def relocate_html_images(
     pages_range_str,
     page_range: tuple[int, int] = (0, 0),
     global_seen_sigs: list | None = None,
+    docling_pics: list[dict] | None = None,
 ) -> str:
     soup = BeautifulSoup(html_str, "html.parser")
     html_dir = os.path.dirname(html_file_path)
@@ -7275,7 +7946,51 @@ def relocate_html_images(
     used_files = set()
     seen_sigs = global_seen_sigs if global_seen_sigs is not None else []
 
-    for slot in soup.find_all("div", class_="docling-image-slot"):
+    # v1.8.1: Docling często widzi inną liczbę obrazków niż jest w PDF (jeden rysunek = 2 obszary, tabela/wzór jako
+    # obrazek). Wypełnianie slotów po kolei przesuwało WSZYSTKIE kolejne grafiki o jedną sekcję wcześniej.
+    # Mając mapę obrazków (strona + ramka każdego slotu) przypisujemy grafiki tylko do slotów ich własnej strony.
+    _slots = soup.find_all("div", class_="docling-image-slot")
+    _p_start = page_range[0] if page_range else 0
+    if docling_pics and _slots and _p_start > 0:
+        n_s, n_d = len(_slots), len(docling_pics)
+        if n_s == n_d:
+            _map = list(range(n_s))
+            _mode = "exact"
+        elif n_d > 0 and abs(n_s - n_d) <= max(2, n_d // 5):
+            # tłumaczenie zgubiło/dodało slot — indeks proporcjonalny ogranicza błąd do najbliższej okolicy
+            _map = [min(n_d - 1, round(i * (n_d - 1) / max(1, n_s - 1))) for i in range(n_s)]
+            _mode = "approx"
+        else:
+            _map = None
+            _mode = ""
+        if _map is not None:
+            s_pages: list[int] = []
+            s_asp: list[float | None] = []
+            for i in range(n_s):
+                d = docling_pics[_map[i]]
+                pg = int(d.get("page") or 0)
+                s_pages.append(_p_start + pg - 1 if pg > 0 else 0)
+                bb = d.get("bbox")
+                try:
+                    w_b, h_b = abs(float(bb[2]) - float(bb[0])), abs(float(bb[1]) - float(bb[3]))
+                    s_asp.append(w_b / h_b if w_b > 0 and h_b > 0 else None)
+                except Exception:
+                    s_asp.append(None)
+            assigned, leftovers = _assign_images_to_slots_by_page(s_pages, s_asp, fallback_queue, images_dir)
+            n_ok = 0
+            for slot, f in zip(_slots, assigned):
+                if f:
+                    used_files.add(f)
+                    slot.replace_with(soup.new_tag("img", src=f"{rel_folder_name}/{f}"))
+                    n_ok += 1
+                else:
+                    slot.decompose()
+            fallback_queue = leftovers
+            print(f"  🖼️ Paczka {chunk_idx}: grafiki wg stron ({'dokładnie' if _mode == 'exact' else 'w przybliżeniu'}) — "
+                  f"{n_ok} w slotach Doclinga, {n_s - n_ok} pustych slotów usunięto, {len(leftovers)} rozmieszczę wg strony.")
+            _slots = []
+
+    for slot in _slots:
         if fallback_queue:
             matched_file = fallback_queue.pop(0)
             used_files.add(matched_file)
@@ -7441,8 +8156,10 @@ def relocate_html_images(
 
 _NON_VISION_ENGINES: set[tuple[str, str]] = set()
 _TEXT_ONLY_MODEL_HINTS = (
-    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3",
+    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3", "deepseek-flash", "deepseek-v4-pro",
     "command-a", "command-r", "gpt-oss", "qwen3-coder", "codestral",
+    # v1.8.1: modele bez obrazu (audyt Vision: GLM „messages.content.type…”, Groq Llama 3.3)
+    "glm-4.5-flash", "glm-4.5-air", "glm-4-flash", "glm-4-plus", "glm-z1", "llama-3.3", "llama-3.1",
 )
 _CAPTION_PREFIX_RE = re.compile(
     r"^(?:si-?fu|sifu|mistrz|master|grandmaster|rys\.?|ryc\.?|fig\.?|figure|fot\.?|foto|"
@@ -7770,8 +8487,14 @@ def _clean_toc_title(title: str) -> str:
     return t or str(title).strip()
 
 
+# v1.8.1: znaki łączone (samogłoski dewanagari/tajskie, harakat) są częścią słowa — „\w” ich nie obejmuje
+_NORM_KEEP_RE = re.compile(
+    "[^\\w\\s\u0300-\u036f\u0483-\u0489\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed"
+    "\u0900-\u0963\u0966-\u0dff\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u3099\u309a]")
+
+
 def _normalize_text(text: str) -> str:
-    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    cleaned = _NORM_KEEP_RE.sub(" ", text.lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = re.sub(
         r"(?<!\w)(?:[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]\s+){2,}[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?!\w)",
@@ -8498,7 +9221,11 @@ def _heading_match_score(cand_norm: str, norm_tr: str, norm_orig: str) -> float:
 _FRONT_MATTER_RE = re.compile(
     r"^(?:przedmowa|wstęp|słowo\s+wstępne|wprowadzenie|prolog|od\s+autora|od\s+wydawcy|"
     r"preface|foreword|introduction|prologue|prefácio|introdução|prólogo|"
-    r"przed\s+nowymi\s+czasami|zaproszenie\s+do\s+dobra|o\s+książce)\b",
+    r"przed\s+nowymi\s+czasami|zaproszenie\s+do\s+dobra|o\s+książce|nota\s+wydawcy|(?:spis|lista|wykaz)\s+ilustracji|"
+    r"publisher'?s\s+note|list\s+of\s+illustrations|"
+    r"предисловие|введение|вступление|пролог|примечание\s+издател\w*|от\s+издател\w*|от\s+автора|список\s+иллюстраций|"
+    r"前言|序言|引言|导言|出版说明|插图目录|まえがき|序文|머리말|서문|"
+    r"vorwort|einleitung|préface|avant-propos|introducción|prefacio|prólogo|nota\s+del\s+editor)\b",
     flags=re.IGNORECASE,
 )
 
@@ -8597,13 +9324,17 @@ def _own_chapter_num(title: str) -> tuple[int, str] | None:
     return n, rest
 
 
+_ROMAN_HEAD_RE = re.compile(r"^\s*[IVXLC]{1,7}\.(?:\s+\S|\s*$)")  # v1.8.1: „I. Skandal w Bohemii”, „XII. Krzywizna”
+
+
 def _titles_have_own_numbers(titles: list[str]) -> bool:
-    cand = [t for t in titles if t and len(t.strip()) >= 3]
+    cand = [t for t in titles if t and len(t.strip()) >= 2]
     if len(cand) < 3:
         return False
     n_own = sum(1 for t in cand if _own_chapter_num(_clean_toc_title(t))
-                or _CHAPTER_WORD_NUM_RE.match(_strip_existing_toc_number(_clean_toc_title(t)) or _clean_toc_title(t)))
-    return n_own >= 3 and n_own / len(cand) >= 0.4
+                or _CHAPTER_WORD_NUM_RE.match(_strip_existing_toc_number(_clean_toc_title(t)) or _clean_toc_title(t))
+                or _ROMAN_HEAD_RE.match(_strip_existing_toc_number(_clean_toc_title(t)) or _clean_toc_title(t)))
+    return n_own >= 2 and n_own / len(cand) >= 0.4
 
 
 _CHAPTER_WORD_NUM_RE = re.compile(
@@ -9385,44 +10116,151 @@ def relocate_stacked_toc_headings(chunk_sections: list[str], toc_translated: lis
 
 
 _RAW_LATEX_RE = re.compile(r"\$[^$\n]{0,160}\\[A-Za-z]{2,}[^$\n]{0,160}\$|\\(?:frac|sqrt|cdot|alpha|beta|theta|pi|sum|int|left|right)\b")
-_NUM_DOLLAR_RE = re.compile(r"(?<![\\$])\$(\s?[-−]?\d+(?:[.,]\d+)*\s?)\$(?![$\d])")
+_NUM_DOLLAR_RE = re.compile(r"(?<![\\$])\$(\s?[-−]?[£€¥]?\s?\d+(?:[.,]\d+)*\s?)\$(?![$\d])")
 
 
 # v1.7.9za: model oddał „\\frac” w JSON-ie jako „\\f” (znak sterujący) + „rac” — w PDF zostawało „$ rac{dy}{dx}$”.
 _LATEX_CTRL_FIX = [
     ("\x0c", "f", ("rac", "orall", "lat")),
     ("\x08", "b", ("eta", "egin", "ar", "igl", "igr", "ig", "inom", "ullet", "oxed", "f", "mod")),
-    ("\t", "t", ("imes", "heta", "anh", "an", "extbf", "extit", "ext", "au", "ilde", "op", "o", "riangle", "frac")),
+    ("\t", "t", ("imes", "heta", "anh", "an", "extbf", "extit", "extrm", "extsf", "exttt", "ext", "au", "ilde", "op", "o", "riangle", "frac")),
     ("\r", "r", ("ho", "ightarrow", "ight", "angle", "m", "floor", "ceil")),
     ("\x07", "a", ("lpha", "pprox", "ngle", "rcsin", "rccos", "rctan", "st")),
     ("\x0b", "v", ("ec", "arepsilon", "arphi", "dots", "ee")),
+    ("\n", "n", ("eq", "abla", "eg", "leq", "geq")),
 ]
 _LATEX_CTRL_RES = [
     (re.compile(re.escape(ch) + r"(?=(?:" + "|".join(tails) + r")(?![a-z]))"), "\\" + letter)
     for ch, letter, tails in _LATEX_CTRL_FIX
 ]
-_MATH_SPAN_RE = re.compile(r"(\${1,2})([^$]{1,1500}?)\1", flags=re.DOTALL)
+_LATEX_INLINE_NL_NU_RE = re.compile(r"\n(?=u(?![A-Za-z]))")
+_LATEX_EATEN_TAIL_RES = [
+    (re.compile(r"(?<![\\A-Za-z])rac(?=\s*\{)"), r"\frac"),
+    (re.compile(r"(?<![\\A-Za-z])ext(bf|it|rm|sf|tt)?(?=\s*\{)"), r"\text\1"),
+    (re.compile(r"(?<![\\A-Za-z])imes(?![A-Za-z])"), r"\times"),
+    (re.compile(r"(?<![\\A-Za-z])egin(?=\s*\{)"), r"\begin"),
+    (re.compile(r"(?<![\\A-Za-z])ightarrow(?![A-Za-z])"), r"\rightarrow"),
+    (re.compile(r"(?<![\\A-Za-z])heta(?![A-Za-z])"), r"\theta"),
+]
+_MATH_SPAN_RE = re.compile(
+    r"(\$\$)(?!\s*\$)([^$]{1,1500}?)\1"
+    r"|(\$)(?!\$)([^$]{1,1500}?)\3"
+    r"|(\\\()(.{1,1500}?)(\\\))"
+    r"|(\\\[)(.{1,1500}?)(\\\])",
+    flags=re.DOTALL,
+)
 
 
 def repair_latex_control_chars(html_str: str) -> tuple[str, int]:
-    """v1.7.9za: przywraca polecenia LaTeX zepsute przez JSON (\\f→znak FF, \\t→TAB…) i usuwa spacje
-    przy znakach $ („$ \\frac{a}{b} $”), żeby wzór został wyrenderowany zamiast zostać surowym tekstem."""
-    if not html_str or "$" not in html_str:
+    """v1.7.9za + v2.0: przywraca polecenia LaTeX zepsute przez JSON (\\f→FF, \\t→TAB, \\b→BS, \\r→CR, \\n→LF)
+    oraz zjedzone ogony (ext{, imes, rac{, egin{, ightarrow, heta) wewnątrz wyrażeń matematycznych."""
+    if not html_str or ("$" not in html_str and "\\(" not in html_str and "\\[" not in html_str):
         return html_str, 0
     n = 0
 
     def _fix(m):
         nonlocal n
-        delim, body = m.group(1), m.group(2)
+        if m.group(1) is not None:
+            open_d, body, close_d = m.group(1), m.group(2), m.group(1)
+        elif m.group(3) is not None:
+            open_d, body, close_d = m.group(3), m.group(4), m.group(3)
+        elif m.group(5) is not None:
+            open_d, body, close_d = m.group(5), m.group(6), m.group(7)
+        else:
+            open_d, body, close_d = m.group(8), m.group(9), m.group(10)
         new = body
         for rx, repl in _LATEX_CTRL_RES:
-            new = rx.sub(lambda _m: repl, new)
-        if delim == "$" and "\\" in new and new != new.strip():
+            new = rx.sub(lambda _m, r=repl: r, new)
+        if open_d in ("$", "\\("):
+            new = _LATEX_INLINE_NL_NU_RE.sub(lambda _m: r"\n", new)
+        for rx, repl in _LATEX_EATEN_TAIL_RES:
+            if r"\1" in repl:
+                new = rx.sub(lambda mm, p=repl: p.replace(r"\1", mm.group(1) or ""), new)
+            else:
+                new = rx.sub(lambda _m, r=repl: r, new)
+        if open_d == "$" and "\\" in new and new != new.strip():
             new = new.strip()
         if new != body:
             n += 1
-        return delim + new + delim
+        return open_d + new + close_d
     return _MATH_SPAN_RE.sub(_fix, html_str), n
+
+
+def merge_split_display_math(html_str: str) -> tuple[str, int]:
+    """v1.8.1: blok „$$ … $$” rozcięty na kilka akapitów (<p>$$</p><p>dy/dx$$</p>) → jeden akapit,
+    żeby wzór dało się wyrenderować albo zamienić na czytelny zapis."""
+    if not html_str or html_str.count("$$") < 2:
+        return html_str, 0
+    soup = BeautifulSoup(html_str, "html.parser")
+    merged = 0
+    for p in list(soup.find_all("p")):
+        if getattr(p, "decomposed", False) or p.parent is None:
+            continue
+        if p.get_text().count("$$") % 2 == 0:
+            continue
+        # najpierw sprawdź, czy blok zamyka się w najbliższych akapitach (model potrafi zgubić zamykające „$$”)
+        group = []
+        cnt = p.get_text().count("$$")
+        nxt = p.find_next_sibling()
+        while nxt is not None and nxt.name == "p" and len(group) < 6:
+            group.append(nxt)
+            cnt += nxt.get_text().count("$$")
+            if cnt % 2 == 0:
+                break
+            nxt = nxt.find_next_sibling()
+        if cnt % 2 == 1:
+            # niedomknięty blok — samotne „$$” usuwamy z akapitu (reszta tekstu zostaje)
+            if p.get_text().count("$$") % 2 == 1:
+                for t_node in list(p.find_all(string=lambda x: "$$" in x)):
+                    t_node.replace_with(t_node.replace("$$", ""))
+                merged += 1
+            continue
+        for g in group:
+            p.append(" ")
+            for ch in list(g.contents):
+                p.append(ch.extract())
+            g.decompose()
+            merged += 1
+    return (str(soup), merged) if merged else (html_str, 0)
+
+
+_ARRAY_BLOCK_RE = re.compile(r"^\s*\$\$\s*\\begin\{(array|tabular|matrix|pmatrix|bmatrix)\}(?:\{[^}]*\})?(.*?)\\end\{\1\}\s*\$\$\s*$", re.S)
+
+
+def display_math_arrays_to_tables(html_str: str) -> tuple[str, int]:
+    """v1.8.1 (bez trybu naukowego): akapit „$$\\begin{array}…\\end{array}$$” → zwykła tabela HTML z czytelnym zapisem
+    komórek („x^{2}” → „x²”); \\rule, \\hline i puste wiersze znikają."""
+    if not html_str or "begin{" not in html_str:
+        return html_str, 0
+    soup = BeautifulSoup(html_str, "html.parser")
+    n = 0
+    for p in list(soup.find_all("p")):
+        if p.find(["img", "svg", "math", "table"]):
+            continue
+        m = _ARRAY_BLOCK_RE.match(p.get_text())
+        if not m:
+            continue
+        body = re.sub(r"\\rule\s*\{[^}]*\}\s*\{[^}]*\}|\\hline|\\cline\{[^}]*\}", " ", m.group(2))
+        rows = []
+        for row in re.split(r"\\\\", body):
+            cells = [latex_to_unicode(c).strip() for c in row.split("&")]
+            if any(cells):
+                rows.append(cells)
+        if not rows:
+            continue
+        width = max(len(r) for r in rows)
+        tbl = soup.new_tag("table")
+        tbl["class"] = ["acx-math-table"]
+        for ri, r in enumerate(rows):
+            tr = soup.new_tag("tr")
+            for c in r + [""] * (width - len(r)):
+                td = soup.new_tag("th" if ri == 0 else "td")
+                td.string = c
+                tr.append(td)
+            tbl.append(tr)
+        p.replace_with(tbl)
+        n += 1
+    return (str(soup), n) if n else (html_str, 0)
 
 
 def strip_numeric_dollar_math(html_str: str) -> tuple[str, int]:
@@ -10481,13 +11319,49 @@ def split_prose_walls(chunk_sections: list[str], max_len: int = 2200) -> tuple[l
 
 
 _LOI_HEAD_RE = re.compile(
-    r"(?i)spis\s+(?:ilustracji|rycin|rysunków|fotografii|zdjęć)|wykaz\s+(?:ilustracji|rycin|rysunków)|"
+    r"(?i)(?:spis|lista)\s+(?:ilustracji|rycin|rysunków|fotografii|zdjęć)|wykaz\s+(?:ilustracji|rycin|rysunków)|"
     r"list\s+of\s+(?:illustrations|figures|plates|photographs)|^\W*\d*\.?\s*illustrations\s*$|"
     r"список\s+(?:иллюстраций|рисунков)|перечень\s+иллюстраций|插图(?:目录|列表)|图表?目录|"
     r"lista\s+de\s+(?:ilustra|figuras)|índice\s+de\s+(?:ilustra|figuras)|abbildungsverzeichnis|"
     r"table\s+des\s+(?:illustrations|figures)|elenco\s+delle\s+illustrazioni")
 _LOI_ITEM_RE = re.compile(r"^(.*?\S)[\s.·…_\-–—]*?\s(\d{1,4})\s*$", re.S)
 _IMG_PAGE_RE = re.compile(r"strona_(\d+)_img_(\d+)")
+
+
+_CAPTION_START_RE = re.compile(
+    r"^\s*(?:rys(?:unek|\.)?|ryc(?:ina|\.)?|fig(?:ure|\.)?|tab(?:ela|le|\.)|fot(?:o|ografia|\.)?|zdj[ęe]cie|ilustracja|"
+    r"abb(?:ildung|\.)?|рис(?:унок|\.)?|图|表)\s*[\dIVXLC]", re.I)
+
+
+def drop_repeated_captions(chunk_sections: list[str]) -> tuple[list[str], int]:
+    """v1.8.1: ten sam podpis rysunku dwa razy pod rząd („Rysunek 9-3. Ułożenie liści.” ×2) → jeden."""
+    n = 0
+    out = []
+    for sec in chunk_sections:
+        if sec.count("<p") < 2:
+            out.append(sec)
+            continue
+        soup = BeautifulSoup(sec, "html.parser")
+        changed = False
+        for p in list(soup.find_all("p")):
+            if getattr(p, "decomposed", False) or p.parent is None:
+                continue
+            t = " ".join(p.get_text(" ").split())
+            if not t or len(t) > 220 or not _CAPTION_START_RE.match(t):
+                continue
+            nxt = p.find_next_sibling()
+            while nxt is not None and nxt.name in ("div", "hr", "br") and not nxt.find("img") \
+                    and not nxt.get_text().replace("\xa0", "").strip():
+                nxt = nxt.find_next_sibling()
+            if nxt is not None and nxt.name == "p" and " ".join(nxt.get_text(" ").split()) == t:
+                zw = "".join(_ZW_ANY_RE.findall(nxt.get_text()))
+                if zw:
+                    p.append(zw)
+                nxt.decompose()
+                n += 1
+                changed = True
+        out.append(str(soup) if changed else sec)
+    return out, n
 
 
 def link_list_of_illustrations(chunk_sections: list[str]) -> tuple[list[str], int, int]:
@@ -10601,14 +11475,77 @@ def _sentence_spans(txt: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _sent_similar(a: str, b: str) -> bool:
+_LIST_MARK_RE = re.compile(r"^[\s\u200b-\u200d\u2060\ufeff]*(?:[•·▪◦●○■□–—\-*]|\d{1,3}[.)]|[a-z][.)])\s")
+
+
+def _word_swaps(na: str, nb: str) -> int:
+    """Liczba słów zamienionych na INNE słowo przy tej samej długości zdania (odmiana tego samego słowa się nie liczy);
+    -1 gdy zdania mają różną liczbę słów."""
+    ta, tb = na.split(), nb.split()
+    if len(ta) != len(tb):
+        return -1
+    return sum(1 for x, y in zip(ta, tb) if x != y and difflib.SequenceMatcher(None, x, y).ratio() < 0.75)
+
+
+def _sent_similar(a: str, b: str, list_items: bool = False) -> bool:
     na = _normalize_text(_ZW_ANY_RE.sub("", a))
     nb = _normalize_text(_ZW_ANY_RE.sub("", b))
     if len(na) < 30 or len(nb) < 30:
         return False
+    # v1.8.1: kolejne wiersze obliczeń/tabel („Trzecie różniczkowanie… 60x²” / „Czwarte… 120x”) to nie duble:
+    # inne liczby = inne zdania; zdanie złożone głównie z cyfr i symboli nie jest porównywane
+    if sorted(re.findall(r"\d+", na)) != sorted(re.findall(r"\d+", nb)):
+        return False
+    for t in (na, nb):
+        if len(re.findall(r"[^\W\d_]{3,}", t)) < 5:
+            return False  # wiersz wzoru („a dy/dx = … log …”), nie zdanie
+        compact = t.replace(" ", "")
+        if not compact or sum(ch.isalpha() for ch in compact) / len(compact) < 0.6:
+            return False
     if not (0.6 <= len(na) / len(nb) <= 1.65):
         return False
+    # v1.8.1: wyliczenie („— Lokalizacji jednostek wroga…” / „— Lokalizacji jednostek własnych…”) to nie dubel
+    if list_items and 1 <= _word_swaps(na, nb) <= 2:
+        return False
     return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.72
+
+
+def _drop_leading_chars(el, cut: int) -> bool:
+    """Usuwa pierwsze `cut` znaków tekstu elementu (jak w el.get_text()), o ile granica wypada w tekście
+    bezpośrednio w elemencie. Znaki niewidoczne z usuniętej części zostają. Zwraca False, gdy się nie da."""
+    from bs4 import NavigableString, Comment
+    plan = []
+    pos = 0
+    for ch in el.contents:
+        if isinstance(ch, Comment):
+            continue
+        ln = len(str(ch)) if isinstance(ch, NavigableString) else len(ch.get_text())
+        if pos + ln <= cut:
+            plan.append((ch, None))
+            pos += ln
+            if pos == cut:
+                break
+            continue
+        if not isinstance(ch, NavigableString):
+            return False
+        plan.append((ch, cut - pos))
+        break
+    else:
+        if pos < cut:
+            return False
+    zw = ""
+    for ch, off in plan:
+        if off is None:
+            zw += "".join(_ZW_ANY_RE.findall(ch.get_text() if not isinstance(ch, NavigableString) else str(ch)))
+            ch.extract()
+        else:
+            t = str(ch)
+            zw += "".join(_ZW_ANY_RE.findall(t[:off]))
+            ch.replace_with(zw + t[off:].lstrip())
+            zw = ""
+    if zw:
+        el.insert(0, zw)
+    return True
 
 
 def dedupe_boundary_sentences(chunk_sections: list[str]) -> tuple[list[str], int]:
@@ -10643,8 +11580,9 @@ def dedupe_boundary_sentences(chunk_sections: list[str]) -> tuple[list[str], int
             if not sa or not sb:
                 continue
             best_k = 0
+            _lists = bool(_LIST_MARK_RE.match(a_txt) and _LIST_MARK_RE.match(b_txt))
             for k in range(1, min(3, len(sa), len(sb)) + 1):
-                if all(_sent_similar(sa[len(sa) - k + j], sb[j]) for j in range(k)):
+                if all(_sent_similar(sa[len(sa) - k + j], sb[j], _lists) for j in range(k)):
                     best_k = k
             if not best_k:
                 continue
@@ -10655,12 +11593,11 @@ def dedupe_boundary_sentences(chunk_sections: list[str]) -> tuple[list[str], int
                 b.decompose()
                 for x in between:
                     x.decompose()
-            elif b.find(True) is None:
-                cut = sb_sp[best_k - 1][1]
-                zw_keep = "".join(_ZW_ANY_RE.findall(b_txt[:cut]))
-                b.string = zw_keep + b_txt[cut:].lstrip()
             else:
-                continue
+                # v1.8.1: wytnij powtórzone zdania z początku akapitu także przy wzorach/kursywie w środku —
+                # tylko gdy cięcie wypada w zwykłym tekście (nigdy wewnątrz znacznika)
+                if not _drop_leading_chars(b, sb_sp[best_k - 1][1]):
+                    continue
             removed += best_k
             changed = True
         out.append(str(soup) if changed else sec)
@@ -10871,7 +11808,7 @@ def apply_toc_numbering(
             own = _own_chapter_num(raw_tr)
             if own:
                 out_own.append([own_lvl, f"{own[0]}. {_capitalize_toc_title(own[1])}", item[2], orig_title, raw_tr])
-            elif _CHAPTER_WORD_NUM_RE.match(raw_tr):
+            elif _CHAPTER_WORD_NUM_RE.match(raw_tr) or _ROMAN_HEAD_RE.match(raw_tr):
                 # v1.7.9zo: „Rozdział IX” / „Ćwiczenia VIII” zostają na SWOIM poziomie spisu (bez spłaszczania)
                 out_own.append([max(1, min(int(item[0]), 4)), _capitalize_toc_title(raw_tr), item[2], orig_title, raw_tr])
             else:
@@ -10898,7 +11835,8 @@ def apply_toc_numbering(
                     continue
                 parent_has_num = True
                 counters = [n_orig, 0, 0, 0]
-                if _ORIG_CHAPTER_LINE_RE.match(clean_base) or re.match(r"^(?:rozdzia[łl]|chapter|cap[ií]tulo|kapitel)\s+\d", clean_base, flags=re.IGNORECASE):
+                if _ORIG_CHAPTER_LINE_RE.match(clean_base) or _ROMAN_HEAD_RE.match(clean_base) \
+                        or re.match(r"^(?:rozdzia[łl]|chapter|cap[ií]tulo|kapitel)\s+(?:\d|[IVXLC]{1,7}\b)", clean_base, flags=re.IGNORECASE):
                     numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])  # 'ROZDZIAŁ 1' — numer już jest w tytule
                 else:
                     numbered.append([lvl, f"{n_orig}. {clean_base}", orig_page, orig_title, raw_tr])
@@ -11705,11 +12643,28 @@ def build_fallback_toc_from_html(
             _all_h += [re.sub(r"<[^>]+>", " ", m) for m in re.findall(r"<h[12][^>]*>(.*?)</h[12]>", part, flags=re.S)]
         own_mode = _titles_have_own_numbers([html_lib.unescape(" ".join(x.split())) for x in _all_h])
 
+    # v1.8.1: książka bez <h1> — <h2> to rozdziały (numeracja 1., 2., 3. zamiast 1.1., 1.2. bez rozdziału 1)
+    _has_h1 = any(re.search(r"<h1\b", part) for part in body_parts if 'id="glossary-appendix"' not in part)
     for part in body_parts:
         soup = BeautifulSoup(part, "html.parser")
         if soup.find("section", id="glossary-appendix"):
             updated_parts.append(part)
             continue
+        # v1.8.1: tytuł rozcięty na dwa nagłówki („KIM BYŁ WIKTOR” + „SCHAUBERGER?”) → jeden
+        for h_a in list(soup.find_all(["h1", "h2"])):
+            if getattr(h_a, "decomposed", False) or h_a.parent is None:
+                continue
+            h_b = h_a.find_next_sibling()
+            if h_b is None or h_b.name != h_a.name:
+                continue
+            ta, tb = h_a.get_text(" ", strip=True), h_b.get_text(" ", strip=True)
+            if (ta and tb and len(ta) + len(tb) <= 90 and not re.search(r"[.!?:;]$", ta)
+                    and _upper_ratio(ta) >= 0.8 and _upper_ratio(tb) >= 0.8 and len(tb.split()) <= 4
+                    and not _CHAPTER_WORD_NUM_RE.match(tb) and not _own_chapter_num(tb)):
+                h_a.append(" ")
+                for ch in list(h_b.contents):
+                    h_a.append(ch.extract())
+                h_b.decompose()
         # Jeśli rozdział jest zapisany jako zwykły <p> (np. '<p>Rozdział 2Poznawanie swojego chi</p>'), promuj go na <h2>
         if not soup.find(["h1", "h2"]):
             for p_cand in list(soup.find_all("p")):
@@ -11742,7 +12697,7 @@ def build_fallback_toc_from_html(
             counter += 1
             anchor_id = f"auto-toc-{counter}"
             tag["id"] = anchor_id
-            lvl = 1 if tag.name == "h1" else 2
+            lvl = 1 if (tag.name == "h1" or not _has_h1) else 2
             display_txt = text
             if NUMBER_TOC and own_mode:
                 own = _own_chapter_num(text)
@@ -11750,7 +12705,9 @@ def build_fallback_toc_from_html(
                 tag.string = display_txt
             elif NUMBER_TOC:
                 clean_base = _strip_existing_toc_number(text) or text
-                if lvl == 1:
+                if lvl == 1 and num_c[0] == 0 and _FRONT_MATTER_RE.search(clean_base):
+                    display_txt = clean_base  # v1.8.1: przedmowa / nota wydawcy / spis ilustracji bez numeru
+                elif lvl == 1:
                     num_c[0] += 1
                     num_c[1] = 0
                     display_txt = f"{num_c[0]}. {clean_base}"
@@ -13076,7 +14033,15 @@ def extract_source_book_title(file_path: str, epub_meta_title: str = "") -> str:
             pass
 
     base = os.path.splitext(os.path.basename(file_path))[0]
-    cleaned = re.sub(r"[_\-]+", " ", base).strip()
+    # v1.8.1: znaczniki generatora próbek i kopii („K5_…_15str_OCR300”, „_3rozdz”, „(1)”) nie są częścią tytułu
+    tb = re.sub(r"^K\d{1,2}_", "", base)
+    tb = re.sub(r"_\d{1,4}(?:str|rozdz|pages?|ch)(?:_OCR\d{2,4})?$", "", tb, flags=re.I)
+    tb = re.sub(r"\s*\(\d{1,3}\)$", "", tb)
+    # v1.8.1: dopiski wersji pliku („_-_WEB”, „-web”, „_print”, „_final”) nie są częścią tytułu
+    _tb2 = re.sub(r"(?:[\s_\-]+(?:WEB|web|Web|PRINT|print|Print|final|FINAL|Final)){1,2}$", "", tb)
+    if len(re.findall(r"[^\W_]+", _tb2)) >= 2:
+        tb = _tb2
+    cleaned = re.sub(r"[_\-]+", " ", tb).strip()
     return cleaned or base
 
 
@@ -14000,8 +14965,10 @@ def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "")
 
     if src_text and len(src_text) >= 90:
         src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_text.lower()))
-        out_words = set(w for w in words if len(w) >= 4)
-        if src_words and out_words:
+        # v1.8.1: bez adresów www/e-mail i wyrazów z wielkiej litery (nazwy własne, sponsorzy, autorzy)
+        _ovp = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", plain)
+        out_words = {w.lower() for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", _ovp)}
+        if src_words and len(out_words) >= 10:
             overlap = len(src_words & out_words) / max(1, len(out_words))
             if overlap >= 0.45:
                 return False, f"wyciek języka źródłowego (zbieżność ze źródłem: {overlap:.0%})"
@@ -14529,9 +15496,13 @@ def proofread_html_chunk(
                         else:
                             min_len = 2
                             max_len = max(120, int(blk_txt_len * 2.5))
-                    elif blk_txt_len >= 250:
+                    elif blk_txt_len >= 600:
                         min_len = int(blk_txt_len * 0.78)
                         max_len = int(blk_txt_len * 1.32)
+                    elif blk_txt_len >= 250:
+                        # v1.8.1: krótki blok — korektor uzupełnia zgubione zdanie ze źródła (+1 zdanie = +40%)
+                        min_len = int(blk_txt_len * 0.75)
+                        max_len = int(blk_txt_len * 1.5)
                     elif blk_txt_len >= 80:
                         min_len = int(blk_txt_len * 0.68)
                         max_len = int(blk_txt_len * 1.45)
@@ -14732,6 +15703,32 @@ def _qg_looks_like_address_list(plain: str) -> bool:
     return markers >= 2
 
 
+_QG_NAME_JOIN_RE = re.compile(r"^(?:and|und|et|y|e|i|oraz|и|và|ve|en|og|och|of|the|for|de|del|der|van|von|la|le|&)$", re.I)
+
+
+def _qg_is_name_cell(text: str) -> bool:
+    """v1.8.1: komórka listy nazw (sponsorzy, fundacje, autorzy): krótka, bez zdań, głównie wyrazy z wielkiej litery."""
+    t = re.sub(r"\s+", " ", (text or "")).strip()
+    if not t or len(t) > 90 or re.search(r"[.!?;:]\s+[a-zà-ÿ]", t):
+        return False
+    words = [w for w in re.findall(r"[^\W\d_][^\s,()]*", t) if not _QG_NAME_JOIN_RE.match(w)]
+    if not words or len(words) > 10:
+        return False
+    caps = sum(1 for w in words if w[0].isupper())
+    return caps >= 2 and caps / len(words) >= 0.5 or (len(words) == 1 and words[0][0].isupper())
+
+
+def _qg_name_list_tables(soup: BeautifulSoup) -> list:
+    """v1.8.1: tabele będące listą nazw własnych (np. lista sponsorów OpenStax) — nie oceniamy w nich języka."""
+    out = []
+    for tb in soup.find_all("table"):
+        cells = [c.get_text(" ", strip=True) for c in tb.find_all(["td", "th"])]
+        cells = [c for c in cells if c]
+        if len(cells) >= 4 and sum(1 for c in cells if _qg_is_name_cell(c)) / len(cells) >= 0.7:
+            out.append(tb)
+    return out
+
+
 def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> str:
     plain = re.sub(r"\s+", " ", (text or "")).strip()
     if len(plain) < 75:
@@ -14747,6 +15744,10 @@ def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> st
             latin_w = [w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", plain.lower()) if not re.fullmatch(r"[ivxlcdm]+", w)]
             if len(latin_w) >= 10 and (not src_words or len(src_words & set(latin_w)) / max(1, len(set(latin_w))) >= 0.45):
                 return "ORIG"
+        return ""
+    # v1.8.1: akapit będący wzorem/tabelą LaTeX („$$\\begin{array}…”, „x^{2} & 2x \\\\”) to nie tekst do oceny języka
+    if re.search(r"\\(?:frac|begin|end|rule|sqrt|cdot|times|left|right|mathrm|text)\b|\$", plain) \
+            or len(re.findall(r"[=+^_{}&\\]", plain)) >= max(6, len(plain) // 25):
         return ""
     words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
     # v1.7.9z: liczby rzymskie (CXXXIX, CXL…) to nie słowa — lista numerów rozdziałów nie jest „bez polskich znaków”
@@ -14810,7 +15811,25 @@ def _qg_check_language_by_paragraphs(
     target_lang: str,
 ) -> list[str]:
     issues: list[str] = []
-    all_p_qg = [p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"]) if p.get_text(" ", strip=True)]
+    # v1.8.1: tabele-listy nazw (sponsorzy, fundacje) wyłączone z oceny języka — nazw się nie tłumaczy
+    _name_tbls = _qg_name_list_tables(soup)
+    if _name_tbls:
+        _ids = {id(t) for t in _name_tbls}
+        _eval = BeautifulSoup(str(soup), "html.parser")
+        for _tb in _qg_name_list_tables(_eval):
+            _tb.decompose()
+        _np = _eval.get_text(" ", strip=True)
+        if len(_np) < len(html_plain):
+            html_plain = _np
+    else:
+        _ids = set()
+    all_p_qg = [
+        p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"])
+        if p.get_text(" ", strip=True) and not any(id(par) in _ids for par in p.parents)
+    ]
+    # v1.8.1: do zbieżności z oryginałem nie liczymy adresów www/e-mail ani wyrazów z wielkiej litery (nazwy własne)
+    _ov_plain = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", html_plain)
+    _ov_words = {w.lower() for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", _ov_plain)}
     cit_share = (sum(1 for t in all_p_qg if _is_citation_text(t)) / len(all_p_qg)) if all_p_qg else 0.0
     tgt_prof = get_script_profile(target_lang)
     if len(html_plain) >= 90 and cit_share < 0.5:  # v1.7.6 (T5): paczka-bibliografia pomija miarę całościową
@@ -14824,7 +15843,7 @@ def _qg_check_language_by_paragraphs(
             elif src_plain and len(src_plain) >= 90 and tgt_share < 0.20:
                 words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
                 src_w = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_plain.lower()))
-                out_w = {w for w in words if len(w) >= 4}
+                out_w = _ov_words
                 if len(out_w) >= 15 and src_w:
                     ov = len(src_w & out_w) / max(1, len(out_w))
                     if ov >= 0.42:
@@ -14845,8 +15864,8 @@ def _qg_check_language_by_paragraphs(
                         issues.append("BRAK POLSKICH ZNAKÓW")
                 if src_plain and len(src_plain) >= 90:
                     src_w = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_plain.lower()))
-                    out_w = {w for w in words if len(w) >= 4}
-                    if src_w and out_w:
+                    out_w = _ov_words
+                    if src_w and len(out_w) >= 10:
                         ov = len(src_w & out_w) / max(1, len(out_w))
                         if ov >= 0.42:
                             issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({ov:.0%} zbieżności)")
@@ -14891,7 +15910,8 @@ def _qg_detect_duplicate_blocks(soup: BeautifulSoup) -> tuple[int, int, int]:
 
     for tag in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
         raw = tag.get_text(" ", strip=True)
-        norm = _normalize_text(raw)
+        # v1.8.1: wzory LaTeX ($…$, $$…$$) nie liczą się do podobieństwa — różne wzory mają te same \text, \frac, 10^{n}
+        norm = _normalize_text(re.sub(r"\$\$.*?\$\$|\$[^$]*\$", " ", raw, flags=re.S))
         if not norm:
             continue
         has_num = bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw))
@@ -15052,6 +16072,29 @@ def _qg_extract_chapter_num(title: str) -> str:
     return m.group(1) if m else ""
 
 
+_QG_TECH_BOOKMARK_RE = re.compile(
+    r"^\s*(?:front\s*matter|back\s*matter|main\s*matter|boilerplate|title\s*page|licen[cs]e|copyright|"
+    r"pg\s*boilerplate|project\s+gutenberg.*|materiały\s+wstępne|materiały\s+końcowe|treść\s+główna|szablon|"
+    r"strona\s+tytułowa|licencja|前置内容|样板内容|正文|版权(?:页)?|许可证?)\s*$", re.I)
+
+
+_QG_MISSING_ORIG: dict[str, str] = {}  # „tytuł (str. N)” → tytuł w oryginale (dla Bramki Jakości)
+
+
+def _qg_title_in_source(orig_title: str, src_plain: str) -> bool:
+    """Czy tytuł rozdziału z oryginalnego spisu występuje w tekście oryginału paczki (dopasowanie po słowach)."""
+    ws = [w for w in _strip_leading_chapter_num(_normalize_text(orig_title or "")).split() if len(w) >= 3]
+    if not ws:
+        return True
+    src_n = " " + _normalize_text(src_plain or "") + " "
+    if f" {' '.join(ws)} " in src_n:
+        return True  # tytuł w całości (także rozcięty przez OCR na słowa)
+    if len(ws) < 4:
+        return False
+    hit = sum(1 for w in ws if f" {w} " in src_n)
+    return hit >= int(len(ws) * 0.75 + 0.5)
+
+
 def _qg_check_toc_missing(
     chunk_soups: dict[int, BeautifulSoup],
     chunk_page_ranges: dict[int, tuple[int, int]],
@@ -15105,6 +16148,8 @@ def _qg_check_toc_missing(
             continue
         orig_title = str(item[3] if len(item) > 3 else tr_title).strip()
         match_tr = str(item[4] if len(item) > 4 else tr_title).strip()
+        if _QG_TECH_BOOKMARK_RE.match(orig_title) or _QG_TECH_BOOKMARK_RE.match(_strip_existing_toc_number(tr_title) or tr_title):
+            continue  # v1.8.1: zakładki techniczne PDF (Gutenberg/LaTeX), nie rozdziały
 
         # Ignoruj fałszywe wpisy TOC pochodzące z żywej paginy (np. 'Francisco Cândido Xavier...')
         if rh_set:
@@ -15175,7 +16220,9 @@ def _qg_check_toc_missing(
                     found = True
                     break
             if not found:
-                missing_by_chunk.setdefault(owner_chunk, []).append(f"{tr_title} (str. {orig_page})")
+                _miss_lbl = f"{tr_title} (str. {orig_page})"
+                _QG_MISSING_ORIG[_miss_lbl] = orig_title
+                missing_by_chunk.setdefault(owner_chunk, []).append(_miss_lbl)
 
     return missing_by_chunk
 
@@ -15237,7 +16284,7 @@ def _qg_audit_single_chunk(
         _j_parts = []
         for _jm in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', html_plain, flags=re.DOTALL):
             try:
-                _j_parts.append(json.loads(f'"{_jm.group(1)}"'))
+                _j_parts.append(json.loads(f'"{_escape_latex_in_json_text(_jm.group(1))}"'))
             except Exception:
                 _j_parts.append(_jm.group(1))
         if _j_parts:
@@ -15257,6 +16304,8 @@ def _qg_audit_single_chunk(
             warn.append('wyciek JSON ("output":) — rozpakowany przy składaniu')
     # v1.7.9zo: wzory zgubione przez Doclinga (znacznik widoczny w tekście, także przetłumaczony)
     _n_lost_f = len(re.findall(r"formula-not-decoded|wz[oó]r[\s-]+nie[\s-]*odkodowany|\[formula\]|\[wzór\]", html_plain, flags=re.I))
+    if not _n_lost_f:
+        _n_lost_f = len(_LOST_FORMULA_RE.findall(html_plain))  # v1.8.1: znacznik przetłumaczony („formuła-nie-dekodowana”)
     if _n_lost_f >= 3:
         crit.append(f"ZGUBIONE WZORY ({_n_lost_f} × formula-not-decoded)")
     _len_thr = get_length_thresholds(src_plain or "", target_lang, s_len)
@@ -15299,6 +16348,14 @@ def _qg_audit_single_chunk(
     crit.extend(_qg_check_language_by_paragraphs(soup, html_plain, lang_src, target_lang))
 
     is_low_vol = (ratio is not None and ratio < _len_thr["low_vol"])
+    # v1.8.1: tytuł, którego nie ma też w tekście ORYGINAŁU tej paczki (spis wskazuje inną stronę, np. wycięta próbka)
+    # — ponowne tłumaczenie nic nie da, więc to tylko ostrzeżenie, bez kosztownej auto-naprawy
+    if missing_toc_titles and src_plain and src_plain.strip():
+        _not_in_src = [t for t in missing_toc_titles
+                       if t in _QG_MISSING_ORIG and not _qg_title_in_source(_QG_MISSING_ORIG[t], src_plain)]
+        if _not_in_src:
+            warn.append("spis treści wskazuje rozdział, którego nie ma w oryginale tej paczki: " + ", ".join(_not_in_src[:6]))
+            missing_toc_titles = [t for t in missing_toc_titles if t not in _not_in_src]
     if missing_toc_titles:
         if is_low_vol or len(missing_toc_titles) >= 2:
             crit.append("BRAK ROZDZIAŁU Z TOC: " + ", ".join(missing_toc_titles))
@@ -15405,6 +16462,14 @@ def _qg_try_instant_dedupe_file(html_path: str) -> int:
         soup = BeautifulSoup(raw_html, "html.parser")
         body_html = soup.body.decode_contents() if soup.body else raw_html
         deduped_list, removed = deduplicate_adjacent_paragraphs([body_html])
+        # v1.8.1: seria akapitów przetłumaczona drugi raz innymi słowami
+        try:
+            _para_html, _para_n = remove_paraphrased_repeats_html(deduped_list[0])
+            if _para_n:
+                deduped_list = [_para_html]
+                removed += _para_n
+        except Exception:
+            pass
         if removed > 0:
             out_full = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{deduped_list[0]}\n</body></html>"
             with open(html_path, "w", encoding="utf-8") as f:
@@ -15655,12 +16720,8 @@ def run_quality_gate_and_heal(
                 chunk_pdf = os.path.join(output_dir, f"{chunk_prefix}.pdf")
                 if not os.path.exists(chunk_pdf) and pdf_reader is not None:
                     try:
-                        w_pdf = PdfWriter()
                         pages_to_add = [j for j in range(p_start - 1, min(p_end, len(pdf_reader.pages))) if (j + 1) not in skipped_toc_pages]
-                        for j in pages_to_add:
-                            w_pdf.add_page(pdf_reader.pages[j])
-                        with open(chunk_pdf, "wb") as f_cp:
-                            w_pdf.write(f_cp)
+                        write_clean_pdf_slice(pdf_reader, pages_to_add, chunk_pdf)
                         if chunk_pdf not in chunk_pdfs:
                             chunk_pdfs.append(chunk_pdf)
                     except Exception:
@@ -16561,6 +17622,130 @@ if __name__ == "__main__":
         print(f"Liczba stron:      {total_pages} (łącznie {total_chunks} paczek po {chunk_size} str.)")
     emit_progress(2, t_log("log_stage_chunks", done=len(progress.get("completed", {})), total=total_chunks))
 
+    # v1.8.1 „Vision 0.5”: wzrokowy audyt książki — dobiera ustawienia do jej rodzaju (zapis w progress.json)
+    if VISION_AUDIT and not is_epub and not PROOFREAD_ONLY:
+        try:
+            _profile = progress.get("book_profile") if isinstance(progress.get("book_profile"), dict) else {}
+            _fresh_audit = False
+            if not _profile or _profile.get("version") != _AUDIT_PROFILE_VERSION:
+                _a_chain = build_vision_engine_chain(
+                    ai_mode, globals().get("local_engine") if ai_mode == "local" else None,
+                    expert_chain, cloud_slots, env_proofread_chain or [])
+                _a_chain.sort(key=lambda e: (0 if "gemini" in (e.get("model_id") or "").lower() else 1))
+                if _a_chain:
+                    print("🔍 Audyt Vision książki: oglądam ok. 20 stron (okładka, spis, środek, koniec)…", flush=True)
+                    _profile = vision_book_audit(input_pdf, total_pages, _a_chain)
+                    if _profile:
+                        _fresh_audit = True
+                    else:
+                        print("   ℹ️ Audyt Vision bez wyniku (żaden model z obrazem nie zwrócił opisu stron — szczegóły wyżej) — ustawienia bez zmian.", flush=True)
+                else:
+                    print("ℹ️ Audyt Vision pominięty: brak modelu z obsługą obrazu (np. Gemini, Gemma 4).", flush=True)
+            else:
+                print("🔍 Audyt Vision: profil książki z poprzedniej sesji.", flush=True)
+            if _profile:
+                globals()["BOOK_KIND"] = _profile.get("kind") or "unknown"
+                print(f"   📖 Rodzaj: {_AUDIT_KIND_PL.get(BOOK_KIND, BOOK_KIND)} | okładka: {'TAK' if _profile.get('has_cover') else 'NIE'}"
+                      f" | wzory: {int(round(100 * float(_profile.get('formula_share') or 0)))}% stron treści"
+                      f" | rysunki: {_profile.get('figures', 0)} | spis treści: str. {_profile.get('toc_pages') or '—'}"
+                      f" | stopka redakcyjna: str. {_profile.get('imprint_pages') or '—'}"
+                      f" | model: {_profile.get('engine') or '?'}", flush=True)
+                # Zalecenia: klucz → opis do logu. Ustawienia tylko w bezpiecznym kierunku.
+                _has_chunks = bool(progress.get("completed")) or any(
+                    f.endswith(".html") and "_chunk_" in f and base_name.lower() in f.lower() for f in os.listdir(output_dir))
+                _want_start = 1 if _profile.get("has_cover") else 0
+                _recs: dict[str, str] = {}
+                if not rebuild_only and not _has_chunks and total_pages > 1 and _want_start != start_page:
+                    _recs["start_p2" if _want_start == 1 else "start_p1"] = (
+                        "okładka na str. 1 — tłumaczenie od str. 2" if _want_start == 1 else "brak okładki — tłumaczenie od str. 1")
+                if BOOK_KIND == "scientific" and not SCIENTIFIC_MODE:
+                    _recs["scientific"] = "włączono tryb naukowy (wzory jako notacja matematyczna)"
+                if NUMBER_TOC and _profile.get("chapter_numbering") == "word":
+                    _recs["no_toc_numbers"] = "wyłączono numerowanie spisu (książka ma własne „Rozdział I, II…”)"
+                if BOOK_KIND in ("scientific", "manual"):
+                    _recs["careful_filters"] = "ostrożne filtry składu (bez usuwania podobnych zdań w obliczeniach i procedurach)"
+                _accepted: list[str] = list(_recs)
+                if not _fresh_audit and isinstance(_profile.get("accepted"), list):
+                    _accepted = [k for k in _profile["accepted"] if k in _recs or k == "careful_filters"]
+                    if "careful_filters" in _accepted and "careful_filters" not in _recs:
+                        _recs["careful_filters"] = "ostrożne filtry składu (wybrane wcześniej)"
+                elif _fresh_audit and _recs and VISION_AUDIT_CONFIRM:
+                    _ans_path = os.path.join(output_dir, f"{base_name}_{lang_upper}_profile_answer.json")
+                    try:
+                        if os.path.exists(_ans_path):
+                            os.remove(_ans_path)
+                    except Exception:
+                        pass
+                    _msg = {k: _profile.get(k) for k in ("kind", "has_cover", "formula_share", "figures", "toc_pages",
+                                                         "imprint_pages", "engine", "scanned_pages", "two_column_pages")}
+                    _msg.update({"recs": list(_recs), "answer": _ans_path, "timeout": VISION_AUDIT_CONFIRM_TIMEOUT,
+                                 "book": os.path.basename(input_pdf)})
+                    print("@@BOOK_PROFILE:" + json.dumps(_msg, ensure_ascii=False) + "@@", flush=True)
+                    print(f"   ⏳ Czekam na potwierdzenie profilu w oknie programu (maks. {VISION_AUDIT_CONFIRM_TIMEOUT} s; "
+                          "potem stosuję zalecenia)…", flush=True)
+                    _t_end = time.time() + VISION_AUDIT_CONFIRM_TIMEOUT
+                    while time.time() < _t_end:
+                        if os.path.exists(_ans_path):
+                            time.sleep(0.2)
+                            try:
+                                with open(_ans_path, "r", encoding="utf-8") as _af:
+                                    _ans = json.load(_af)
+                                _accepted = [k for k in (_ans.get("accept") or []) if k in _recs]
+                                print("   ✅ Profil książki potwierdzony w oknie programu.", flush=True)
+                            except Exception:
+                                pass
+                            try:
+                                os.remove(_ans_path)
+                            except Exception:
+                                pass
+                            break
+                        time.sleep(0.5)
+                    else:
+                        print("   ⏱️ Brak odpowiedzi — stosuję zalecenia audytu.", flush=True)
+                if _fresh_audit:
+                    _profile["accepted"] = _accepted
+                    progress["book_profile"] = _profile
+                    save_progress(progress_file, progress)
+                _chg: list[str] = []
+                if "start_p2" in _accepted or "start_p1" in _accepted:
+                    start_page = _want_start
+                    total_chunks = math.ceil((total_pages - start_page) / chunk_size) if total_pages > start_page else 1
+                if "scientific" in _accepted:
+                    globals()["SCIENTIFIC_MODE"] = True
+                if "no_toc_numbers" in _accepted:
+                    globals()["NUMBER_TOC"] = False
+                if "careful_filters" in _accepted:
+                    globals()["CAREFUL_FILTERS"] = True
+                _chg = [_recs[k] for k in _accepted if k in _recs]
+                for _k in _recs:
+                    if _k not in _accepted:
+                        print(f"   ↩️ Audyt: pominięto na życzenie — {_recs[_k]}.", flush=True)
+                for _c in _chg:
+                    print(f"   ⚙️ Audyt: {_c}.", flush=True)
+                if int(_profile.get("scanned_pages") or 0) >= max(2, int(_profile.get("body_pages_seen") or 0) // 2):
+                    print("   ⚠️ Audyt: większość stron to skan bez warstwy tekstu — jakość zależy od OCR/Vision.", flush=True)
+                if int(_profile.get("two_column_pages") or 0) >= 2:
+                    print("   ℹ️ Audyt: układ dwukolumnowy na części stron.", flush=True)
+        except Exception as e_aud:
+            print(f"[!] Ostrzeżenie: audyt Vision pominięty: {e_aud}", flush=True)
+
+    # v1.8.1: zapisane paczki muszą mieć tę samą stronę startową — inaczej strony paczek się przesuwają
+    if not is_epub and not PROOFREAD_ONLY:
+        _sp_saved = progress.get("start_page")
+        _has_done = bool(progress.get("completed"))
+        if isinstance(_sp_saved, int) and _has_done and _sp_saved != start_page and 0 <= _sp_saved < total_pages:
+            print(f"⚠️ Zapisane paczki zaczynają się od str. {_sp_saved + 1}, a obecne ustawienie — od str. {start_page + 1}. "
+                  f"Używam zapisanej strony, żeby paczki nie przesunęły się względem oryginału "
+                  f"(nowy podział: zresetuj paczki w Analizatorze).", flush=True)
+            start_page = _sp_saved
+            total_chunks = math.ceil((total_pages - start_page) / chunk_size) if total_pages > start_page else 1
+        if progress.get("start_page") != start_page:
+            progress["start_page"] = start_page
+            try:
+                save_progress(progress_file, progress)
+            except Exception:
+                pass
+
     # Lokalny CPU (grafiki, okładka, żywe paginy) startuje w tle równolegle ze skanowaniem AI
     def _prep_pdf_assets():
         rh_local = detect_running_headers(input_pdf)
@@ -17256,7 +18441,6 @@ if __name__ == "__main__":
                         progress["failed"].append(idx_chunk)
                     continue
 
-                writer = PdfWriter()
                 pages_to_add = [j for j in range(i, end_page) if (j + 1) not in skipped_toc_pages]
                 if not pages_to_add:
                     stub_html = os.path.join(output_dir, f"{chunk_prefix}_toc_skipped.html")
@@ -17271,14 +18455,10 @@ if __name__ == "__main__":
                     _emit_pipeline_progress()
                     continue
 
-                for j in pages_to_add:
-                    writer.add_page(reader.pages[j])
-
                 chunk_pdf = os.path.join(output_dir, f"{chunk_prefix}.pdf")
                 chunk_pdfs.append(chunk_pdf)
                 if not (_docling_prefetch_pending(chunk_pdf) and os.path.exists(chunk_pdf)):
-                    with open(chunk_pdf, "wb") as f:
-                        writer.write(f)
+                    write_clean_pdf_slice(reader, pages_to_add, chunk_pdf)
                 # v1.7.9b: przygotuj w tle Doclinga dla NASTĘPNEJ paczki (tylko gdy szkic robi Google Translate)
                 if (
                     not PROOFREAD_ONLY and translation_chain and _is_google_translate_engine(translation_chain[0])
@@ -17294,11 +18474,7 @@ if __name__ == "__main__":
                             n_pages and str(n_idx) not in completed and not find_chunk_html(output_dir, n_prefix)
                             and not _docling_prefetch_pending(n_pdf)
                         ):
-                            n_writer = PdfWriter()
-                            for j in n_pages:
-                                n_writer.add_page(reader.pages[j])
-                            with open(n_pdf, "wb") as f_n:
-                                n_writer.write(f_n)
+                            write_clean_pdf_slice(reader, n_pages, n_pdf)
                             _docling_prefetch(n_pdf, doctranslate_exe)
                     except Exception:
                         pass
@@ -18243,6 +19419,8 @@ if __name__ == "__main__":
         total_num_dollar = 0
         total_latex_fixed = 0
         total_latex_readable = 0
+        total_math_merged = 0
+        total_math_tables = 0
         total_wall_split = 0
         lost_formula_report: list[tuple[int, int]] = []
         raw_latex_report: list[tuple[int, int]] = []
@@ -18300,18 +19478,36 @@ if __name__ == "__main__":
                 total_wall_split += _n_wall
             except Exception:
                 pass
+            _pics = None
+            if not is_epub:
+                _cpdf = next((cp for cp in chunk_pdfs if cp.endswith(f"_chunk_{idx}.pdf")), "")
+                _pics = load_docling_pics(_cpdf)
             cleaned_html = relocate_html_images(
                 cleaned_html, h_file, images_dir, base_name, idx, chunk_imgs, pages_str,
                 page_range=(p_start, p_end) if not is_epub else (0, 0),
                 global_seen_sigs=global_img_sigs,
+                docling_pics=_pics,
             )
             # v1.7.9zo: znaczniki zgubionych wzorów Doclinga nie mogą trafić do książki jako tekst
-            if re.search(r"formula-not-decoded|wz[oó]r[\s-]+nie[\s-]*odkodowany|\[formula\]", cleaned_html, flags=re.I):
-                _n_lf = len(re.findall(r"formula-not-decoded|wz[oó]r[\s-]+nie[\s-]*odkodowany|\[formula\]", cleaned_html, flags=re.I))
+            if re.search(r"formula-not-decoded", cleaned_html, flags=re.I) or _LOST_FORMULA_RE.search(cleaned_html):
+                _n_lf = len(re.findall(r"<!--\s*formula-not-decoded\s*-->", cleaned_html, flags=re.I)) + len(
+                    _LOST_FORMULA_RE.findall(re.sub(r"<!--\s*formula-not-decoded\s*-->", "", cleaned_html, flags=re.I)))
                 cleaned_html = re.sub(r"<!--\s*formula-not-decoded\s*-->", "", cleaned_html, flags=re.I)
                 cleaned_html = re.sub(r"\s*(?:formula-not-decoded|wz[oó]r[\s-]+nie[\s-]*odkodowany|\[formula\])\s*", " ", cleaned_html, flags=re.I)
+                cleaned_html = _LOST_FORMULA_RE.sub(" ", cleaned_html)
                 cleaned_html = re.sub(r"<p\b[^>]*>\s*</p>", "", cleaned_html)
                 lost_formula_report.append((idx, _n_lf))
+            # v1.8.1: blok $$…$$ rozcięty na akapity → jeden; bez trybu naukowego tabela array → tabela HTML
+            try:
+                cleaned_html, _n_mm = merge_split_display_math(cleaned_html)
+                total_math_merged += _n_mm
+                if not SCIENTIFIC_MODE:
+                    cleaned_html, _n_mt = display_math_arrays_to_tables(cleaned_html)
+                    total_math_tables += _n_mt
+            except Exception:
+                pass
+            # v1.8.1: resztki znacznika akapitu jako tekst („p>„Dzisiaj…”)
+            cleaned_html = re.sub(r"(<p\b[^>]*>)(\s*)(?:&lt;)?/?p&gt;", r"\1\2", cleaned_html)
             if FIX_SPURIOUS_LATEX:
                 cleaned_html, _n_numd = strip_numeric_dollar_math(cleaned_html)
                 total_num_dollar += _n_numd
@@ -18352,7 +19548,12 @@ if __name__ == "__main__":
 
         # v1.8.1: zdanie z końca akapitu powtórzone (innymi słowami) na początku następnego
         try:
-            chunk_sections, _n_dup_s = dedupe_boundary_sentences(chunk_sections)
+            _n_dup_s = 0
+            for _pass in (range(0) if CAREFUL_FILTERS else range(3)):
+                chunk_sections, _n_ds_pass = dedupe_boundary_sentences(chunk_sections)
+                _n_dup_s += _n_ds_pass
+                if not _n_ds_pass:
+                    break
             if _n_dup_s:
                 print(f"🧹 Usunięto {_n_dup_s} zdublowanych zdań na styku akapitów.")
         except Exception as e_ds:
@@ -18519,6 +19720,12 @@ if __name__ == "__main__":
         except Exception as e_fj:
             print(f"[!] Ostrzeżenie: sklejanie zdań przerwanych rysunkiem pominięte: {e_fj}")
         try:
+            chunk_sections, n_dcap = drop_repeated_captions(chunk_sections)
+            if n_dcap:
+                print(f"🖼️ Usunięto powtórzone podpisy rysunków: {n_dcap}.")
+        except Exception as e_dc:
+            print(f"[!] Ostrzeżenie: usuwanie powtórzonych podpisów pominięte: {e_dc}")
+        try:
             chunk_sections, n_loi_link, n_loi = link_list_of_illustrations(chunk_sections)
             if n_loi:
                 print(f"🖼️ Spis ilustracji: usunięto numery stron druku ({n_loi} poz.), linki do ilustracji: {n_loi_link}.")
@@ -18540,6 +19747,8 @@ if __name__ == "__main__":
             print(f"🧮 Usunięto znaki $ wokół {total_num_dollar} samych liczb („$2.11$” → „2.11”).")
         if total_latex_fixed:
             print(f"🧮 Naprawiono {total_latex_fixed} wzorów LaTeX zepsutych przez model („$ rac{{dy}}{{dx}}$” → „$\\frac{{dy}}{{dx}}$”).")
+        if total_math_merged or total_math_tables:
+            print(f"🧮 Wzory blokowe: scalono {total_math_merged} akapitów rozciętego „$$…$$”; tabele LaTeX → tabele: {total_math_tables}.")
         if total_latex_readable:
             print(f"🧮 Zamieniono {total_latex_readable} wzorów LaTeX na czytelny zapis („$\\frac{{1}}{{60}}$” → „1/60”, „x^{{2}}” → „x²”).")
         if raw_latex_report:
@@ -18809,7 +20018,8 @@ if __name__ == "__main__":
             if not os.path.isfile(full_p) or full_p in (final_pdf, final_epub):
                 continue
             low_f = fname.lower()
-            if low_f.endswith((".docling_cache.md", ".docling_sci_cache.md", ".docling_tmp.md", ".pr_tmp.html")):
+            if low_f.endswith((".docling_cache.md", ".docling_sci_cache.md", ".docling_tmp.md", ".pr_tmp.html",
+                               ".docling_pics.json", ".docling_sci_pics.json", ".docling_pics_tmp.json")):
                 try:
                     os.remove(full_p)
                 except OSError:
@@ -18817,8 +20027,17 @@ if __name__ == "__main__":
             elif low_f.endswith((".pdf", ".html")):
                 extra_chunk_files.append(full_p)
 
+        # v1.8.1: decyzja „Docling bez wzorów / bez Doclinga” służy wznowieniu tej samej książki — po jej ukończeniu
+        # (bez nieudanych paczek) jest usuwana, żeby nowe tłumaczenie od zera dało Doclingowi nową szansę
+        if not failed_chunks and chunk_pdfs:
+            _ds = _docling_state_path(chunk_pdfs[0])
+            if os.path.exists(_ds):
+                try:
+                    os.remove(_ds)
+                except OSError:
+                    pass
         for cp in chunk_pdfs:
-            for suffix in (".docling_cache.md", ".docling_sci_cache.md"):
+            for suffix in (".docling_cache.md", ".docling_sci_cache.md", ".docling_pics.json", ".docling_sci_pics.json"):
                 cache_f = cp + suffix
                 if os.path.exists(cache_f):
                     try:

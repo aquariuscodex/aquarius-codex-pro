@@ -24,7 +24,8 @@ A. PIERWSZE TŁUMACZENIE KSIĄŻKI
    • Język docelowy i Stron / paczkę (domyślnie 5; darmowe plany chmury: 2–3).
    • Pigułki: Od str. 1 (dokument bez okładki), Nr TOC (numeracja rozdziałów
      zgodna z oryginałem), Nauka (wzory), Bez myślenia (szybciej dla Gemma/Qwen),
-     Dyn. glosariusz, Opisy zdjęć AI.
+     Dyn. glosariusz, Opisy zdjęć AI, Audyt Vision (przed startem ogląda ok. 20 stron
+     i proponuje ustawienia w oknie „Profil książki”).
    • Zakładka Glosariusz: 🔍 Wykryj pojęcia lub wczytaj gotowy glosariusz.
      Kolumna 3 (✍️ Korekta człowieka) ma zawsze pierwszeństwo.
    • Ustawienia ⚙️ → folder eksportu (np. Dysk Google) — gotowe pliki trafią tam same.

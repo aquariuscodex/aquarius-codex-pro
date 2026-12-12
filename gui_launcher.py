@@ -503,6 +503,7 @@ DEFAULT_CONFIG = {
     "book_heading_bold": True,
     "book_heading_underline": False,
     "ai_image_captioning": True,
+    "vision_audit": True,
 }
 
 
@@ -1139,7 +1140,8 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   /* 4 minimalistyczne pigułki opcji (ikona + krótkie hasło) */
-  .hud-pills-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .hud-pills-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hud-pills-row > .hud-pill { flex: 1 1 auto; }
   .hud-pill {
     position: relative; display: flex; align-items: center; justify-content: center; gap: 5px;
     padding: 6px 6px; border-radius: 999px; cursor: pointer;
@@ -1616,6 +1618,12 @@ HTML_UI = r"""<!DOCTYPE html>
             <span>🖼️</span>
             <span id="lbl-pill-imgcap">AI Captions</span>
           </label>
+          <label class="hud-pill pill-sci" id="pill-opt-audit" data-tip-key="vision_audit">
+            <input type="checkbox" id="vision-audit" checked onchange="syncOptionPills()">
+            <span class="pill-dot"></span>
+            <span>👁️</span>
+            <span id="lbl-pill-audit">Vision Audit</span>
+          </label>
         </div>
 
         <!-- Wiersz 4: Tryby + ikony odświeżania i pełnych ustawień ról -->
@@ -1987,6 +1995,23 @@ HTML_UI = r"""<!DOCTYPE html>
     <div class="modal-head" id="modal-title"></div>
     <div class="modal-body" id="modal-body"></div>
     <div class="modal-foot"><button class="btn-clear" id="modal-close-btn" onclick="closeModal()">Close</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="bp-modal">
+  <div class="modal-card" style="width:600px;">
+    <div class="modal-head" id="bp-title">👁️ Book profile — recommended settings</div>
+    <div class="modal-body" style="white-space:normal;">
+      <div id="bp-book" style="color:#7dd3fc; font-weight:700; margin-bottom:6px;"></div>
+      <div id="bp-intro" style="margin-bottom:10px;"></div>
+      <div id="bp-facts" style="font-size:12.5px; color:#b6d4ee; margin-bottom:12px; line-height:1.7;"></div>
+      <div id="bp-recs" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <div id="bp-timer" style="margin-top:12px; font-size:12px; color:#f5c754;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="bp-keep" onclick="answerBookProfile(false)">Keep my settings</button>
+      <button class="btn-primary-sm" id="bp-apply" onclick="answerBookProfile(true)">✅ Apply</button>
+    </div>
   </div>
 </div>
 
@@ -2533,6 +2558,7 @@ HTML_UI = r"""<!DOCTYPE html>
       ['pill-opt-sci', 'scientific-mode'],
       ['pill-opt-reas', 'disable-reasoning'],
       ['pill-opt-imgcap', 'ai-image-captioning'],
+      ['pill-opt-audit', 'vision-audit'],
       ['pill-pr-imgcap', 'pr-ai-image-captioning'],
       ['pill-rep-toc', 'rep-number-toc'],
       ['pill-pr-toc', 'pr-number-toc'],
@@ -3017,6 +3043,7 @@ HTML_UI = r"""<!DOCTYPE html>
     if (directTitle || directBody) return { title: directTitle || '', body: directBody || '' };
     const key = el.getAttribute('data-tip-key');
     if (!key) return null;
+    if (key === 'preset') return presetTooltipData(el);
     const t = STATE.i18n || {};
     const map = {
       p1: [t.tip_p1_title || 'Translate from page 1', t.tip_p1_body || 'Skips cover extraction and translates from page 1.\nIdeal for articles, papers, and text documents.'],
@@ -3073,6 +3100,7 @@ HTML_UI = r"""<!DOCTYPE html>
       pr_profile_mini: [t.tip_pr_profile_mini_title || '📜 Active glossary\\ profile', t.tip_pr_profile_mini_body || 'Select which reusable rules.txt & prompt_template.txt profile the AI Teacher uses for this book.'],
       typo_btn: [t.tip_typo_title || '🔤 Book Font & Chapter Style', t.tip_typo_body || 'Choose font family, body text size, chapter heading size, bold, and underline (applies to PDF & EPUB 3).'],
       img_cap: [t.tip_img_cap_title || '🖼️ AI Image Captioning (Vision)', t.tip_img_cap_body || 'Generates short captions ONLY for images that have no original author caption and no embedded text. Existing captions stay 1:1 untouched.'],
+      vision_audit: [t.tip_vision_audit_title || '👁️ Vision Audit of the book', t.tip_vision_audit_body || 'Before translating, a vision model looks at ~20 pages and recommends settings for this book type. You confirm them in a window before the start.'],
       queue_manager: [_qL('tip_title'), _qL('tip_body')],
     };
     const item = map[key];
@@ -3144,7 +3172,7 @@ HTML_UI = r"""<!DOCTYPE html>
     { key: "cohere", label: "Cohere — Command A (Free)", model: "command-a-03-2025", url: "https://api.cohere.ai/compatibility/v1", suggestions: ["command-a-03-2025", "command-r-plus-08-2024"] },
     { key: "mistral", label: "Mistral AI — Small / Medium", model: "mistral-small-latest", url: "https://api.mistral.ai/v1", suggestions: ["mistral-small-latest", "mistral-medium-latest", "open-mistral-nemo"] },
     { key: "nvidia", label: "NVIDIA NIM (Free Dev API)", model: "mistralai/mistral-large-4", url: "https://integrate.api.nvidia.com/v1", suggestions: ["mistralai/mistral-large-4", "moonshotai/kimi-k3.1-pro", "deepseek-ai/deepseek-v4-flash"] },
-    { key: "deepseek", label: "DeepSeek API (Low-cost Pro)", model: "deepseek-chat", url: "https://api.deepseek.com/v1", suggestions: ["deepseek-chat", "deepseek-reasoner"] },
+    { key: "deepseek", label: "DeepSeek API (Low-cost · ½ price off-peak)", model: "deepseek-flash", url: "https://api.deepseek.com/v1", suggestions: ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"] },
     { key: "cerebras", label: "Cerebras (Ultra-Fast)", model: "gpt-oss-120b", url: "https://api.cerebras.ai/v1", suggestions: ["gpt-oss-120b", "qwen-3.8-27b"] },
     { key: "zai", label: "Z.ai — GLM Flash (Free)", model: "glm-4.5-flash", url: "https://api.z.ai/api/paas/v4", suggestions: ["glm-4.5-flash", "glm-4.7-flash"] },
     { key: "google_translate", label: "Google Translate (Free / No API key)", model: "google-translate", url: "https://translate.googleapis.com/translate_a/single", suggestions: ["google-translate"] },
@@ -3155,6 +3183,37 @@ HTML_UI = r"""<!DOCTYPE html>
     const clean = (url || "").trim().replace(/\/+$/, "");
     const entry = VERIFIED_PROVIDERS[clean];
     return (entry && Array.isArray(entry.models)) ? entry.models : [];
+  }
+
+  // v1.8.1: chmurka nad polem „Preset” — ceny i godziny szczytu wybranego dostawcy (DeepSeek: liczone na żywo)
+  function deepseekPeakInfo() {
+    const d = new Date();
+    const hh = h => {
+      const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, 0));
+      return String(x.getHours()).padStart(2, '0') + ':00';
+    };
+    const ranges = `${hh(1)}–${hh(4)}, ${hh(6)}–${hh(10)}`;
+    const wd = d.getUTCDay();
+    const uh = d.getUTCHours() + d.getUTCMinutes() / 60;
+    const peak = wd >= 1 && wd <= 5 && ((uh >= 1 && uh < 4) || (uh >= 6 && uh < 10));
+    return { ranges, peak };
+  }
+  function presetTooltipData(el) {
+    const t = STATE.i18n || {};
+    const pk = (el && el.value) || '';
+    if (pk === 'deepseek') {
+      const info = deepseekPeakInfo();
+      const now = info.peak ? (t.tip_preset_now_peak || '🔴 peak (more expensive)') : (t.tip_preset_now_offpeak || '🟢 off-peak (cheaper)');
+      const body = (t.tip_preset_deepseek_body || 'Peak (Mon–Fri, your time): {PEAK} — double price.\nOff-peak: half price.\nNow: {NOW}')
+        .replace('{PEAK}', info.ranges).replace('{NOW}', now);
+      return { title: t.tip_preset_deepseek_title || '💰 DeepSeek — peak hours and prices', body };
+    }
+    if (pk === 'gemini') {
+      return { title: t.tip_preset_gemini_title || '💰 Google Gemini — prices',
+               body: t.tip_preset_gemini_body || 'gemini-3.6-flash: $0.75 / $3.75 per 1M tokens until 31.12.2026, then $1.50 / $7.50.' };
+    }
+    return { title: t.tip_preset_title || 'Provider preset',
+             body: t.tip_preset_body || 'Pick an AI provider — the address and model fill in automatically.' };
   }
 
   function populatePresetSelects() {
@@ -3171,6 +3230,7 @@ HTML_UI = r"""<!DOCTYPE html>
       });
       if (cur) sel.value = cur;
     });
+    document.querySelectorAll('select[id$="-preset"]').forEach(s => s.setAttribute('data-tip-key', 'preset'));
   }
 
   function providerHasKey(pk) {
@@ -3964,6 +4024,7 @@ HTML_UI = r"""<!DOCTYPE html>
     setTxt('lbl-pill-sci', t.pill_sci || 'Science');
     setTxt('lbl-pill-reas', t.pill_no_think || 'No Think');
     setTxt('lbl-pill-imgcap', t.pill_img_cap || 'AI Captions');
+    setTxt('lbl-pill-audit', t.pill_vision_audit || 'Vision Audit');
     setTxt('lbl-pr-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pr-pill-toc', t.pill_number_toc || 'TOC No.');
     setTxt('lbl-pr-pill-reas', t.pill_no_think || 'No Think');
@@ -4433,6 +4494,7 @@ HTML_UI = r"""<!DOCTYPE html>
       term_guardian: document.getElementById('term-guardian')?.checked !== false,
       dynamic_glossary_ai: document.getElementById('dynamic-glossary-ai')?.checked !== false,
       ai_image_captioning: document.getElementById('ai-image-captioning')?.checked !== false,
+      vision_audit: document.getElementById('vision-audit')?.checked !== false,
       glossary_profile: document.getElementById('glossary-profile')?.value || 'default',
       pr_tab_mode: STATE.pr_tab_mode || 'repair',
       book_font_family: document.getElementById('book-font-family')?.value || 'georgia',
@@ -5548,6 +5610,61 @@ HTML_UI = r"""<!DOCTYPE html>
   }
   function closeModal() { document.getElementById('modal').classList.remove('open'); }
 
+  // ---- v1.8.1: okno „Profil książki” po audycie Vision ----
+  let BP_STATE = null;
+  function showBookProfile(d) {
+    const t = STATE.i18n || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const esc = (v) => String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    if (BP_STATE && BP_STATE.timer) clearInterval(BP_STATE.timer);
+    BP_STATE = { answer: d.answer, recs: d.recs || [], left: parseInt(d.timeout || 120, 10) - 5, timer: null };
+    set('bp-title', t.bp_title || '👁️ Book profile — recommended settings');
+    set('bp-book', d.book || '');
+    set('bp-intro', t.bp_intro || 'A vision model looked at ~20 pages of this book. Untick what you do not want, then click Apply.');
+    set('bp-keep', t.bp_keep || 'Keep my settings');
+    set('bp-apply', t.bp_apply || '✅ Apply');
+    const kind = t['bp_kind_' + (d.kind || 'unknown')] || d.kind || '?';
+    const yes = t.bp_yes || 'yes', no = t.bp_no || 'no';
+    const pages = (a) => (a && a.length) ? a.join(', ') : '—';
+    const facts = [
+      [t.bp_f_kind || 'Book type', kind],
+      [t.bp_f_cover || 'Cover on page 1', d.has_cover ? yes : no],
+      [t.bp_f_formulas || 'Pages with formulas', Math.round(100 * (d.formula_share || 0)) + '%'],
+      [t.bp_f_figures || 'Figures (in sampled pages)', d.figures || 0],
+      [t.bp_f_toc || 'Table of contents (pages)', pages(d.toc_pages)],
+      [t.bp_f_imprint || 'Imprint page (kept untranslated)', pages(d.imprint_pages)],
+      [t.bp_f_engine || 'Vision model', d.engine || '?'],
+    ];
+    if ((d.scanned_pages || 0) >= 2) facts.push([t.bp_f_scan || 'Scanned pages (no text layer)', d.scanned_pages]);
+    if ((d.two_column_pages || 0) >= 2) facts.push([t.bp_f_cols || 'Two-column pages', d.two_column_pages]);
+    document.getElementById('bp-facts').innerHTML = facts.map(([k, v]) => '<b>' + esc(k) + ':</b> ' + esc(v)).join('<br>');
+    const fb = {
+      start_p2: '📄 Translate from page 2 (page 1 is the cover)',
+      start_p1: '📄 Translate from page 1 (no cover)',
+      scientific: '🧪 Turn on scientific mode (formulas as maths notation)',
+      no_toc_numbers: '🔢 Turn off TOC numbering (the book has its own “Chapter I, II…”)',
+      careful_filters: '🛡️ Careful layout filters (keep similar sentences in calculations and procedures)',
+    };
+    document.getElementById('bp-recs').innerHTML = BP_STATE.recs.length
+      ? BP_STATE.recs.map(k => '<label class="check-row" style="font-size:13px;"><input type="checkbox" class="bp-chk" value="' + esc(k) + '" checked><span>' + esc(t['bp_rec_' + k] || fb[k] || k) + '</span></label>').join('')
+      : '<i>' + esc(t.bp_none || 'No changes needed — your settings fit this book.') + '</i>';
+    const tick = () => {
+      set('bp-timer', (t.bp_timer || 'Without an answer the recommendations are applied in {n} s.').replace('{n}', Math.max(0, BP_STATE.left)));
+      if (BP_STATE.left-- <= 0) answerBookProfile(true);
+    };
+    tick();
+    BP_STATE.timer = setInterval(tick, 1000);
+    document.getElementById('bp-modal').classList.add('open');
+  }
+  async function answerBookProfile(apply) {
+    if (!BP_STATE) return;
+    const st = BP_STATE; BP_STATE = null;
+    if (st.timer) clearInterval(st.timer);
+    const keys = apply ? Array.from(document.querySelectorAll('#bp-recs .bp-chk')).filter(c => c.checked).map(c => c.value) : [];
+    document.getElementById('bp-modal').classList.remove('open');
+    try { await pywebview.api.answer_book_profile(st.answer, keys); } catch (e) {}
+  }
+
   // ---- v1.7.9: aktywacja licencji Non-Commercial ----
   let ACT_LOCKED = false;
   let ACT_STATE = { activated: false, required: false };
@@ -5854,6 +5971,7 @@ HTML_UI = r"""<!DOCTYPE html>
     if (tgEl) tgEl.checked = init.cfg.term_guardian !== false;
     syncDynamicGlossaryAI(init.cfg.dynamic_glossary_ai !== false);
     syncAiImageCaptioning(init.cfg.ai_image_captioning !== false);
+    { const va = document.getElementById('vision-audit'); if (va) va.checked = init.cfg.vision_audit !== false; syncOptionPills(); }
     document.getElementById('model-id').value = init.cfg.model_id;
     document.getElementById('api-url').value = init.cfg.api_url;
     document.getElementById('api-key').value = init.cfg.api_key;
@@ -6889,6 +7007,22 @@ class HermesAPI:
             f.write(DEFAULT_PROMPT_TEMPLATE_TXT)
         return {"ok": True, "prompt_template": DEFAULT_PROMPT_TEMPLATE_TXT}
 
+    def answer_book_profile(self, answer_path: str, accept: list) -> dict:
+        """v1.8.1: odpowiedź z okna „Profil książki” (audyt Vision) — plik czytany przez tłumacza."""
+        try:
+            ap = os.path.abspath(str(answer_path or ""))
+            if not ap.endswith("_profile_answer.json") or not os.path.isdir(os.path.dirname(ap)):
+                return {"ok": False}
+            allowed = {"start_p1", "start_p2", "scientific", "no_toc_numbers", "careful_filters"}
+            keys = [str(k) for k in (accept or []) if str(k) in allowed]
+            tmp = ap + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"accept": keys}, f)
+            os.replace(tmp, ap)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def open_glossary_folder(self):
         os.makedirs(GLOSSARY_DIR, exist_ok=True)
         self._open_folder_native(GLOSSARY_DIR)
@@ -7254,6 +7388,8 @@ class HermesAPI:
         env["AQUARIUS_TERM_GUARDIAN"] = "1" if payload.get("term_guardian", True) else "0"
         env["AQUARIUS_DYNAMIC_GLOSSARY_AI"] = "1" if payload.get("dynamic_glossary_ai", True) else "0"
         env["AQUARIUS_AI_IMAGE_CAPTIONING"] = "1" if payload.get("ai_image_captioning", True) else "0"
+        env["AQUARIUS_VISION_AUDIT"] = "1" if payload.get("vision_audit", True) else "0"
+        env["AQUARIUS_VISION_AUDIT_CONFIRM"] = "1"
         env["AQUARIUS_GLOSSARY_DIR"] = GLOSSARY_DIR
         env["AQUARIUS_GLOSSARY_PROFILE"] = (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip()
         env["AQUARIUS_FONT_FAMILY"] = str(payload.get("book_font_family") or self._cfg.get("book_font_family", "georgia") or "georgia").strip().lower()
@@ -7904,6 +8040,7 @@ class HermesAPI:
             "term_guardian": bool(payload.get("term_guardian", True)),
             "dynamic_glossary_ai": bool(payload.get("dynamic_glossary_ai", True)),
             "ai_image_captioning": bool(payload.get("ai_image_captioning", True)),
+            "vision_audit": bool(payload.get("vision_audit", True)),
             "glossary_profile": (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip(),
             "pr_tab_mode": (payload.get("pr_tab_mode") or self._cfg.get("pr_tab_mode", "repair") or "repair").strip(),
             "book_font_family": str(payload.get("book_font_family") or self._cfg.get("book_font_family", "georgia") or "georgia").strip().lower(),
@@ -8069,6 +8206,18 @@ class HermesAPI:
                             m_stage = re.match(r"^@@PROGRESS:(\d+)\|(.*)@@$", line.strip())
                             if m_stage:
                                 self._js(f"setProgress({int(m_stage.group(1))}, {json.dumps(m_stage.group(2))})")
+                                continue
+                            m_bp = re.match(r"^@@BOOK_PROFILE:(\{.*\})@@$", line.strip())
+                            if m_bp:
+                                try:
+                                    # v1.8.1: osobny wątek — okno profilu nie może wstrzymać czytania logu tłumacza
+                                    threading.Thread(
+                                        target=self._js,
+                                        args=(f"showBookProfile({json.dumps(json.loads(m_bp.group(1)))})",),
+                                        daemon=True,
+                                    ).start()
+                                except Exception:
+                                    pass
                                 continue
                             self._js(f"appendLog({json.dumps(line)})")
                             if any(k in line for k in (
