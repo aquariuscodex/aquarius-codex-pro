@@ -65,3 +65,9 @@ class TestLicensingAndGuiApis:
         assert gl.HermesAPI is not None
         an_bundle = ga.get_i18n_bundle("pl")
         assert isinstance(an_bundle, dict) and len(an_bundle) >= 200
+
+    def test_hex_cards_sorted_by_pipeline_stage_order(self):
+        app_js = (ROOT / "acx_gui/ui/translator/app.js").read_text(encoding="utf-8")
+        assert "function _hexCardStageRank(" in app_js
+        assert "function _stripCardNumPrefix(" in app_js
+        assert ".sort((a, b) => a.rank - b.rank)" in app_js

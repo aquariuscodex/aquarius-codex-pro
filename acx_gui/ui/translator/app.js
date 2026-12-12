@@ -305,6 +305,26 @@
     return chips.join('');
   }
 
+  function _hexCardStageRank(card, origIdx) {
+    if (card.off) return 900 + origIdx;
+    const prim = Array.isArray(card.primaryRoles) ? card.primaryRoles : [];
+    const back = Array.isArray(card.backupRoles) ? card.backupRoles : [];
+    if (prim.length > 0) {
+      const firstRole = Math.min(...prim);
+      // Aktywne etapy wg kolejności pracy programu: #1/#2 -> #3 -> #4 (karta Korekty tuż po głównym silniku #4)
+      return firstRole * 100 + (card.isProofreadCard ? 20 : 0) + origIdx;
+    }
+    if (back.length > 0) {
+      // Czysty zapas (↻) zawsze na końcu po wszystkich aktywnych etapach #1-#4
+      return 600 + Math.min(...back) * 10 + origIdx;
+    }
+    return 800 + origIdx;
+  }
+
+  function _stripCardNumPrefix(title) {
+    return String(title || '').replace(/^\s*\d+\.\s*/, '').trim();
+  }
+
   function renderHexCards() {
     const grid = document.getElementById('hex-cards-grid');
     if (!grid) return;
@@ -329,7 +349,7 @@
         role: lPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
         model: _shortModel(prModel),
         stKey: (lPrSrc === 'same') ? 'local' : 'lpr', focus: 'lpr', off: !lPrOn,
-        primaryRoles: lPrOn ? [4] : [], backupRoles: [],
+        primaryRoles: lPrOn ? [4] : [], backupRoles: [], isProofreadCard: true,
       });
     } else if (mode === 'hybrid') {
       const hAn = document.getElementById('hybrid-analysis-engine')?.value || 'cloud';
@@ -361,45 +381,57 @@
 
       const c4Primary = [];
       const c4Backup = [];
-      if (hDraft === 'google_translate' && !exp2On) {
+      const exp2ModelRaw = document.getElementById('expert2-model-id')?.value || '';
+      if (hDraft === 'google_translate') {
         c4Primary.push(3);
+        if (exp2On) {
+          c4Backup.push(1, 2);
+          if (hPrOn && hPrSrc !== 'local') c4Backup.push(4);
+        }
       } else if (exp2On) {
-        if (hDraft === 'google_translate') c4Primary.push(3);
-        c4Backup.push(1, 2);
-        if (hDraft !== 'google_translate') c4Backup.push(3);
+        c4Backup.push(1, 2, 3);
         if (hPrOn && hPrSrc !== 'local') c4Backup.push(4);
       }
 
-      const card4Model = exp2On ? document.getElementById('expert2-model-id')?.value : (hDraft === 'google_translate' ? 'google-translate' : (t.hex_standby || 'Standby'));
-      const card4StKey = exp2On ? 'exp2' : (hDraft === 'google_translate' ? 'h_gt' : '');
+      // v2.0: gdy #3 Draft robi Google Translate, wyraźnie pokazujemy google-translate zamiast mylącego modelu exp2
+      const card4Title = (hDraft === 'google_translate')
+        ? (t.hex_draft_title || 'Cloud Draft')
+        : (exp2On ? (t.hex_c2_title || 'Cloud #2') : (t.hex_draft_title || 'Cloud Draft'));
+      const card4Role = (hDraft === 'google_translate')
+        ? (exp2On ? '#3 Draft (GT) + Zapas' : (t.hex_draft_role || '#3 Draft / Roles'))
+        : (exp2On ? (t.hex_c2_role || 'Backup / Parallel') : (t.hex_standby || 'Standby'));
+      const card4Model = (hDraft === 'google_translate')
+        ? (exp2On && exp2ModelRaw ? `google-translate + ${_shortModel(exp2ModelRaw)}` : 'google-translate')
+        : (exp2On ? _shortModel(exp2ModelRaw) : (t.hex_standby || 'Standby'));
+      const card4StKey = (hDraft === 'google_translate') ? (exp2On ? 'exp2' : 'h_gt') : (exp2On ? 'exp2' : '');
 
       cards.push({
-        title: t.hex_local_title || '1. Local Engine',
-        role: t.hex_local_role || 'LM Studio / LAN',
-        model: _shortModel(document.getElementById('model-id')?.value),
-        stKey: 'local', focus: 'local', off: false,
-        primaryRoles: locPrimary, backupRoles: locBackup,
-      });
-      cards.push({
-        title: t.hex_pr_title || '2. AI Proofread',
-        role: hPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
-        model: _shortModel(prModel),
-        stKey: prStKey, focus: 'hpr', off: !hPrOn,
-        primaryRoles: hPrOn ? [4] : [], backupRoles: [],
-      });
-      cards.push({
-        title: t.hex_c1_title || '3. Cloud #1',
+        title: t.hex_c1_title || 'Cloud #1',
         role: t.hex_c1_role || 'TOC / Glossary / #4',
         model: _shortModel(document.getElementById('expert-model-id')?.value),
         stKey: 'exp1', focus: 'exp1', off: false,
         primaryRoles: c1Primary, backupRoles: c1Backup,
       });
       cards.push({
-        title: exp2On ? (t.hex_c2_title || '4. Cloud #2') : (t.hex_draft_title || '4. Cloud Draft'),
-        role: exp2On ? (t.hex_c2_role || 'Backup / Parallel') : (t.hex_draft_role || '#3 Draft / Roles'),
-        model: _shortModel(card4Model),
+        title: card4Title,
+        role: card4Role,
+        model: card4Model,
         stKey: card4StKey, focus: 'exp2', off: (!exp2On && hDraft !== 'google_translate'),
         primaryRoles: c4Primary, backupRoles: c4Backup,
+      });
+      cards.push({
+        title: t.hex_pr_title || 'AI Proofread',
+        role: hPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
+        model: _shortModel(prModel),
+        stKey: prStKey, focus: 'hpr', off: !hPrOn,
+        primaryRoles: hPrOn ? [4] : [], backupRoles: [], isProofreadCard: true,
+      });
+      cards.push({
+        title: t.hex_local_title || 'Local Engine',
+        role: t.hex_local_role || 'LM Studio / LAN',
+        model: _shortModel(document.getElementById('model-id')?.value),
+        stKey: 'local', focus: 'local', off: false,
+        primaryRoles: locPrimary, backupRoles: locBackup,
       });
     } else {
       const cPrOn = !!document.getElementById('cloud-pr-enabled')?.checked;
@@ -411,34 +443,43 @@
       else if (cPrSrc === 'custom') { cPrModel = document.getElementById('cloud-pr-model')?.value; cPrStKey = 'cpr'; }
 
       cards.push({
-        title: '1. Cloud #1', role: t.hex_cloud_primary || 'Primary',
+        title: 'Cloud #1', role: t.hex_cloud_primary || 'Primary',
         model: _shortModel(document.getElementById('c1-model')?.value), stKey: 'c1', focus: 'c1', off: false,
         primaryRoles: (cPrOn && cPrSrc === 'cascade') ? [1, 2, 3, 4] : [1, 2, 3],
         backupRoles: (cPrOn && cPrSrc !== 'cascade') ? [4] : [],
       });
       cards.push({
-        title: '2. Cloud #2', role: t.hex_cloud_backup || 'Failover / #4',
+        title: t.hex_pr_cloud_title || 'AI Proofread',
+        role: cPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
+        model: _shortModel(cPrModel), stKey: cPrStKey, focus: 'cpr', off: !cPrOn,
+        primaryRoles: cPrOn ? [4] : [], backupRoles: [], isProofreadCard: true,
+      });
+      cards.push({
+        title: 'Cloud #2', role: t.hex_cloud_backup || 'Failover / #4',
         model: _shortModel(document.getElementById('c2-model')?.value), stKey: 'c2', focus: 'c2', off: false,
         primaryRoles: (cPrOn && cPrSrc === 'slot2') ? [4] : [],
         backupRoles: cPrOn ? (cPrSrc === 'slot2' ? [1, 2, 3] : [1, 2, 3, 4]) : [1, 2, 3],
       });
       cards.push({
-        title: '3. Cloud #3', role: t.hex_cloud_gt || 'Backup / GT',
+        title: 'Cloud #3', role: t.hex_cloud_gt || 'Backup / GT',
         model: _shortModel(document.getElementById('c3-model')?.value), stKey: 'c3', focus: 'c3', off: false,
         primaryRoles: [], backupRoles: [3],
       });
-      cards.push({
-        title: t.hex_pr_cloud_title || '4. AI Proofread',
-        role: cPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
-        model: _shortModel(cPrModel), stKey: cPrStKey, focus: 'cpr', off: !cPrOn,
-        primaryRoles: cPrOn ? [4] : [], backupRoles: [],
-      });
     }
 
-    grid.className = 'hex-grid' + (cards.length <= 2 ? ' cols-2' : '');
+    // v2.0 Wariant A: układamy karty dokładnie w kolejności pracy programu (#1/#2 -> #3 -> #4 -> ↻ Zapas -> Wyłączone)
+    const ordered = cards
+      .map((card, idx) => ({ card, rank: _hexCardStageRank(card, idx) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map((item, pos) => ({
+        ...item.card,
+        title: `${pos + 1}. ${_stripCardNumPrefix(item.card.title)}`,
+      }));
+
+    grid.className = 'hex-grid' + (ordered.length <= 2 ? ' cols-2' : '');
     grid.innerHTML = '';
     const gearLbl = t.hex_gear_btn || '⚙';
-    cards.forEach(c => {
+    ordered.forEach(c => {
       const wrap = document.createElement('div');
       wrap.className = 'hex-card-wrap ' + _hexStatusClass(c.stKey, c.off);
       const stInfo = c.stKey ? _statusText(LAST_STATUSES[c.stKey]) : (t.hex_standby || 'Standby');
