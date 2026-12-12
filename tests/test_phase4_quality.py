@@ -388,7 +388,7 @@ class TestImageLabelsV2:
         assert box_matches_text("Energy (kJ)", 30, 70, fp) is False  # model box on stacked axis numbers
         assert box_matches_text("Drop of oil", 115, 22, fp) is True
 
-    def test_book_runner_caches_v5_and_never_caches_read_errors(self, tmp_path):
+    def test_book_runner_caches_v6_and_never_caches_read_errors(self, tmp_path):
         from acx_core.builders.image_translate import translate_book_images_safe
 
         img_dir = tmp_path / "imgs"
@@ -416,7 +416,7 @@ class TestImageLabelsV2:
         assert st["applied"] == 1 and st["labels"] == 2
         assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
         assert fig.read_bytes() != orig_bytes
-        assert "strona_001_img_1.png|pl|v5|ai" in progress["translated_images"]
+        assert "strona_001_img_1.png|pl|v6|ai" in progress["translated_images"]
         st2 = translate_book_images_safe(sections, str(img_dir), "pl", "Polish", chain, progress=progress,
                                          call_vision=fake_vision, text_chain=chain, call_text=fake_text, verify=False)
         assert st2["cached"] == 1 and calls["vision"] == 1
@@ -429,7 +429,7 @@ class TestImageLabelsV2:
                                          progress=progress2, call_vision=lambda e, m: "Sorry, I can't help.",
                                          text_chain=chain, call_text=fake_text, verify=False)
         assert st3["errors"] == 1
-        assert "strona_002_img_1.png|pl|v5|ai" not in progress2.get("translated_images", {})
+        assert "strona_002_img_1.png|pl|v6|ai" not in progress2.get("translated_images", {})
 
     # --- RapidOCR (v2.0, 12.12.2026) --------------------------------------------------------------------------
     @staticmethod
@@ -505,7 +505,7 @@ class TestImageLabelsV2:
         assert calls["vision"] == 0 and calls["text"] == 1  # OCR reads, the model only translates
         assert fig.read_bytes() != orig_bytes
         assert (img_dir / "_orig_img" / "strona_003_img_1.png").read_bytes() == orig_bytes
-        assert "strona_003_img_1.png|pl|v5|ocr" in progress["translated_images"]
+        assert "strona_003_img_1.png|pl|v6|ocr" in progress["translated_images"]
 
     def test_render_margin_clipped_at_image_edge(self, tmp_path):
         from acx_core.builders import image_translate as it
@@ -545,7 +545,7 @@ class TestImageLabelsV2:
         ]
         words, kept = it.clean_ocr_lines(im, lines)
         texts = [w["text"] for w in words]
-        assert texts == ["Significantfigures", "High conductivity"]
+        assert texts == ["Significant figures", "High conductivity"]  # space restored from the pixel gap
         assert words[0]["box"][0] >= 118  # box moved past the leader line, the line is not erased
         assert {k["text"] for k in kept} == {"KCI", "C8H18"}  # formulas keep their pixels, never glued to words
 
@@ -585,6 +585,48 @@ class TestImageLabelsV2:
         im = Image.new("RGB", (300, 300), (255, 255, 255))
         labs, _, _ = it.detect_image_labels_ocr(im, self._fake_rapid([((10, 50, 40, 200), "Energy (kJ)", 0.95)]))
         assert labs and labs[0].status == "tilted"  # rotated axis title -> whole figure stays original
+
+    def test_respace_from_pixel_gaps_and_row_merge_of_different_heights(self):
+        from PIL import ImageDraw
+        from acx_core.builders import image_translate as it
+
+        im = Image.new("RGB", (700, 80), (250, 250, 250))
+        d = ImageDraw.Draw(im)
+        f = it._font(it._font_path("pl"), 22)
+        for txt, y in (("First nonzero figure on the left", 10), ("Element", 45)):
+            d.text((10, y), txt, font=f, fill=(0, 0, 0))
+        b1 = d.textbbox((10, 10), "First nonzero figure on the left", font=f)
+        b2 = d.textbbox((10, 45), "Element", font=f)
+        assert it.respace_ocr_text(im, (b1[0] - 2, b1[1] - 2, b1[2] + 2, b1[3] + 2), "Firstnonzerofigureontheleft") \
+            == "First nonzero figure on the left"
+        assert it.respace_ocr_text(im, (b2[0] - 2, b2[1] - 2, b2[2] + 2, b2[3] + 2), "Element") == "Element"
+        out = it.merge_row_fragments([
+            {"box": (423, 111, 482, 128), "text": "mass", "score": 0.9, "angle": 0.0},
+            {"box": (488, 104, 570, 134), "text": "(g/mol)", "score": 0.9, "angle": 0.0},
+        ])
+        assert len(out) == 1 and out[0]["text"] == "mass (g/mol)"
+        assert it._formula_like("CH2—(") and not it._formula_like("Molar mass")
+
+    def test_uniform_size_for_labels_of_equal_original_size(self, tmp_path):
+        from PIL import ImageDraw
+        from acx_core.builders import image_translate as it
+
+        fig = tmp_path / "u.png"
+        im = Image.new("RGB", (900, 260), (255, 255, 255))
+        d = ImageDraw.Draw(im)
+        f = it._font(it._font_path("pl"), 20)
+        labs = []
+        for (x, y), right in (((20, 20), 900), ((20, 140), 330)):
+            d.text((x, y), "First figure", font=f, fill=(0, 0, 0))
+            bb = d.textbbox((x, y), "First figure", font=f)
+            d.line((right - 10, 0, right - 10, 260), fill=(0, 0, 0), width=3)  # the second label has less room
+            lb = it.LabelBox(text="First figure", translation="Pierwsza niezerowa cyfra", bbox=(bb[0] - 2, bb[1] - 2, bb[2] + 2, bb[3] + 2), confidence=0.95)
+            lb.info.update({"source": "ocr", "line_texts": ["First figure"]})
+            labs.append(lb)
+        im.save(fig)
+        res = it.replace_image_labels_safe(str(fig), str(tmp_path / "u_pl.png"), labs, "pl")
+        assert res.get("applied")
+        assert labs[0].info["size"] == labs[1].info["size"]
 
     def test_chain_order_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
         import acx_core.llm.client as llm_client
