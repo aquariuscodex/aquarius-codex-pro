@@ -817,6 +817,11 @@ def sanitize_tables_html(html_str: str, target_lang: str = "pl") -> tuple[str, i
 
         if not is_cjk_target:
             for c in tbl.find_all(["td", "th"]):
+                # Docling OCR często odczytuje znak równości „=” w tabeli obliczeniowej jako chińskie „二”
+                if c.get_text(" ", strip=True) == "二" and not c.find(["img", "svg", "math"]):
+                    c.string = "="
+                    fixes += 1
+                    continue
                 for node in list(c.find_all(string=True)):
                     if not isinstance(node, NavigableString) or isinstance(node, Comment):
                         continue
@@ -833,6 +838,94 @@ def sanitize_tables_html(html_str: str, target_lang: str = "pl") -> tuple[str, i
                     new_txt = re.sub(r"[ \t]{2,}", " ", new_txt)
                     if new_txt != txt:
                         node.replace_with(new_txt)
+                        fixes += 1
+
+        # Scalanie powielonych sąsiednich komórek z Doclinga (rozbite colspan="N" na N identycznych <td>)
+        for _, cells in live_rows:
+            cur_cells = [c for c in cells if c.parent is not None]
+            idx_c = 0
+            while idx_c < len(cur_cells):
+                base_c = cur_cells[idx_c]
+                base_txt = re.sub(r"\s+", " ", base_c.get_text(" ", strip=True)).strip()
+                if (
+                    len(base_txt) < 6
+                    or not re.search(r"[^\W\d_]{3,}", base_txt)
+                    or base_c.find(["img", "svg", "math"])
+                    or base_c.has_attr("rowspan")
+                ):
+                    idx_c += 1
+                    continue
+                try:
+                    span_total = int(str(base_c.get("colspan") or "1").strip())
+                except ValueError:
+                    span_total = 1
+                j_c = idx_c + 1
+                merged_dups = []
+                while j_c < len(cur_cells):
+                    nxt = cur_cells[j_c]
+                    if (
+                        nxt.name != base_c.name
+                        or nxt.has_attr("rowspan")
+                        or nxt.find(["img", "svg", "math"])
+                    ):
+                        break
+                    nxt_txt = re.sub(r"\s+", " ", nxt.get_text(" ", strip=True)).strip()
+                    if nxt_txt != base_txt:
+                        break
+                    try:
+                        span_total += int(str(nxt.get("colspan") or "1").strip())
+                    except ValueError:
+                        span_total += 1
+                    merged_dups.append(nxt)
+                    j_c += 1
+                if merged_dups:
+                    base_c["colspan"] = str(min(max_cols, span_total))
+                    for dup_c in merged_dups:
+                        dup_c.decompose()
+                    fixes += len(merged_dups)
+                idx_c = j_c
+
+    return (str(soup) if fixes else html_str), fixes
+
+
+_STRAY_CJK_ONLY_P_RE = re.compile(r"^[\s\u4e00-\u9fff\u3400-\u4dbf.,;:!?·•\-–—]{1,4}$")
+_OPENSTAX_INLINE_HEADER_RE = re.compile(
+    r"(?:^|\s+)\d{2,4}\s+\d{1,2}\s*[•·]\s*"
+    r"(?:Ćwiczenia|Exercises|Rozdział|Chapter|Podsumowanie|Summary|Key Terms|Kluczowe pojęcia|Kluczowe terminy|Zadania|Problems)\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def clean_docling_ocr_artifacts(html_str: str, target_lang: str = "pl") -> tuple[str, int]:
+    """Usuwa samotne śmieci OCR CJK (np. <p>米</p> w językach nie-CJK) oraz doklejone paginy podręcznikowe (np. '1000 20 • Ćwiczenia')."""
+    if not html_str:
+        return html_str, 0
+    is_cjk_target = str(target_lang or "").strip().lower()[:2] in ("zh", "ja", "ko")
+    soup = BeautifulSoup(html_str, "html.parser")
+    fixes = 0
+
+    for p in list(soup.find_all("p")):
+        if p.find(["img", "svg", "math", "table"]):
+            continue
+        txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True)).strip()
+        if not txt:
+            continue
+        if not is_cjk_target and _STRAY_CJK_RE.search(txt) and _STRAY_CJK_ONLY_P_RE.match(txt):
+            p.decompose()
+            fixes += 1
+            continue
+        if _OPENSTAX_INLINE_HEADER_RE.search(txt):
+            if _OPENSTAX_INLINE_HEADER_RE.fullmatch(txt):
+                p.decompose()
+                fixes += 1
+            else:
+                # Usuń końcówkę z ostatniego węzła tekstowego akapitu
+                text_nodes = [n for n in p.find_all(string=True) if isinstance(n, NavigableString) and not isinstance(n, Comment)]
+                if text_nodes:
+                    last_n = text_nodes[-1]
+                    cleaned_tail = _OPENSTAX_INLINE_HEADER_RE.sub("", str(last_n)).rstrip()
+                    if cleaned_tail != str(last_n):
+                        last_n.replace_with(cleaned_tail)
                         fixes += 1
 
     return (str(soup) if fixes else html_str), fixes

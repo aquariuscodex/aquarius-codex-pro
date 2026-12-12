@@ -679,12 +679,14 @@ def run_stage_assemble(ctx: dict) -> None:
         except Exception:
             pass
         # v2.0: sanityzacja tabel (obce znaki CJK w tabelach, uszkodzone colspan/rowspan, puste wiersze)
-        if "<table" in cleaned_html.lower():
-            try:
-                from acx_core.quality.text_cleaner import sanitize_tables_html
+        # oraz samotnych śmieci OCR CJK / doklejonych pagin podręcznikowych (np. <p>米</p>, '1000 20 • Ćwiczenia')
+        try:
+            from acx_core.quality.text_cleaner import clean_docling_ocr_artifacts, sanitize_tables_html
+            if "<table" in cleaned_html.lower():
                 cleaned_html, _ = sanitize_tables_html(cleaned_html, target_lang=target_lang)
-            except Exception:
-                pass
+            cleaned_html, _ = clean_docling_ocr_artifacts(cleaned_html, target_lang=target_lang)
+        except Exception:
+            pass
         # v1.8.1: resztki znacznika akapitu jako tekst („p>„Dzisiaj…”)
         cleaned_html = re.sub(r"(<p\b[^>]*>)(\s*)(?:&lt;)?/?p&gt;", r"\1\2", cleaned_html)
         if runtime.FIX_SPURIOUS_LATEX:

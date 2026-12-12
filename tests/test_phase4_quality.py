@@ -325,3 +325,33 @@ class TestBookRunEstimatorAndImageTranslate:
         )
         assert st2["cached"] == 1
         assert calls["n"] == 1
+
+    def test_sanitize_tables_merges_repeated_cells_and_fixes_cjk_equals(self):
+        from acx_core.quality.text_cleaner import clean_docling_ocr_artifacts, sanitize_tables_html
+
+        raw_tbl = (
+            "<table><tbody>"
+            "<tr><td>C</td><td>2</td><td>X</td><td>12,01</td><td>二</td><td>24,02</td></tr>"
+            "<tr>"
+            "<td>Masa cząsteczkowa (g/mol związku)</td>"
+            "<td>Masa cząsteczkowa (g/mol związku)</td>"
+            "<td>Masa cząsteczkowa (g/mol związku)</td>"
+            "<td>Masa cząsteczkowa (g/mol związku)</td>"
+            "<td>Masa cząsteczkowa (g/mol związku)</td>"
+            "<td>75,07</td>"
+            "</tr>"
+            "</tbody></table>"
+        )
+        cleaned, fixes = sanitize_tables_html(raw_tbl, target_lang="pl")
+        assert fixes >= 5
+        assert "<td>=</td>" in cleaned
+        assert "二" not in cleaned
+        assert 'colspan="5"' in cleaned
+        assert cleaned.count("Masa cząsteczkowa (g/mol związku)") == 1
+
+        raw_p = "<p>米</p><p>Określ stopień utlenienia: (a) (b) 1000 20 • Ćwiczenia</p>"
+        cleaned_p, p_fixes = clean_docling_ocr_artifacts(raw_p, target_lang="pl")
+        assert p_fixes == 2
+        assert "米" not in cleaned_p
+        assert "1000 20 • Ćwiczenia" not in cleaned_p
+        assert "(a) (b)" in cleaned_p
