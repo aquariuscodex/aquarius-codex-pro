@@ -186,12 +186,23 @@ def _az_sentences(txt: str) -> list[str]:
 
 
 def _az_sent_similar(a: str, b: str) -> bool:
-    na = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _AZ_ZW_RE.sub("", a).lower())).strip()
-    nb = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _AZ_ZW_RE.sub("", b).lower())).strip()
+    ra = _AZ_ZW_RE.sub("", a or "").strip()
+    rb = _AZ_ZW_RE.sub("", b or "").strip()
+    # v2.0: różne etykiety/wzory chemiczne przed dwukropkiem („HCN: ...” vs „H₃CCH₃: ...” / „HCCH: ...”) to różne przypadki, nie dubel
+    ma = re.match(r"^([^:\n]{1,32}):\s+", ra)
+    mb = re.match(r"^([^:\n]{1,32}):\s+", rb)
+    if ma and mb:
+        la = re.sub(r"\s+", " ", ma.group(1)).strip().lower()
+        lb = re.sub(r"\s+", " ", mb.group(1)).strip().lower()
+        if la != lb:
+            return False
+
+    na = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", ra.lower())).strip()
+    nb = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", rb.lower())).strip()
     if len(na) < 30 or len(nb) < 30 or not (0.6 <= len(na) / len(nb) <= 1.65):
         return False
-    # kolejne wiersze obliczeń / ćwiczeń (inne liczby) i wiersze wzorów to nie duble
-    if sorted(re.findall(r"\d+", na)) != sorted(re.findall(r"\d+", nb)):
+    # kolejne wiersze obliczeń / ćwiczeń (inne liczby, w tym indeksy górne/dolne ₀-₉⁰-⁹) i wiersze wzorów to nie duble
+    if sorted(re.findall(r"[\d₀-₉⁰-⁹]+", ra)) != sorted(re.findall(r"[\d₀-₉⁰-⁹]+", rb)):
         return False
     for t in (na, nb):
         if len(re.findall(r"[^\W\d_]{3,}", t)) < 5:

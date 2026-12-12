@@ -143,3 +143,22 @@ class TestPhase4cNewAnalyzerChecks:
         )
         dup_p, max_b, _ = detect_duplicate_blocks(BeautifulSoup(html_si, "html.parser"))
         assert dup_p == 0 and max_b == 0
+
+    def test_boundary_dup_sentences_ignores_distinct_chemical_labels_and_subscripts(self):
+        from bs4 import BeautifulSoup
+        from acx_analyzer.text_checks import _az_boundary_dup_sentences
+
+        html_chem = (
+            "<p>HCN: nie pozostają żadne elektrony walencyjne do dalszego rozdzielenia.</p>"
+            "<p>H₃CCH₃: nie pozostają żadne elektrony walencyjne do dalszego rozdzielenia.</p>"
+            "<p>HCCH: nie pozostają żadne elektrony walencyjne do dalszego rozdzielenia.</p>"
+        )
+        n_chem, _ = _az_boundary_dup_sentences(BeautifulSoup(html_chem, "html.parser").find_all("p"))
+        assert n_chem == 0
+
+        html_real_dup = (
+            "<p>Pierwszy akapit kończy się tym samym długim zdaniem powtórzonym ponownie przez model.</p>"
+            "<p>Pierwszy akapit kończy się tym samym długim zdaniem powtórzonym ponownie przez model. Kolejne zdanie.</p>"
+        )
+        n_dup, _ = _az_boundary_dup_sentences(BeautifulSoup(html_real_dup, "html.parser").find_all("p"))
+        assert n_dup == 1
