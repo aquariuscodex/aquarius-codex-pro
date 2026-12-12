@@ -388,7 +388,7 @@ class TestImageLabelsV2:
         assert box_matches_text("Energy (kJ)", 30, 70, fp) is False  # model box on stacked axis numbers
         assert box_matches_text("Drop of oil", 115, 22, fp) is True
 
-    def test_book_runner_caches_v3_and_never_caches_read_errors(self, tmp_path):
+    def test_book_runner_caches_v4_and_never_caches_read_errors(self, tmp_path):
         from acx_core.builders.image_translate import translate_book_images_safe
 
         img_dir = tmp_path / "imgs"
@@ -416,7 +416,7 @@ class TestImageLabelsV2:
         assert st["applied"] == 1 and st["labels"] == 2
         assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
         assert fig.read_bytes() != orig_bytes
-        assert "strona_001_img_1.png|pl|v3" in progress["translated_images"]
+        assert "strona_001_img_1.png|pl|v4|ai" in progress["translated_images"]
         st2 = translate_book_images_safe(sections, str(img_dir), "pl", "Polish", chain, progress=progress,
                                          call_vision=fake_vision, text_chain=chain, call_text=fake_text, verify=False)
         assert st2["cached"] == 1 and calls["vision"] == 1
@@ -429,7 +429,101 @@ class TestImageLabelsV2:
                                          progress=progress2, call_vision=lambda e, m: "Sorry, I can't help.",
                                          text_chain=chain, call_text=fake_text, verify=False)
         assert st3["errors"] == 1
-        assert "strona_002_img_1.png|pl|v3" not in progress2.get("translated_images", {})
+        assert "strona_002_img_1.png|pl|v4|ai" not in progress2.get("translated_images", {})
+
+    # --- RapidOCR (v2.0, 12.12.2026) --------------------------------------------------------------------------
+    @staticmethod
+    def _fake_rapid(lines):
+        """Fake rapidocr_onnxruntime 1.x engine: engine(arr) -> ([[poly, text, score], ...], elapse)."""
+        def _poly(bb):
+            l, t, r, b = bb
+            return [[l - 2, t - 2], [r + 2, t - 2], [r + 2, b + 2], [l - 2, b + 2]]
+
+        res = [[_poly(bb), txt, sc] for bb, txt, sc in lines]
+
+        class _Eng:
+            def __call__(self, arr):
+                return (res, 0.01)
+
+        return _Eng()
+
+    def test_rapidocr_groups_lines_and_keeps_leader_labels_apart(self):
+        from PIL import ImageDraw
+        from acx_core.builders import image_translate as it
+
+        im = Image.new("RGB", (520, 300), (250, 250, 250))
+        d = ImageDraw.Draw(im)
+        f = it._font(it._font_path("pl"), 20)
+        lines = []
+
+        def put(x, y, t, leader=False):
+            d.text((x, y), t, font=f, fill=(0, 0, 0))
+            bb = d.textbbox((x, y), t, font=f)
+            if leader:
+                d.line((bb[2] + 6, (bb[1] + bb[3]) // 2, bb[2] + 80, (bb[1] + bb[3]) // 2), fill=(0, 0, 0), width=2)
+            lines.append((bb, t, 0.97))
+
+        put(20, 20, "Volume"); put(20, 45, "of pure"); put(20, 70, "substance A")
+        put(300, 20, "Trailing", True); put(300, 45, "Captive", True)
+        put(20, 200, "KCl"); put(300, 200, "Molar mass")
+        lines.append(((300, 250, 360, 270), "Noise", 0.40))  # low OCR score -> dropped
+        labs, _, _ = it.detect_image_labels_ocr(im, self._fake_rapid(lines))
+        texts = [l.text for l in labs]
+        assert "Volume of pure substance A" in texts
+        assert "Trailing" in texts and "Captive" in texts  # stacked labels with leader lines stay separate
+        assert "Molar mass" in texts and "Noise" not in texts
+        vol = next(l for l in labs if l.text.startswith("Volume"))
+        assert vol.info["source"] == "ocr" and len(vol.info["line_texts"]) == 3
+        kcl = [l for l in labs if l.text == "KCl"]
+        assert not kcl or kcl[0].status != "ready"  # formula is never translated
+
+    def test_rapidocr_runner_caches_ocr_key_without_vision_chain(self, tmp_path):
+        from acx_core.builders.image_translate import translate_book_images_safe
+
+        img_dir = tmp_path / "imgs"
+        img_dir.mkdir()
+        fig = img_dir / "strona_003_img_1.png"
+        boxes = _label_image(fig, ["Drop of oil", "Ionic end"])
+        orig_bytes = fig.read_bytes()
+        eng = self._fake_rapid([(b, t, 0.98) for b, t in zip(boxes, ["Drop of oil", "Ionic end"])])
+        calls = {"vision": 0, "text": 0}
+
+        def fake_vision(e, m):
+            calls["vision"] += 1
+            return ""
+
+        def fake_text(e, m):
+            calls["text"] += 1
+            return "1|Kropla oleju\n2|Koniec jonowy"
+
+        chain = [{"api_url": "http://127.0.0.1:1234/v1", "model_id": "deepseek-chat", "api_key": "local"}]
+        progress: dict = {}
+        st = translate_book_images_safe(['<img src="imgs/strona_003_img_1.png"/>'], str(img_dir), "pl", "Polish", [],
+                                        progress=progress, call_vision=fake_vision, text_chain=chain,
+                                        call_text=fake_text, verify=False, ocr_engine="rapidocr", rapid_engine=eng)
+        assert st["applied"] == 1 and st["labels"] == 2
+        assert calls["vision"] == 0 and calls["text"] == 1  # OCR reads, the model only translates
+        assert fig.read_bytes() != orig_bytes
+        assert (img_dir / "_orig_img" / "strona_003_img_1.png").read_bytes() == orig_bytes
+        assert "strona_003_img_1.png|pl|v4|ocr" in progress["translated_images"]
+
+    def test_render_margin_clipped_at_image_edge(self, tmp_path):
+        from acx_core.builders import image_translate as it
+
+        fig = tmp_path / "edge.png"
+        im = Image.new("RGB", (220, 90), (250, 250, 250))
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(im)
+        f = it._font(it._font_path("pl"), 22)
+        d.text((2, 30), "Signal", font=f, fill=(0, 0, 0))
+        bb = d.textbbox((2, 30), "Signal", font=f)
+        im.save(fig)
+        eng = self._fake_rapid([(bb, "Signal", 0.98)])
+        labs, _, _ = it.detect_image_labels_ocr(Image.open(fig).convert("RGB"), eng)
+        assert len(labs) == 1
+        labs[0].translation = "Sygnał"
+        res = it.replace_image_labels_safe(str(fig), str(tmp_path / "edge_pl.png"), labs, "pl")
+        assert res.get("applied") and labs[0].status == "replaced"
 
     def test_chain_order_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
         import acx_core.llm.client as llm_client

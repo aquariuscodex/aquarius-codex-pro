@@ -28,12 +28,14 @@ import shutil
 import unicodedata
 from typing import Callable, Sequence
 
-CACHE_VERSION = "v3"  # v3: box snapping + second look before verification (v2 entries were mostly false "unverified")
+CACHE_VERSION = "v4"  # v4: engine in the key (…|v4|ocr = RapidOCR, …|v4|ai = AIOCR); v3: box snapping + second look
 MIN_IMAGE_CONFIDENCE_RATIO = 1.0   # "all or nothing": every word label of an illustration must be replaceable
 MIN_LABEL_CONFIDENCE = 0.85        # kept for compatibility (verification similarity threshold below)
 MIN_BG_UNIFORM = 0.85              # share of the ring around a label that has the background colour
 MIN_VERIFY_SIM = 0.75              # crop read vs. detected text
 MIN_RENDER_SIM = 0.80              # read-back of the written translation
+MIN_OCR_SCORE = 0.82               # RapidOCR lines below this are noise (waves, lines, tiny marks) and are ignored
+MAX_TILT_DEG = 5.0                 # tilted labels (along arrows) are not rewritten yet
 MIN_TEXT_PX = 9
 MIN_IMAGE_WIDTH = 110
 MIN_IMAGE_HEIGHT = 70
@@ -143,7 +145,8 @@ def _norm_txt(t: str) -> str:
 
 
 def _strip_acc(s: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))
+    s = (s or "").replace("ł", "l").replace("Ł", "L").replace("ø", "o").replace("đ", "d")
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
 
 
 # ---------------------------------------------------------------------------------------- data classes
@@ -344,7 +347,7 @@ def _strip_lines(mask, h: int):
     return out
 
 
-def exact_text_box(orig, box, bg):
+def exact_text_box(orig, box, bg, exact: bool = False):
     """Own tight box of the letters around a model box: thin lines removed, cut-off letters pulled in.
     → (tight [l,t,r,b], erase mask, hard mask, erase box) or (None, None, None, None)."""
     from PIL import Image, ImageChops, ImageFilter
@@ -354,7 +357,7 @@ def exact_text_box(orig, box, bg):
     h = max(4, b - t)
     # the model box can be much lower than the letters (Qwen-VL: 8 px for 22 px text) — the letter height
     # decides what counts as a "long thin line", so it is measured from the pixels around the box
-    dv = max(4, int(0.6 * h))
+    dv = 2 if exact else max(4, int(0.6 * h))
     probe_box = (max(0, l), max(0, t - dv), min(W, r), min(H, b + dv))
     pb = _text_mask(orig, probe_box, bg).getbbox()
     if pb:
@@ -374,7 +377,8 @@ def exact_text_box(orig, box, bg):
     if not seed:
         return None, None, None, None
     bl, bt, br, bb = cl + seed[0], ct + seed[1], cl + seed[2], ct + seed[3]
-    g, gv = max(3, int(0.5 * h)), max(2, int(0.25 * h))
+    # exact = OCR box (RapidOCR): only small corrections, never pull in the label printed above/below
+    g, gv = (max(2, int(0.15 * h)), 1) if exact else (max(3, int(0.5 * h)), max(2, int(0.25 * h)))
     for _ in range(12):
         ox, oy = max(0, bl - g), max(0, bt - gv)
         sub = m.crop((ox, oy, min(mw, br + g), min(mh, bb + gv))).getbbox()
@@ -395,7 +399,7 @@ def exact_text_box(orig, box, bg):
     return tight, emask, m.crop(e), ebox
 
 
-def analyse_label(img, box_px) -> dict:
+def analyse_label(img, box_px, exact: bool = False) -> dict:
     """Background + exact letter box for a candidate label (no AI). The model box is widened step by step
     (up to ~4% of the shorter side) until the ring around it is background and no letter is cut."""
     l0, t0, r0, b0 = box_px
@@ -414,14 +418,14 @@ def analyse_label(img, box_px) -> dict:
             if best is None:
                 best = {"ok": False, "reason": "busy_bg", "bg_close": round(close, 3)}
             continue
-        tight, emask, hmask, ebox = exact_text_box(img, box, bg)
+        tight, emask, hmask, ebox = exact_text_box(img, box, bg, exact=exact)
         if not tight:
             best = {"ok": False, "reason": "no_box", "bg_close": round(close, 3)}
             continue
         tw, th = tight[2] - tight[0], tight[3] - tight[1]
         if th < MIN_TEXT_PX:
             return {"ok": False, "reason": "small"}
-        if th > 1.6 * max(1, tw):
+        if th > 1.6 * max(1, tw) and not exact:
             return {"ok": False, "reason": "vertical"}
         return {"ok": True, "tw": tw, "th": th, "bg": bg, "bg_close": round(close, 3), "tight": tight, "emask": emask, "hmask": hmask,
                 "ebox": ebox}
@@ -536,34 +540,87 @@ def box_matches_text(text: str, tw: int, th: int, font_path: str) -> bool:
     return False
 
 
-def render_label(img, orig, text: str, translation: str, an: dict, font_path: str, taken: list) -> tuple[str, dict]:
+def _ink_bands(mask) -> list[tuple[int, int]]:
+    """Horizontal bands of ink rows (printed lines) in a letter mask: [(top, bottom), …]."""
+    w, h = mask.size
+    px = mask.load()
+    rows = [any(px[x, y] for x in range(w)) for y in range(h)]
+    bands, y = [], 0
+    while y < h:
+        if not rows[y]:
+            y += 1
+            continue
+        y0 = y
+        while y < h and (rows[y] or (y + 1 < h and rows[y + 1])):
+            y += 1
+        if y - y0 >= 3:
+            bands.append((y0, y))
+    return bands
+
+
+def _split_lines(words: list[str], k: int) -> list[str] | None:
+    """Splits words into k lines of similar length (greedy by target length)."""
+    if k <= 1 or len(words) < k:
+        return None
+    total = sum(len(w) for w in words) + len(words) - 1
+    target = total / k
+    lines, cur = [], []
+    for i, w in enumerate(words):
+        left_words, left_lines = len(words) - i, k - len(lines)
+        if cur and (len(" ".join(cur + [w])) > target * 1.15 or left_words < left_lines) and len(lines) < k - 1:
+            lines.append(" ".join(cur))
+            cur = []
+        cur.append(w)
+    lines.append(" ".join(cur))
+    return lines if len(lines) == k else None
+
+
+def render_label(img, orig, text: str, translation: str, an: dict, font_path: str, taken: list,
+                 line_texts: Sequence[str] | None = None, check_box: bool = True) -> tuple[str, dict]:
     """Writes one translated label on img (orig = untouched reference). → (status, info)."""
     from PIL import Image, ImageDraw
 
     l, t, r, b = an["tight"]
     h = b - t
     bg, emask, hmask, ebox = an["bg"], an["emask"], an["hmask"], tuple(an["ebox"])
-    if not box_matches_text(text, r - l, h, font_path):
+    orig_lines = [x for x in (line_texts or []) if x.strip()] or [text]
+    n_orig = len(orig_lines)
+    if n_orig == 1 and check_box and not box_matches_text(text, r - l, h, font_path):
         return "box_mismatch", {"bg_close": an.get("bg_close")}
-    size_h = _fit_size(font_path, text, h, "h")
-    size_w = int(_fit_size(font_path, text, r - l, "w") * 1.1)
+    # letter height of ONE printed line and the original line pitch, measured from the ink rows
+    h_line, pitch = h, 0
+    if n_orig > 1:
+        bands = _ink_bands(hmask)
+        if len(bands) >= 2:
+            hs = sorted(b1 - b0 for b0, b1 in bands)
+            h_line = hs[len(hs) // 2]
+            tops = [b0 for b0, _ in bands]
+            pitch = sorted(tops[i + 1] - tops[i] for i in range(len(tops) - 1))[(len(tops) - 1) // 2]
+        else:
+            h_line = int(h / (n_orig + 0.25 * (n_orig - 1)))
+    longest = max(orig_lines, key=len)
+    size_h = _fit_size(font_path, longest, h_line, "h")
+    size_w = int(_fit_size(font_path, longest, r - l, "w") * 1.1)
     size0 = size_w if size_w < 0.75 * size_h else size_h
-    ref = Image.new("L", (max(8, r - l + 20), max(8, h + 20)), 0)
+    ref = Image.new("L", (max(8, r - l + 20), max(8, h_line + 20)), 0)
     fr = _font(font_path, size0)
-    rb = fr.getbbox(text)
-    ImageDraw.Draw(ref).text((10 - rb[0], 10 - rb[1]), text, font=fr, fill=255)
+    rb = fr.getbbox(longest)
+    ImageDraw.Draw(ref).text((10 - rb[0], 10 - rb[1]), longest, font=fr, fill=255)
     is_bold = _ink_ratio(hmask) > 1.3 * max(0.01, _ink_ratio(ref.point(lambda v: 255 if v > 110 else 0)))
     fpath = _bold_variant(font_path) if is_bold else font_path
     color = _text_color(orig, ebox, bg)
-    W = orig.width
+    W, H = orig.width, orig.height
 
     words = translation.split()
     one = [translation]
-    two = None
-    if len(words) >= 2:
-        k = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
-        two = [" ".join(words[:k]), " ".join(words[k:])]
-    order = [(sc, one) for sc in (1.0, 0.92, 0.85, 0.78)]
+    two = _split_lines(words, 2)
+    same_n = _split_lines(words, n_orig) if n_orig > 2 else None
+    order: list = []
+    if n_orig >= 2:  # a label printed in N lines is first written in N lines, from the same top
+        first = same_n or two
+        if first:
+            order += [(sc, first) for sc in (1.0, 0.92, 0.85, 0.78)]
+    order += [(sc, one) for sc in (1.0, 0.92, 0.85, 0.78)]
     if two:
         order += [(sc, two) for sc in (1.0, 0.92, 0.85)]
     order += [(0.70, one)] + ([(sc, two) for sc in (0.78, 0.70)] if two else [])
@@ -576,14 +633,18 @@ def render_label(img, orig, text: str, translation: str, an: dict, font_path: st
         tw = max(bb[2] - bb[0] for bb in bbs)
         lh = max(bb[3] - bb[1] for bb in bbs)
         gap = max(1, int(lh * 0.25))
-        th = lh * len(lines) + gap * (len(lines) - 1)
+        step_c = pitch if (pitch and len(lines) == n_orig and pitch >= lh) else lh + gap
+        th = lh + step_c * (len(lines) - 1)
         top = int(round((t + b) / 2 - th / 2)) if len(lines) == 1 else t
         for x0 in (l, r - tw, int(round((l + r) / 2 - tw / 2))):
             rect = (int(x0) - 1, top - 1, int(x0) + tw + 1, top + th + 1)
-            if rect[0] < 0 or rect[2] > W or any(_overlaps(rect, o) for o in taken):
+            if rect[0] < 0 or rect[1] < 0 or rect[2] > W or rect[3] > H or any(_overlaps(rect, o) for o in taken):
                 continue
             mx, my = max(3, int(0.3 * h)), max(2, int(0.3 * h))
-            if _region_free(orig, (rect[0] - mx, rect[1] - my, rect[2] + mx, rect[3] + my), bg, ebox):
+            # the text itself must fit in the image; the safety margin around it is clipped at the image edge
+            # (a label touching the border was rejected as "skip_space" before)
+            mrect = (max(0, rect[0] - mx), max(0, rect[1] - my), min(W, rect[2] + mx), min(H, rect[3] + my))
+            if _region_free(orig, mrect, bg, ebox):
                 chosen = (size, lines, int(x0), top, rect, f, bbs, lh, gap)
                 break
         if chosen:
@@ -593,10 +654,11 @@ def render_label(img, orig, text: str, translation: str, an: dict, font_path: st
     size, lines, x0, top, rect, f, bbs, lh, gap = chosen
     img.paste(Image.new("RGB", emask.size, bg), (ebox[0], ebox[1]), emask)
     d = ImageDraw.Draw(img)
+    step = pitch if (pitch and len(lines) == n_orig and pitch >= lh) else lh + gap
     y = top
     for ln, bb in zip(lines, bbs):
         d.text((x0 - bb[0], y - bb[1]), ln, font=f, fill=color)
-        y += lh + gap
+        y += step
     taken.append(rect)
     return "replaced", {"size": size, "size0": size0, "lines": len(lines), "bold": is_bold, "rect": list(rect),
                         "erase_box": list(ebox), "bg_close": an.get("bg_close")}
@@ -643,12 +705,13 @@ def replace_image_labels_safe(
         if _norm_txt(lb.translation) == _norm_txt(lb.text):
             lb.status = "same"
             continue
-        an = analyse_label(orig, lb.bbox)
+        an = analyse_label(orig, lb.bbox, exact=lb.info.get("source") == "ocr")
         if not an.get("ok"):
             lb.status = an.get("reason", "skip")
             continue
         before = img.copy()
-        st, info = render_label(img, orig, lb.text, lb.translation, an, font_path, taken)
+        st, info = render_label(img, orig, lb.text, lb.translation, an, font_path, taken,
+                                line_texts=lb.info.get("line_texts"), check_box=lb.info.get("source") != "ocr")
         lb.status, lb.info = st, info
         if st == "replaced" and verify_fn is not None:
             try:
@@ -878,6 +941,195 @@ def detect_image_labels(img, vision_chain: Sequence[dict], call_vision: Callable
     return [], "", f"error:{last_err or 'brak działającego modelu Vision'}"
 
 
+# ------------------------------------------------------------------------------------- RapidOCR (local)
+_RAPID_ENGINE = None
+_RAPID_ERR = ""
+
+
+def rapidocr_available() -> bool:
+    """True when RapidOCR (package `rapidocr_onnxruntime` or `rapidocr`) can be imported."""
+    return _get_rapidocr() is not None
+
+
+def _get_rapidocr():
+    global _RAPID_ENGINE, _RAPID_ERR
+    if _RAPID_ENGINE is not None or _RAPID_ERR:
+        return _RAPID_ENGINE
+    try:
+        try:
+            from rapidocr_onnxruntime import RapidOCR  # 1.x
+        except ImportError:
+            from rapidocr import RapidOCR  # 2.x / 3.x
+        _RAPID_ENGINE = RapidOCR()
+    except Exception as err:  # not installed / broken onnxruntime
+        _RAPID_ERR = f"{type(err).__name__}: {str(err)[:160]}"
+        _RAPID_ENGINE = None
+    return _RAPID_ENGINE
+
+
+def _poly_to_line(poly, text, score) -> dict | None:
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in poly]
+    except Exception:
+        return None
+    if len(pts) < 4:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    import math
+    (x0, y0), (x1, y1) = pts[0], pts[1]  # top edge: top-left -> top-right
+    angle = math.degrees(math.atan2(y1 - y0, x1 - x0)) if (x1 - x0) or (y1 - y0) else 0.0
+    return {"box": (int(min(xs)), int(min(ys)), int(math.ceil(max(xs))), int(math.ceil(max(ys)))),
+            "text": re.sub(r"\s+", " ", str(text or "")).strip(), "score": float(score or 0.0), "angle": angle}
+
+
+def rapidocr_lines(img, engine=None) -> list[dict]:
+    """Runs RapidOCR on a PIL image → [{'box': (l,t,r,b), 'text', 'score', 'angle'}] (one entry per printed line).
+    Works with rapidocr_onnxruntime 1.x (returns (result, elapse)) and rapidocr 2.x/3.x (RapidOCROutput)."""
+    eng = engine if engine is not None else _get_rapidocr()
+    if eng is None:
+        raise RuntimeError(f"RapidOCR niedostępny ({_RAPID_ERR or 'brak pakietu'})")
+    import numpy as np
+
+    arr = np.asarray(img.convert("RGB"))[:, :, ::-1].copy()  # BGR, like cv2.imread
+    out = eng(arr)
+    lines: list[dict] = []
+    if isinstance(out, tuple):  # 1.x: (result, elapse)
+        out = out[0]
+    if out is None:
+        return lines
+    if hasattr(out, "boxes"):  # 2.x / 3.x
+        boxes, txts, scores = getattr(out, "boxes", None), getattr(out, "txts", None), getattr(out, "scores", None)
+        if boxes is None or txts is None:
+            return lines
+        for poly, txt, sc in zip(list(boxes), list(txts), list(scores if scores is not None else [1.0] * len(txts))):
+            ln = _poly_to_line(poly, txt, sc)
+            if ln:
+                lines.append(ln)
+        return lines
+    for item in out:  # 1.x: [[poly, text, score], ...]
+        try:
+            ln = _poly_to_line(item[0], item[1], item[2])
+        except Exception:
+            ln = None
+        if ln:
+            lines.append(ln)
+    return lines
+
+
+def _has_leader(img, box) -> bool:
+    """A thin horizontal line touching the text line on the left or right (a leader line of its own label)."""
+    l, t, r, b = box
+    h = max(4, b - t)
+    W, H = img.size
+    yc = (t + b) // 2
+    gray = img.convert("L")
+    for xa, xb in ((max(0, l - int(1.6 * h)), max(0, l - 2)), (min(W, r + 2), min(W, r + int(1.6 * h)))):
+        if xb - xa < 6:
+            continue
+        for y in range(max(0, yc - 3), min(H, yc + 4)):
+            row = [gray.getpixel((x, y)) for x in range(xa, xb)]
+            dark = sum(1 for v in row if v < 140)
+            if dark >= 0.7 * len(row):
+                return True
+    return False
+
+
+def group_ocr_lines(img, lines: list[dict]) -> list[dict]:
+    """Joins printed lines of ONE label ("Volume" / "of pure" / "substance A") into a phrase, so it is translated
+    naturally. Lines are joined when they are directly under each other (gap ≤ 0.75 line height), of similar
+    height, aligned left / centred / overlapping, and NOT each pointed at by its own leader line."""
+    rest = sorted(lines, key=lambda d: (d["box"][1], d["box"][0]))
+    groups: list[dict] = []
+    used = [False] * len(rest)
+    for i, a in enumerate(rest):
+        if used[i]:
+            continue
+        used[i] = True
+        g = {"lines": [a]}
+        cur = a
+        while True:
+            best = None
+            ca = cur["box"]
+            ha = ca[3] - ca[1]
+            for j in range(len(rest)):
+                if used[j]:
+                    continue
+                cb = rest[j]["box"]
+                hb = cb[3] - cb[1]
+                gap = cb[1] - ca[3]
+                if gap < -0.3 * ha or gap > 0.75 * max(ha, hb):
+                    continue
+                if max(ha, hb) > 1.5 * max(1, min(ha, hb)):
+                    continue
+                ov = min(ca[2], cb[2]) - max(ca[0], cb[0])
+                aligned = (abs(ca[0] - cb[0]) <= 0.8 * ha or abs((ca[0] + ca[2]) - (cb[0] + cb[2])) / 2 <= 0.8 * ha
+                           or ov >= 0.3 * min(ca[2] - ca[0], cb[2] - cb[0]))
+                if not aligned:
+                    continue
+                if _has_leader(img, ca) and _has_leader(img, cb):
+                    continue  # two stacked labels, each with its own leader line ("Trailing" / "Captive")
+                if best is None or cb[1] < rest[best]["box"][1]:
+                    best = j
+            if best is None:
+                break
+            used[best] = True
+            g["lines"].append(rest[best])
+            cur = rest[best]
+        boxes = [ln["box"] for ln in g["lines"]]
+        g["box"] = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+        g["text"] = " ".join(ln["text"] for ln in g["lines"]).strip()
+        g["line_texts"] = [ln["text"] for ln in g["lines"]]
+        g["score"] = min(ln["score"] for ln in g["lines"])
+        g["angle"] = max((abs(ln["angle"]) for ln in g["lines"]), default=0.0)
+        groups.append(g)
+    return groups
+
+
+def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]:
+    """RapidOCR detection (0 tokens): exact line boxes → grouped labels → filters. → (labels, 'rapidocr', status)."""
+    try:
+        lines = rapidocr_lines(img, engine)
+    except Exception as err:
+        return [], "rapidocr", f"error:{str(err)[:200]}"
+    lines = [ln for ln in lines if ln["text"] and ln["score"] >= MIN_OCR_SCORE]
+    if not lines:
+        return [], "rapidocr", "none"
+    labels: list[LabelBox] = []
+    seen: set[str] = set()
+    for g in group_ocr_lines(img, lines):
+        txt = g["text"]
+        if no_translate_reason(txt):
+            continue
+        l, t, r, b = g["box"]
+        if (r - l) > img.width * 0.96 or (b - t) > img.height * 0.55:
+            continue
+        lb = LabelBox(text=txt, translation="", bbox=(l, t, r, b), confidence=max(MIN_LABEL_CONFIDENCE, g["score"]))
+        lb.info.update({"source": "ocr", "line_texts": g["line_texts"], "score": round(g["score"], 3)})
+        if g["angle"] > MAX_TILT_DEG and abs(g["angle"] - 180) > MAX_TILT_DEG:
+            lb.status = "tilted"
+            lb.confidence = 0.0  # all-or-nothing: a tilted word label keeps the whole illustration original
+        key = _norm_txt(txt) + f"@{l // 20},{t // 20}"
+        if key in seen:
+            continue
+        seen.add(key)
+        labels.append(lb)
+        if len(labels) >= MAX_LABELS_PER_IMAGE:
+            break
+    return labels, "rapidocr", ("ok" if labels else "none")
+
+
+def _ocr_read_crop(img, rect, engine=None) -> str:
+    l, t, r, b = rect
+    pad_x, pad_y = max(8, int((r - l) * 0.15)), max(6, int((b - t) * 0.30))
+    crop = img.crop((max(0, l - pad_x), max(0, t - pad_y), min(img.width, r + pad_x), min(img.height, b + pad_y)))
+    try:
+        lines = rapidocr_lines(crop, engine)
+    except Exception:
+        return ""
+    lines.sort(key=lambda d: (d["box"][1], d["box"][0]))
+    return " ".join(ln["text"] for ln in lines)
+
+
 # ------------------------------------------------------------------------------------------ translation
 def load_glossary_pairs(path: str) -> list[tuple[str, str]]:
     if not path or not os.path.isfile(path):
@@ -991,12 +1243,20 @@ def translate_book_images_safe(
     call_text: Callable | None = None,
     google_fn: Callable | None = None,
     verify: bool = True,
+    ocr_engine: str = "aiocr",
+    rapid_engine=None,
 ) -> dict:
-    """Phase 2b runner over the illustrations referenced in chunk_sections. Results are cached in
-    progress['translated_images'] under '<file>|<lang>|v2'; read errors are not cached."""
+    """Phase 2b runner over the illustrations referenced in chunk_sections.
+    ocr_engine: 'rapidocr' (local OCR boxes, 0 tokens, model only translates) or 'aiocr' (Vision model reads).
+    Results are cached in progress['translated_images'] under '<file>|<lang>|v4|ocr|ai'; read errors are not cached."""
+    use_ocr = str(ocr_engine or "").lower() == "rapidocr"
     stats = {"checked": 0, "applied": 0, "kept_original": 0, "cached": 0, "no_text": 0, "errors": 0, "labels": 0,
              "mixed": 0}
-    if not images_dir or not os.path.isdir(images_dir) or not vision_chain:
+    if not images_dir or not os.path.isdir(images_dir) or (not vision_chain and not use_ocr):
+        return stats
+    if use_ocr and rapid_engine is None and not rapidocr_available():
+        print(f"ℹ️ Napisy na ilustracjach (RapidOCR): pakiet niedostępny ({_RAPID_ERR or 'brak'}) — pomijam. "
+              "Instalacja: pip install rapidocr_onnxruntime", flush=True)
         return stats
     ref_files: list[str] = []
     seen: set[str] = set()
@@ -1019,12 +1279,13 @@ def translate_book_images_safe(
     font_path = _font_path(lang)
     consec_err = 0
     dirty = False
-    print(f"🖼️ Napisy na ilustracjach (beta v2 | odczyt: {' → '.join(e.get('model_id') or '?' for e in v_chain[:2])} | "
+    reader = "RapidOCR (lokalnie, 0 tokenów)" if use_ocr else "AIOCR " + " → ".join(e.get("model_id") or "?" for e in v_chain[:2])
+    print(f"🖼️ Napisy na ilustracjach (beta | odczyt: {reader} | "
           f"tłumaczenie: {' → '.join(e.get('model_id') or '?' for e in t_chain[:3])} → Google): sprawdzam {len(ref_files)} grafik…",
           flush=True)
 
     for fname in ref_files:
-        key = f"{fname}|{lang}|{CACHE_VERSION}"
+        key = f"{fname}|{lang}|{CACHE_VERSION}|{'ocr' if use_ocr else 'ai'}"
         cur_path = os.path.join(images_dir, fname)
         orig_path = os.path.join(orig_dir, fname)
         if isinstance(cache.get(key), dict):
@@ -1048,13 +1309,16 @@ def translate_book_images_safe(
             dirty = True
             continue
         stats["checked"] += 1
-        labels, model, status = detect_image_labels(img, v_chain, call_vision=call_vision, verify=verify)
+        if use_ocr:
+            labels, model, status = detect_image_labels_ocr(img, rapid_engine)
+        else:
+            labels, model, status = detect_image_labels(img, v_chain, call_vision=call_vision, verify=verify)
         if status.startswith("error"):
             stats["errors"] += 1
             consec_err += 1
             if consec_err == 1:
                 print(f"   ⚠️ {fname}: {status[6:][:200]}", flush=True)
-            if consec_err >= 3:
+            if consec_err >= 3 and not use_ocr:
                 print("   ⚠️ 3 kolejne błędy odczytu — przerywam; pozostałe ilustracje zostają w oryginale "
                       "(bez zapisu w cache, następna przebudowa spróbuje ponownie).", flush=True)
                 break
@@ -1075,7 +1339,11 @@ def translate_book_images_safe(
                 lb.translation = tr
 
         verify_fn = None
-        if verify:
+        if verify and use_ocr:
+            def verify_fn(im, rect, translation):  # noqa: E306 — RapidOCR reads the written label back
+                sim, cov = _similar(_ocr_read_crop(im, rect, rapid_engine), translation)
+                return sim >= 0.75 and cov >= 0.7
+        elif verify:
             eng_v = next((e for e in v_chain if (e.get("model_id") or "") == model), None)
             if eng_v is not None:
                 def verify_fn(im, rect, translation, _e=eng_v):  # noqa: E306
@@ -1090,7 +1358,8 @@ def translate_book_images_safe(
         left = [lb.text for lb in word_labels if lb.status != "replaced"]
         entry = {"status": "applied" if res.get("applied") else "kept_original", "engine": model,
                  "replaced": res.get("replaced", 0), "total": len(word_labels),
-                 "labels": [{"text": lb.text, "translation": lb.translation, "status": lb.status} for lb in word_labels]}
+                 "labels": [{"text": lb.text, "translation": lb.translation, "status": lb.status,
+                             "box": list(lb.bbox)} for lb in word_labels]}
         cache[key] = entry
         dirty = True
         if res.get("applied"):

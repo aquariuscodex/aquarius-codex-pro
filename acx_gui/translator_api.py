@@ -1373,6 +1373,10 @@ class HermesAPI:
         env["AQUARIUS_DYNAMIC_GLOSSARY_AI"] = "1" if payload.get("dynamic_glossary_ai", True) else "0"
         env["AQUARIUS_AI_IMAGE_CAPTIONING"] = "1" if payload.get("ai_image_captioning", True) else "0"
         env["AQUARIUS_VISION_AUDIT"] = "1" if payload.get("vision_audit", True) else "0"
+        _img_ocr = str(payload.get("image_ocr_engine", self._cfg.get("image_ocr_engine", "off")) or "off").strip().lower()
+        _img_ocr = _img_ocr if _img_ocr in ("rapidocr", "aiocr") else "off"
+        env["AQUARIUS_IMAGE_OCR"] = _img_ocr
+        env["AQUARIUS_TRANSLATE_IMAGE_LABELS"] = "0" if _img_ocr == "off" else "1"
         env["AQUARIUS_VISION_AUDIT_CONFIRM"] = "1"
         env["AQUARIUS_GLOSSARY_DIR"] = GLOSSARY_DIR
         env["AQUARIUS_GLOSSARY_PROFILE"] = (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip()
@@ -2036,6 +2040,8 @@ class HermesAPI:
             "dynamic_glossary_ai": bool(payload.get("dynamic_glossary_ai", True)),
             "ai_image_captioning": bool(payload.get("ai_image_captioning", True)),
             "vision_audit": bool(payload.get("vision_audit", True)),
+            "image_ocr_engine": (str(payload.get("image_ocr_engine") or "off").strip().lower()
+                                 if str(payload.get("image_ocr_engine") or "off").strip().lower() in ("rapidocr", "aiocr") else "off"),
             "glossary_profile": (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip(),
             "pr_tab_mode": (payload.get("pr_tab_mode") or self._cfg.get("pr_tab_mode", "repair") or "repair").strip(),
             "book_font_family": str(payload.get("book_font_family") or self._cfg.get("book_font_family", "georgia") or "georgia").strip().lower(),

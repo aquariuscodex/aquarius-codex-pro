@@ -8,6 +8,7 @@ KEY FEATURES (v2.0.0)
 • Outputs: PDF (bookmarks panel, cover, each chapter on a new page), EPUB 3 (compressed images, one file per chapter, toc.ncx), and HTML with y-anchored images & native SVG/MathML formulas.
 • 3 AI Modes with role assignment and filename prefixes (LO_, HY_, CL_, CO_, RE_): Local, Hybrid, and Cloud + Book Profile time/cost estimator.
 • Parallel pipeline: draft translation + live 🎓 AI proofreading, Quality Gate, 4-column glossary with Hot-Reload, Quick Start 3-page built-in sample.
+• Text on illustrations: RapidOCR button (local OCR, exact boxes, 0 tokens — the AI model only translates) or AIOCR button (vision model reads); turning one on turns the other off. “All or nothing” per illustration.
 • Backup Analyzer with 0–100 quality score, PDF blank-page & detached-caption audits, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
 • 29 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
 

@@ -393,6 +393,7 @@ DEFAULT_CONFIG = {
     "book_heading_underline": False,
     "ai_image_captioning": True,
     "vision_audit": True,
+    "image_ocr_engine": "off",  # rapidocr | aiocr | off — napisy na ilustracjach (przyciski RapidOCR / AIOCR)
 }
 
 

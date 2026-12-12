@@ -108,7 +108,9 @@ def run_stage_prepare(ctx: dict) -> None:
                 _env_img_tr = os.environ.get("AQUARIUS_TRANSLATE_IMAGE_LABELS", "").strip()
                 if int(_profile.get("figures") or 0) >= 1 and _env_img_tr != "0":
                     _recs["translate_image_labels"] = (
-                        "włączono tłumaczenie napisów na ilustracjach (Vision beta, próg ≥85% pewności)"
+                        "włączono tłumaczenie napisów na ilustracjach ("
+                        + ("RapidOCR" if runtime.IMAGE_OCR_ENGINE == "rapidocr" else "AIOCR / Vision")
+                        + ", zasada „wszystko albo nic”)"
                     )
                 _accepted: list[str] = list(_recs)
                 if not _fresh_audit and isinstance(_profile.get("accepted"), list):
@@ -174,6 +176,8 @@ def run_stage_prepare(ctx: dict) -> None:
                     runtime.CAREFUL_FILTERS = True
                 if "translate_image_labels" in _accepted:
                     runtime.TRANSLATE_IMAGE_LABELS = True
+                elif "translate_image_labels" in _recs:
+                    runtime.TRANSLATE_IMAGE_LABELS = False  # odznaczone w oknie „Profil książki”
                 _chg = [_recs[k] for k in _accepted if k in _recs]
                 for _k in _recs:
                     if _k not in _accepted:

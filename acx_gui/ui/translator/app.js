@@ -20,6 +20,8 @@
       ['pill-opt-reas', 'disable-reasoning'],
       ['pill-opt-imgcap', 'ai-image-captioning'],
       ['pill-opt-audit', 'vision-audit'],
+      ['pill-opt-rapidocr', 'img-ocr-rapid'],
+      ['pill-opt-aiocr', 'img-ocr-ai'],
       ['pill-pr-imgcap', 'pr-ai-image-captioning'],
       ['pill-rep-toc', 'rep-number-toc'],
       ['pill-pr-toc', 'pr-number-toc'],
@@ -55,6 +57,21 @@
       if (el) el.checked = !!checked;
     });
     syncOptionPills();
+  }
+
+  // Napisy na ilustracjach: RapidOCR i AIOCR wzajemnie się wykluczają (oba wyłączone = funkcja wyłączona)
+  function syncImageOcr(which, checked) {
+    const rapid = document.getElementById('img-ocr-rapid');
+    const ai = document.getElementById('img-ocr-ai');
+    if (which === 'rapidocr' && checked && ai) ai.checked = false;
+    if (which === 'aiocr' && checked && rapid) rapid.checked = false;
+    syncOptionPills();
+  }
+
+  function currentImageOcr() {
+    if (document.getElementById('img-ocr-rapid')?.checked) return 'rapidocr';
+    if (document.getElementById('img-ocr-ai')?.checked) return 'aiocr';
+    return 'off';
   }
 
   function syncAiImageCaptioning(checked) {
@@ -660,6 +677,8 @@
       typo_btn: [t.tip_typo_title || '🔤 Book Font & Chapter Style', t.tip_typo_body || 'Choose font family, body text size, chapter heading size, bold, and underline (applies to PDF & EPUB 3).'],
       img_cap: [t.tip_img_cap_title || '🖼️ AI Image Captioning (Vision)', t.tip_img_cap_body || 'Generates short captions ONLY for images that have no original author caption and no embedded text. Existing captions stay 1:1 untouched.'],
       vision_audit: [t.tip_vision_audit_title || '👁️ Vision Audit of the book', t.tip_vision_audit_body || 'Before translating, a vision model looks at ~20 pages and recommends settings for this book type. You confirm them in a window before the start.'],
+      img_ocr_rapid: [t.tip_rapidocr_title || '🔤 RapidOCR — text on illustrations', t.tip_rapidocr_body || 'Local OCR finds the exact position of every label (0 tokens); the AI model only translates the list of labels. Only letter pixels are replaced; an illustration is translated only as a whole. Requires: pip install rapidocr_onnxruntime. Turning it on turns AIOCR off.'],
+      img_ocr_ai: [t.tip_aiocr_title || '🤖 AIOCR — text on illustrations (experimental)', t.tip_aiocr_body || 'A vision model (e.g. Gemma) reads and locates the labels. Slower and less precise than RapidOCR. Turning it on turns RapidOCR off.'],
       queue_manager: [_qL('tip_title'), _qL('tip_body')],
     };
     const item = map[key];
@@ -1693,6 +1712,8 @@
     setTxt('lbl-pill-reas', t.pill_no_think || 'No Think');
     setTxt('lbl-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pill-audit', t.pill_vision_audit || 'Vision Audit');
+    setTxt('lbl-pill-rapidocr', t.pill_rapidocr || 'RapidOCR');
+    setTxt('lbl-pill-aiocr', t.pill_aiocr || 'AIOCR');
     setTxt('lbl-pr-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pr-pill-toc', t.pill_number_toc || 'TOC No.');
     setTxt('lbl-pr-pill-reas', t.pill_no_think || 'No Think');
@@ -2163,6 +2184,7 @@
       dynamic_glossary_ai: document.getElementById('dynamic-glossary-ai')?.checked !== false,
       ai_image_captioning: document.getElementById('ai-image-captioning')?.checked !== false,
       vision_audit: document.getElementById('vision-audit')?.checked !== false,
+      image_ocr_engine: currentImageOcr(),
       glossary_profile: document.getElementById('glossary-profile')?.value || 'default',
       pr_tab_mode: STATE.pr_tab_mode || 'repair',
       book_font_family: document.getElementById('book-font-family')?.value || 'georgia',
@@ -3653,6 +3675,8 @@
     syncDynamicGlossaryAI(init.cfg.dynamic_glossary_ai !== false);
     syncAiImageCaptioning(init.cfg.ai_image_captioning !== false);
     { const va = document.getElementById('vision-audit'); if (va) va.checked = init.cfg.vision_audit !== false; syncOptionPills(); }
+    { const eng = String(init.cfg.image_ocr_engine || 'off'); const r = document.getElementById('img-ocr-rapid'); const a = document.getElementById('img-ocr-ai');
+      if (r) r.checked = eng === 'rapidocr'; if (a) a.checked = eng === 'aiocr'; syncOptionPills(); }
     document.getElementById('model-id').value = init.cfg.model_id;
     document.getElementById('api-url').value = init.cfg.api_url;
     document.getElementById('api-key').value = init.cfg.api_key;

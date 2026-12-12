@@ -52,6 +52,7 @@ def run_stage_export(ctx: dict) -> None:
 
     if runtime.TRANSLATE_IMAGE_LABELS and not is_epub and os.path.isdir(images_dir):
         from acx_core.builders.image_translate import (
+            load_glossary_pairs as _load_img_gloss,
             sort_image_vision_chain as _sort_image_vision_chain,
             translate_book_images_safe as _translate_book_images_safe,
         )
@@ -61,20 +62,19 @@ def run_stage_export(ctx: dict) -> None:
             if os.environ.get("AQUARIUS_API_URL", api_url).strip().lower().startswith("http://")
             else None
         )
-        _img_vision_chain = _sort_image_vision_chain(
+        # etykiety tłumaczy łańcuch TEKSTOWY (bez obrazu) — także modele bez Vision (np. deepseek-chat); na końcu Google
+        _img_text_chain: list[dict] = []
+        _seen_txt: set[tuple[str, str]] = set()
+        for _e in ([_loc_img_eng] if _loc_img_eng else []) + list(expert_chain or []) + list(cloud_slots or []) + list(proofread_chain or []):
+            _k = ((_e.get("api_url") or "").strip().rstrip("/").lower(), (_e.get("model_id") or "").strip().lower())
+            if _k[0] and _k[1] and _k not in _seen_txt:
+                _seen_txt.add(_k)
+                _img_text_chain.append(_e)
+        _img_engine = getattr(runtime, "IMAGE_OCR_ENGINE", "aiocr")
+        _img_vision_chain = [] if _img_engine == "rapidocr" else _sort_image_vision_chain(
             build_vision_engine_chain(ai_mode, _loc_img_eng, expert_chain, cloud_slots, proofread_chain)
         )
-        if _img_vision_chain:
-            # v2: etykiety tłumaczy łańcuch TEKSTOWY (bez obrazu) — także modele bez Vision, np. deepseek-chat;
-            # na końcu i tak zostaje darmowy Google Translate
-            _img_text_chain: list[dict] = []
-            _seen_txt: set[tuple[str, str]] = set()
-            for _e in ([_loc_img_eng] if _loc_img_eng else []) + list(expert_chain or []) + list(cloud_slots or []) + list(proofread_chain or []):
-                _k = ((_e.get("api_url") or "").strip().rstrip("/").lower(), (_e.get("model_id") or "").strip().lower())
-                if _k[0] and _k[1] and _k not in _seen_txt:
-                    _seen_txt.add(_k)
-                    _img_text_chain.append(_e)
-            from acx_core.builders.image_translate import load_glossary_pairs as _load_img_gloss
+        if _img_engine == "rapidocr" or _img_vision_chain:
             _translate_book_images_safe(
                 chunk_sections=chunk_sections,
                 images_dir=images_dir,
@@ -86,9 +86,11 @@ def run_stage_export(ctx: dict) -> None:
                 save_progress_fn=save_progress,
                 text_chain=_sort_image_vision_chain(_img_text_chain),
                 glossary=_load_img_gloss(glossary_file or ""),
+                ocr_engine=_img_engine,
             )
         else:
-            print("ℹ️ Tłumaczenie napisów na ilustracjach pominięte: brak modelu Vision w aktywnych silnikach.", flush=True)
+            print("ℹ️ Tłumaczenie napisów na ilustracjach (AIOCR) pominięte: brak modelu Vision w aktywnych silnikach — "
+                  "włącz RapidOCR albo dodaj model z obrazem.", flush=True)
 
     if runtime.AI_IMAGE_CAPTIONING and not runtime.SHOW_IMAGE_DEBUG_CAPTIONS:
         loc_vis_eng = (
