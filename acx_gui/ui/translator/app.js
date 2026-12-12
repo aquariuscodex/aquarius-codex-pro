@@ -2351,6 +2351,17 @@
       }
     }
   }
+  async function loadQuickstartSample() {
+    const curLang = document.getElementById('target-lang')?.value || 'pl';
+    try {
+      const res = await pywebview.api.load_quickstart_sample(curLang);
+      if (!res) return;
+      if (res.label) {
+        setSelectedFile(res.label, res.has_multi);
+        showToast('🚀 Quick Start (3p sample) ready — click START!', 'info');
+      }
+    } catch (e) {}
+  }
   function updateCoverUI() {
     const box = document.getElementById('cover-picker-box');
     const lbl = document.getElementById('cover-status');

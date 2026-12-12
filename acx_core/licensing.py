@@ -8,13 +8,13 @@ import urllib.error
 import urllib.request
 
 from acx_core.paths import APP_DIR
+from acx_core.version import APP_VERSION
 
 try:
     import acx_online
 except Exception:  # pragma: no cover
     acx_online = None
 
-APP_VERSION = "1.8.0"
 ACTIVATION_API_URL = (acx_online.ACX_API_BASE if acx_online else "https://aquarius-codex-api.aquariuscodex.workers.dev") + "/verify-key"
 ACTIVATION_FREE_KEY_URL = "https://www.aquariuscodex.com/#free-key"
 ACTIVATION_REQUIRED = True
@@ -86,5 +86,39 @@ def load_license_text():
         "Aquarius Codex Pro — Non-Commercial License\n"
         "Copyright (c) 2026 Michał Chałupczak (@jogin87)."
     )
+
+
+LICENSE_TIERS = ("free", "non_commercial", "pro")
+
+
+def get_license_tier(cfg: dict | None = None) -> str:
+    """Determines active license tier ('free', 'non_commercial', or 'pro') from saved config."""
+    c = cfg if isinstance(cfg, dict) else {}
+    explicit = str(c.get("license_tier") or "").strip().lower()
+    if explicit in LICENSE_TIERS:
+        return explicit
+    key = normalize_activation_key(c.get("activation_key") or "")
+    if key.startswith("ACP-PRO-"):
+        return "pro"
+    if c.get("activation_ok") or ACTIVATION_KEY_RE.match(key):
+        return "non_commercial"
+    return "free"
+
+
+def get_feature_flags(cfg: dict | None = None) -> dict:
+    """Central Free / Pro feature-flag matrix (keeps all v2.0 Non-Commercial features enabled)."""
+    tier = get_license_tier(cfg)
+    is_pro = tier == "pro"
+    return {
+        "tier": tier,
+        "is_pro": is_pro,
+        "commercial_use": is_pro,
+        "remove_watermark": is_pro,
+        "batch_queue": True,
+        "vision_audit": True,
+        "quality_gate": True,
+        "image_translate_beta": True,
+        "backup_analyzer": True,
+    }
 
 

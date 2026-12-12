@@ -1580,6 +1580,17 @@ class HermesAPI:
                         self._js(f"appendLog({json.dumps(msg)})")
                 return res
         return ""
+
+    def load_quickstart_sample(self, default_lang: str = ""):
+        """Ładuje wbudowaną 3-stronicową próbkę PDF (tryb 'Szybki start' v2.0)."""
+        from acx_core.quickstart import ensure_quickstart_sample
+
+        sample_path = ensure_quickstart_sample()
+        res = self._add_paths_to_queue([sample_path], default_lang=default_lang or "pl", replace_when_idle=True)
+        if isinstance(res, dict):
+            res["quickstart"] = True
+            res["sample_path"] = sample_path
+        return res
     def browse_custom_cover(self):
         dlg_type = getattr(webview, "OPEN_DIALOG", None) or webview.FileDialog.OPEN
         result = self._window.create_file_dialog(

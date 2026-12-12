@@ -19,11 +19,11 @@ except Exception:  # pragma: no cover
     acx_online = None
 
 from acx_core.paths import APP_DIR
+from acx_core.version import APP_VERSION
 from acx_gui.ui_loader import load_i18n_dict, load_ui_html
 import analiza_backup as analyzer
 
 SCRIPT_DIR = APP_DIR
-APP_VERSION = "1.8.0"
 APP_NAME = "Aquarius Codex Pro · Backup Analyzer"
 SUPPORT_EMAIL = "dev.jogin87@gmail.com"
 KOFI_URL = "https://ko-fi.com/jogin87"
