@@ -241,6 +241,7 @@ hex_pr_role = Wątek 2: Nauczyciel
 hex_c1_title = 3. Chmura #1
 hex_c1_role = TOC / Glosariusz / #4
 hex_c2_title = 4. Chmura #2
+hex_c3_title = 4. Chmura #3
 hex_c2_role = Zapas / Równolegle
 hex_draft_title = 4. Tłumacz Draft
 hex_draft_role = #3 Draft / Role

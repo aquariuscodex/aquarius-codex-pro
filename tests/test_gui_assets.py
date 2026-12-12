@@ -71,3 +71,9 @@ class TestLicensingAndGuiApis:
         assert "function _hexCardStageRank(" in app_js
         assert "function _stripCardNumPrefix(" in app_js
         assert ".sort((a, b) => a.rank - b.rank)" in app_js
+        # Cloud mode uses localized titles (hex_c1_title/hex_c2_title/hex_c3_title) and never duplicates #4 badge
+        assert "t.hex_c3_title || 'Cloud #3'" in app_js
+        assert "title: 'Cloud #1'" not in app_js
+        assert "title: 'Cloud #2'" not in app_js
+        assert "title: 'Cloud #3'" not in app_js
+        assert "primaryRoles: (cPrOn && cPrSrc === 'cascade') ? [1, 2, 3, 4]" not in app_js

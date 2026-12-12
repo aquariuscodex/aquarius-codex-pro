@@ -241,6 +241,7 @@ hex_pr_role = 线程 2：润色校对
 hex_c1_title = 3. 云端 #1
 hex_c1_role = 目录 / 术语表 / #4
 hex_c2_title = 4. 云端 #2
+hex_c3_title = 4. 云端 #3
 hex_c2_role = 备用 / 并行
 hex_draft_title = 4. 草稿翻译
 hex_draft_role = #3 草稿 / 角色分配

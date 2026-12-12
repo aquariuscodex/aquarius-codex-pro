@@ -247,6 +247,7 @@ hex_pr_role = Thread 2: Teacher
 hex_c1_title = 3. Cloud #1
 hex_c1_role = TOC / Glossary / #4
 hex_c2_title = 4. Cloud #2
+hex_c3_title = 4. Cloud #3
 hex_c2_role = Backup / Parallel
 hex_draft_title = 4. Cloud Draft
 hex_draft_role = #3 Draft / Roles

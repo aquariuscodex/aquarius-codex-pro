@@ -436,34 +436,91 @@
     } else {
       const cPrOn = !!document.getElementById('cloud-pr-enabled')?.checked;
       const cPrSrc = document.getElementById('cloud-pr-source')?.value || 'cascade';
-      let cPrModel = document.getElementById('c1-model')?.value;
-      let cPrStKey = 'c1';
-      if (!cPrOn) { cPrModel = t.hex_off || 'OFF'; }
-      else if (cPrSrc === 'slot2') { cPrModel = document.getElementById('c2-model')?.value; cPrStKey = 'c2'; }
-      else if (cPrSrc === 'custom') { cPrModel = document.getElementById('cloud-pr-model')?.value; cPrStKey = 'cpr'; }
+      const c1ModelRaw = document.getElementById('c1-model')?.value || '';
+      const c2ModelRaw = document.getElementById('c2-model')?.value || '';
+      const c3ModelRaw = document.getElementById('c3-model')?.value || '';
+      const _isGt = (v) => String(v || '').toLowerCase().includes('google-translate');
+      const c1IsGt = _isGt(c1ModelRaw);
+      const c2IsGt = _isGt(c2ModelRaw);
+      const c3IsGt = _isGt(c3ModelRaw);
+
+      const c1Title = _stripCardNumPrefix(t.hex_c1_title || 'Cloud #1');
+      const c2Title = _stripCardNumPrefix(t.hex_c2_title || 'Cloud #2');
+      const c3Title = _stripCardNumPrefix(t.hex_c3_title || 'Cloud #3');
+
+      // Dopasowanie ról 1:1 do acx_gui/translator_api.py (bez dublowania zielonego #4 na 2 kartach)
+      const c1Primary = [], c1Backup = [];
+      const c2Primary = [], c2Backup = [];
+      const c3Primary = [], c3Backup = [];
+
+      // #1/#2 Analiza (TOC/Glosariusz) -> pierwszy slot niebędący Google Translate
+      if (!c1IsGt) {
+        c1Primary.push(1, 2);
+        if (!c2IsGt) c2Backup.push(1, 2);
+        if (!c3IsGt) c3Backup.push(1, 2);
+      } else if (!c2IsGt) {
+        c2Primary.push(1, 2);
+        if (!c3IsGt) c3Backup.push(1, 2);
+      } else if (!c3IsGt) {
+        c3Primary.push(1, 2);
+      }
+
+      // #3 Tłumaczenie (Draft) -> kaskada c1 -> c2 -> c3
+      c1Primary.push(3);
+      c2Backup.push(3);
+      c3Backup.push(3);
+
+      // #4 Korekta AI -> wyłącznie na dedykowanej karcie Korekta AI; pozostałe LLM-y jako zapas ↻#4
+      let cPrModel = c1IsGt ? (c2IsGt ? c3ModelRaw : c2ModelRaw) : c1ModelRaw;
+      let cPrStKey = c1IsGt ? (c2IsGt ? 'c3' : 'c2') : 'c1';
+      let cPrRole = t.hex_pr_role || 'Thread 2: Teacher';
+      let primaryPrSlot = c1IsGt ? (c2IsGt ? 'c3' : 'c2') : 'c1';
+      if (!cPrOn) {
+        cPrModel = t.hex_off || 'OFF';
+        cPrRole = t.hex_off || 'Disabled';
+      } else if (cPrSrc === 'slot2') {
+        cPrModel = c2IsGt ? c1ModelRaw : c2ModelRaw;
+        cPrStKey = c2IsGt ? 'c1' : 'c2';
+        primaryPrSlot = c2IsGt ? 'c1' : 'c2';
+        cPrRole = `${t.hex_pr_role || 'Thread 2: Teacher'} (${primaryPrSlot === 'c2' ? c2Title : c1Title})`;
+      } else if (cPrSrc === 'custom') {
+        cPrModel = document.getElementById('cloud-pr-model')?.value || '';
+        cPrStKey = 'cpr';
+        primaryPrSlot = 'cpr';
+      } else {
+        const srcLbl = primaryPrSlot === 'c1' ? c1Title : (primaryPrSlot === 'c2' ? c2Title : c3Title);
+        cPrRole = `${t.hex_pr_role || 'Thread 2: Teacher'} (${srcLbl})`;
+      }
+
+      if (cPrOn) {
+        if (!c1IsGt && primaryPrSlot !== 'c1') c1Backup.push(4);
+        if (!c2IsGt && primaryPrSlot !== 'c2') c2Backup.push(4);
+        if (!c3IsGt && primaryPrSlot !== 'c3') c3Backup.push(4);
+      }
 
       cards.push({
-        title: 'Cloud #1', role: t.hex_cloud_primary || 'Primary',
-        model: _shortModel(document.getElementById('c1-model')?.value), stKey: 'c1', focus: 'c1', off: false,
-        primaryRoles: (cPrOn && cPrSrc === 'cascade') ? [1, 2, 3, 4] : [1, 2, 3],
-        backupRoles: (cPrOn && cPrSrc !== 'cascade') ? [4] : [],
+        title: c1Title,
+        role: c1IsGt ? '#3 Draft (GT)' : (t.hex_cloud_primary || 'Primary (#1-#3)'),
+        model: _shortModel(c1ModelRaw), stKey: 'c1', focus: 'c1', off: false,
+        primaryRoles: c1Primary, backupRoles: c1Backup,
       });
       cards.push({
         title: t.hex_pr_cloud_title || 'AI Proofread',
-        role: cPrOn ? (t.hex_pr_role || 'Thread 2: Teacher') : (t.hex_off || 'Disabled'),
+        role: cPrRole,
         model: _shortModel(cPrModel), stKey: cPrStKey, focus: 'cpr', off: !cPrOn,
         primaryRoles: cPrOn ? [4] : [], backupRoles: [], isProofreadCard: true,
       });
       cards.push({
-        title: 'Cloud #2', role: t.hex_cloud_backup || 'Failover / #4',
-        model: _shortModel(document.getElementById('c2-model')?.value), stKey: 'c2', focus: 'c2', off: false,
-        primaryRoles: (cPrOn && cPrSrc === 'slot2') ? [4] : [],
-        backupRoles: cPrOn ? (cPrSrc === 'slot2' ? [1, 2, 3] : [1, 2, 3, 4]) : [1, 2, 3],
+        title: c2Title,
+        role: (c1IsGt && !c2IsGt) ? '#1/#2 TOC / Glosariusz' : (t.hex_cloud_backup || 'Failover / #4'),
+        model: _shortModel(c2ModelRaw), stKey: 'c2', focus: 'c2', off: false,
+        primaryRoles: c2Primary, backupRoles: c2Backup,
       });
       cards.push({
-        title: 'Cloud #3', role: t.hex_cloud_gt || 'Backup / GT',
-        model: _shortModel(document.getElementById('c3-model')?.value), stKey: 'c3', focus: 'c3', off: false,
-        primaryRoles: [], backupRoles: [3],
+        title: c3Title,
+        role: c3IsGt ? (t.hex_cloud_gt || 'Backup / GT') : (t.hex_c2_role || 'Backup / Parallel'),
+        model: _shortModel(c3ModelRaw), stKey: 'c3', focus: 'c3', off: false,
+        primaryRoles: c3Primary, backupRoles: c3Backup,
       });
     }
 

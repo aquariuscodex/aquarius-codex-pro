@@ -241,6 +241,7 @@ hex_pr_role = Поток 2: Редактор
 hex_c1_title = 3. Облако #1
 hex_c1_role = Оглавл. / Глоссарий / #4
 hex_c2_title = 4. Облако #2
+hex_c3_title = 4. Облако #3
 hex_c2_role = Резерв / Параллельно
 hex_draft_title = 4. Черновик
 hex_draft_role = #3 Черновик / Роли
