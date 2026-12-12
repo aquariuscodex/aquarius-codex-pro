@@ -555,6 +555,7 @@ bp_rec_start_p1 = 📄 从第 1 页开始翻译（无封面）
 bp_rec_scientific = 🧪 开启科学模式（公式按数学符号处理）
 bp_rec_no_toc_numbers = 🔢 关闭目录编号（书中已有“第一章、第二章……”）
 bp_rec_careful_filters = 🛡️ 谨慎排版过滤（保留计算和操作步骤中的相似句子）
+bp_rec_translate_image_labels = 🖼️ 翻译插图中的文字标注（Vision 测试版，≥85% 置信度阈值）
 bp_none = 无需更改——您的设置适合本书。
 bp_timer = 若无响应，{n} 秒后自动应用推荐。
 tip_preset_title = AI 服务商预设

@@ -3267,6 +3267,7 @@
       scientific: '🧪 Turn on scientific mode (formulas as maths notation)',
       no_toc_numbers: '🔢 Turn off TOC numbering (the book has its own “Chapter I, II…”)',
       careful_filters: '🛡️ Careful layout filters (keep similar sentences in calculations and procedures)',
+      translate_image_labels: '🖼️ Translate text labels inside illustrations (Vision beta, ≥85% confidence gate)',
     };
     document.getElementById('bp-recs').innerHTML = BP_STATE.recs.length
       ? BP_STATE.recs.map(k => '<label class="check-row" style="font-size:13px;"><input type="checkbox" class="bp-chk" value="' + esc(k) + '" checked><span>' + esc(t['bp_rec_' + k] || fb[k] || k) + '</span></label>').join('')

@@ -562,6 +562,7 @@ bp_rec_start_p1 = 📄 Translate from page 1 (no cover)
 bp_rec_scientific = 🧪 Turn on scientific mode (formulas as maths notation)
 bp_rec_no_toc_numbers = 🔢 Turn off TOC numbering (the book has its own “Chapter I, II…”)
 bp_rec_careful_filters = 🛡️ Careful layout filters (keep similar sentences in calculations and procedures)
+bp_rec_translate_image_labels = 🖼️ Translate text labels inside illustrations (Vision beta, ≥85% confidence gate)
 bp_none = No changes needed — your settings fit this book.
 bp_timer = Without an answer the recommendations are applied in {n} s.
 tip_preset_title = AI provider preset

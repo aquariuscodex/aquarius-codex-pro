@@ -105,11 +105,24 @@ def run_stage_prepare(ctx: dict) -> None:
                     _recs["no_toc_numbers"] = "wyłączono numerowanie spisu (książka ma własne „Rozdział I, II…”)"
                 if runtime.BOOK_KIND in ("scientific", "manual"):
                     _recs["careful_filters"] = "ostrożne filtry składu (bez usuwania podobnych zdań w obliczeniach i procedurach)"
+                _env_img_tr = os.environ.get("AQUARIUS_TRANSLATE_IMAGE_LABELS", "").strip()
+                if int(_profile.get("figures") or 0) >= 1 and _env_img_tr != "0":
+                    _recs["translate_image_labels"] = (
+                        "włączono tłumaczenie napisów na ilustracjach (Vision beta, próg ≥85% pewności)"
+                    )
                 _accepted: list[str] = list(_recs)
                 if not _fresh_audit and isinstance(_profile.get("accepted"), list):
                     _accepted = [k for k in _profile["accepted"] if k in _recs or k == "careful_filters"]
                     if "careful_filters" in _accepted and "careful_filters" not in _recs:
                         _recs["careful_filters"] = "ostrożne filtry składu (wybrane wcześniej)"
+                    # v2.0: starsze profile zapisane przed dodaniem Fazy 2b nie mają jeszcze decyzji o ilustracjach —
+                    # domyślnie włączamy bezpieczną nakładkę (próg >=85%, na --rebuild także działa).
+                    if (
+                        "translate_image_labels" in _recs
+                        and "translate_image_labels" not in _accepted
+                        and not _profile.get("image_labels_decided")
+                    ):
+                        _accepted.append("translate_image_labels")
                 elif _fresh_audit and _recs and runtime.VISION_AUDIT_CONFIRM:
                     _ans_path = os.path.join(output_dir, f"{base_name}_{lang_upper}_profile_answer.json")
                     try:
@@ -145,6 +158,8 @@ def run_stage_prepare(ctx: dict) -> None:
                         print("   ⏱️ Brak odpowiedzi — stosuję zalecenia audytu.", flush=True)
                 if _fresh_audit:
                     _profile["accepted"] = _accepted
+                    if "translate_image_labels" in _recs:
+                        _profile["image_labels_decided"] = True
                     progress["book_profile"] = _profile
                     save_progress(progress_file, progress)
                 _chg: list[str] = []
@@ -157,6 +172,8 @@ def run_stage_prepare(ctx: dict) -> None:
                     runtime.NUMBER_TOC = False
                 if "careful_filters" in _accepted:
                     runtime.CAREFUL_FILTERS = True
+                if "translate_image_labels" in _accepted:
+                    runtime.TRANSLATE_IMAGE_LABELS = True
                 _chg = [_recs[k] for k in _accepted if k in _recs]
                 for _k in _recs:
                     if _k not in _accepted:

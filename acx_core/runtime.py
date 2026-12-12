@@ -93,6 +93,8 @@ LOCAL_GT_DRAFT = os.environ.get("AQUARIUS_LOCAL_GT_DRAFT", "0").strip() == "1"
 VISION_AUDIT = os.environ.get("AQUARIUS_VISION_AUDIT", "1").strip() != "0"
 BOOK_KIND = "unknown"  # ustawia audyt: fiction | nonfiction | scientific | manual | unknown
 CAREFUL_FILTERS = False  # v1.8.1: ostrożne filtry składu (książki naukowe / instrukcje) — z audytu Vision
+# v2.0 (Faza 2b): tłumaczenie napisów na ilustracjach przez Vision (twardy próg >=85% pewności)
+TRANSLATE_IMAGE_LABELS = os.environ.get("AQUARIUS_TRANSLATE_IMAGE_LABELS", "0").strip() == "1"
 # GUI pokazuje okno „Profil książki” i odsyła wybór plikiem; bez GUI zalecenia stosowane od razu
 VISION_AUDIT_CONFIRM = os.environ.get("AQUARIUS_VISION_AUDIT_CONFIRM", "0").strip() == "1"
 VISION_AUDIT_CONFIRM_TIMEOUT = 120

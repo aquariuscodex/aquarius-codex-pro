@@ -555,6 +555,7 @@ bp_rec_start_p1 = 📄 Tłumacz od str. 1 (brak okładki)
 bp_rec_scientific = 🧪 Włącz tryb naukowy (wzory jako notacja matematyczna)
 bp_rec_no_toc_numbers = 🔢 Wyłącz numerowanie spisu (książka ma własne „Rozdział I, II…”)
 bp_rec_careful_filters = 🛡️ Ostrożne filtry składu (nie usuwaj podobnych zdań w obliczeniach i procedurach)
+bp_rec_translate_image_labels = 🖼️ Przetłumacz napisy na ilustracjach (Vision beta, próg ≥85% pewności)
 bp_none = Bez zmian — Twoje ustawienia pasują do tej książki.
 bp_timer = Bez odpowiedzi zalecenia zostaną zastosowane za {n} s.
 tip_preset_title = Preset dostawcy AI

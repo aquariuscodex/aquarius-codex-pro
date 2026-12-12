@@ -259,3 +259,69 @@ class TestBookRunEstimatorAndImageTranslate:
         assert res_tr["kept_original"] is False
         assert res_tr["replaced"] == 6
         assert out_tr.read_bytes() != orig_bytes
+
+    def test_translate_book_images_safe_backs_up_original_and_caches(self, tmp_path):
+        import json as _json
+        from acx_core.builders.image_translate import _parse_vision_labels_json, translate_book_images_safe
+
+        img_dir = tmp_path / "book_imgs"
+        img_dir.mkdir()
+        diag = img_dir / "strona_001_img_1.png"
+        Image.new("RGB", (400, 240), (250, 250, 250)).save(diag)
+        orig_bytes = diag.read_bytes()
+
+        # Pure chemical formulas / numbers are ignored by parser
+        parsed = _parse_vision_labels_json(
+            '```json\n{"has_translatable_text": true, "labels": ['
+            '{"text": "H2O", "translation": "H2O", "bbox": [10, 10, 100, 80], "confidence": 0.99},'
+            '{"text": "Molar mass", "translation": "Masa molowa", "bbox": [100, 100, 450, 220], "confidence": 0.96}'
+            ']}\n```',
+            400,
+            240,
+        )
+        assert len(parsed) == 1
+        assert parsed[0].translation == "Masa molowa"
+
+        calls = {"n": 0}
+
+        def _fake_vision(eng, messages):
+            calls["n"] += 1
+            return _json.dumps({
+                "has_translatable_text": True,
+                "labels": [
+                    {"text": "Mass of compound", "translation": "Masa związku", "bbox": [80, 80, 480, 220], "confidence": 0.96},
+                    {"text": "Moles of compound", "translation": "Mole związku", "bbox": [80, 320, 480, 460], "confidence": 0.95},
+                ],
+            })
+
+        sections = ['<figure class="image-zone"><img src="book_imgs/strona_001_img_1.png"/></figure>']
+        progress = {}
+        fake_chain = [{"name": "TestVision", "api_url": "http://127.0.0.1:1234/v1", "model_id": "gemma-4", "api_key": "local"}]
+
+        st1 = translate_book_images_safe(
+            chunk_sections=sections,
+            images_dir=str(img_dir),
+            target_lang="pl",
+            target_lang_name="Polish",
+            vision_chain=fake_chain,
+            progress=progress,
+            call_vision=_fake_vision,
+        )
+        assert st1["applied"] == 1
+        assert calls["n"] == 1
+        # Untouched original is preserved in _orig_img/ and target PNG was updated
+        assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
+        assert diag.read_bytes() != orig_bytes
+
+        # Second run (e.g. --rebuild) hits cache and makes 0 extra Vision calls
+        st2 = translate_book_images_safe(
+            chunk_sections=sections,
+            images_dir=str(img_dir),
+            target_lang="pl",
+            target_lang_name="Polish",
+            vision_chain=fake_chain,
+            progress=progress,
+            call_vision=_fake_vision,
+        )
+        assert st2["cached"] == 1
+        assert calls["n"] == 1

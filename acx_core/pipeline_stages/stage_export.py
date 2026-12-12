@@ -50,6 +50,30 @@ def run_stage_export(ctx: dict) -> None:
     version_db_path = ctx["version_db_path"]
     version_store = ctx["version_store"]
 
+    if runtime.TRANSLATE_IMAGE_LABELS and not is_epub and os.path.isdir(images_dir):
+        from acx_core.builders.image_translate import translate_book_images_safe as _translate_book_images_safe
+
+        _loc_img_eng = ctx.get("local_engine") or (
+            {"name": "Local", "model_id": os.environ.get("AQUARIUS_MODEL_ID", model_id).strip(), "api_url": os.environ.get("AQUARIUS_API_URL", api_url).strip(), "api_key": os.environ.get("AQUARIUS_API_KEY", api_key).strip() or "local"}
+            if os.environ.get("AQUARIUS_API_URL", api_url).strip().lower().startswith("http://")
+            else None
+        )
+        _img_vision_chain = build_vision_engine_chain(ai_mode, _loc_img_eng, expert_chain, cloud_slots, proofread_chain)
+        _img_vision_chain.sort(key=lambda e: (0 if "gemini" in (e.get("model_id") or "").lower() else 1))
+        if _img_vision_chain:
+            _translate_book_images_safe(
+                chunk_sections=chunk_sections,
+                images_dir=images_dir,
+                target_lang=target_lang,
+                target_lang_name=target_lang_name,
+                vision_chain=_img_vision_chain,
+                progress=progress,
+                progress_file=progress_file,
+                save_progress_fn=save_progress,
+            )
+        else:
+            print("ℹ️ Tłumaczenie napisów na ilustracjach pominięte: brak modelu Vision w aktywnych silnikach.", flush=True)
+
     if runtime.AI_IMAGE_CAPTIONING and not runtime.SHOW_IMAGE_DEBUG_CAPTIONS:
         loc_vis_eng = (
             {"name": "Local", "model_id": os.environ.get("AQUARIUS_MODEL_ID", model_id).strip(), "api_url": os.environ.get("AQUARIUS_API_URL", api_url).strip(), "api_key": os.environ.get("AQUARIUS_API_KEY", api_key).strip() or "local"}
