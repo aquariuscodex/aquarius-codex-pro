@@ -3098,6 +3098,7 @@
     ];
     if ((d.scanned_pages || 0) >= 2) facts.push([t.bp_f_scan || 'Scanned pages (no text layer)', d.scanned_pages]);
     if ((d.two_column_pages || 0) >= 2) facts.push([t.bp_f_cols || 'Two-column pages', d.two_column_pages]);
+    if (d.estimate) facts.push([t.bp_f_estimate || 'Estimated time / cost', d.estimate]);
     document.getElementById('bp-facts').innerHTML = facts.map(([k, v]) => '<b>' + esc(k) + ':</b> ' + esc(v)).join('<br>');
     const fb = {
       start_p2: '📄 Translate from page 2 (page 1 is the cover)',

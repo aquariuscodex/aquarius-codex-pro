@@ -74,6 +74,15 @@ def run_stage_prepare(ctx: dict) -> None:
                       f" | rysunki: {_profile.get('figures', 0)} | spis treści: str. {_profile.get('toc_pages') or '—'}"
                       f" | stopka redakcyjna: str. {_profile.get('imprint_pages') or '—'}"
                       f" | model: {_profile.get('engine') or '?'}", flush=True)
+                from acx_core.extractors.vision_audit import estimate_book_run as _estimate_book_run
+                _run_est = _estimate_book_run(
+                    total_pages=total_pages,
+                    chunk_size=chunk_size,
+                    profile=_profile,
+                    ai_mode=ai_mode,
+                    run_profile=runtime.RUN_PROFILE,
+                )
+                print(f"   ⏱️ Szacunek: {_run_est['summary']}", flush=True)
                 # Zalecenia: klucz → opis do logu. Ustawienia tylko w bezpiecznym kierunku.
                 _has_chunks = bool(progress.get("completed")) or any(
                     f.endswith(".html") and "_chunk_" in f and base_name.lower() in f.lower() for f in os.listdir(output_dir))
@@ -103,7 +112,7 @@ def run_stage_prepare(ctx: dict) -> None:
                     _msg = {k: _profile.get(k) for k in ("kind", "has_cover", "formula_share", "figures", "toc_pages",
                                                          "imprint_pages", "engine", "scanned_pages", "two_column_pages")}
                     _msg.update({"recs": list(_recs), "answer": _ans_path, "timeout": runtime.VISION_AUDIT_CONFIRM_TIMEOUT,
-                                 "book": os.path.basename(input_pdf)})
+                                 "book": os.path.basename(input_pdf), "estimate": _run_est["summary"]})
                     print("@@BOOK_PROFILE:" + json.dumps(_msg, ensure_ascii=False) + "@@", flush=True)
                     print(f"   ⏳ Czekam na potwierdzenie profilu w oknie programu (maks. {runtime.VISION_AUDIT_CONFIRM_TIMEOUT} s; "
                           "potem stosuję zalecenia)…", flush=True)

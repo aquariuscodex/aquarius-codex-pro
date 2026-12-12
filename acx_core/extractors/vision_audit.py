@@ -485,3 +485,55 @@ def vision_translate_pdf_pages(
         except Exception:
             pass
     return "\n\n".join(pages_md).strip()
+
+
+def estimate_book_run(
+    total_pages: int,
+    chunk_size: int,
+    profile: dict | None = None,
+    ai_mode: str = "hybrid",
+    run_profile: str = "std",
+) -> dict:
+    """Estymator czasu i kosztów przed uruchomieniem tłumaczenia na podstawie wyniku Audytu Vision."""
+    prof = profile or {}
+    pages = max(1, int(total_pages or 1))
+    csize = max(1, int(chunk_size or 5))
+    chunks = max(1, (pages + csize - 1) // csize)
+
+    formula_share = max(0.0, min(1.0, float(prof.get("formula_share") or 0.0)))
+    figures = max(0, int(prof.get("figures") or 0))
+    scanned = max(0, int(prof.get("scanned_pages") or 0))
+    body_seen = max(1, int(prof.get("body_pages_seen") or 1))
+    scan_ratio = min(1.0, scanned / body_seen)
+
+    # Współczynnik złożoności (wzory, rysunki, skany) oraz profilu pracy (eco/std/premium)
+    complexity = 1.0 + 0.45 * formula_share + min(0.25, figures * 0.015) + 0.40 * scan_ratio
+    prof_mult = {"eco": 0.75, "std": 1.0, "premium": 1.35}.get(str(run_profile or "std").lower(), 1.0)
+
+    # Szacunek czasu: lokalnie ~0.85-1.45 min/paczkę, w chmurze ~0.22-0.45 min/paczkę
+    loc_min = max(1, int(round(chunks * 0.85 * complexity * prof_mult)))
+    loc_max = max(loc_min + 1, int(round(chunks * 1.45 * complexity * prof_mult)))
+    cld_min = max(1, int(round(chunks * 0.22 * complexity * prof_mult)))
+    cld_max = max(cld_min + 1, int(round(chunks * 0.45 * complexity * prof_mult)))
+
+    # Szacunek kosztu chmury (~$0.004 - $0.009 na paczkę dla lekkich modeli klasy Flash/DeepSeek)
+    cost_min = round(chunks * 0.004 * complexity * prof_mult, 2)
+    cost_max = round(max(cost_min + 0.01, chunks * 0.009 * complexity * prof_mult), 2)
+
+    if str(ai_mode or "").lower() == "local":
+        summary = f"~{chunks} paczek · ok. {loc_min}–{loc_max} min lokalnie (koszt API: $0.00)"
+    elif str(ai_mode or "").lower() == "cloud":
+        summary = f"~{chunks} paczek · ok. {cld_min}–{cld_max} min w chmurze (~${cost_min:.2f}–${cost_max:.2f})"
+    else:
+        summary = f"~{chunks} paczek · ok. {loc_min}–{loc_max} min lokalnie / ~{cld_min}–{cld_max} min i ~${cost_min:.2f}–${cost_max:.2f} w chmurze"
+
+    return {
+        "chunks": chunks,
+        "local_minutes_min": loc_min,
+        "local_minutes_max": loc_max,
+        "cloud_minutes_min": cld_min,
+        "cloud_minutes_max": cld_max,
+        "cloud_cost_usd_min": cost_min,
+        "cloud_cost_usd_max": cost_max,
+        "summary": summary,
+    }

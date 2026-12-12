@@ -145,3 +145,65 @@ class TestFigureYRatioAnchoring:
         )
         assert out_top.index("<figure") < out_top.index("Akapit numer 5")
         assert out_bot.index("<figure") > out_bot.index("Akapit numer 6")
+
+
+class TestBookRunEstimatorAndImageTranslate:
+    def test_estimate_book_run_scales_with_formulas_and_profile(self):
+        from acx_core.extractors.vision_audit import estimate_book_run
+
+        eco = estimate_book_run(
+            total_pages=150,
+            chunk_size=5,
+            profile={"formula_share": 0.0, "figures": 2, "scanned_pages": 0, "body_pages_seen": 10},
+            ai_mode="hybrid",
+            run_profile="eco",
+        )
+        prem_sci = estimate_book_run(
+            total_pages=150,
+            chunk_size=5,
+            profile={"formula_share": 0.8, "figures": 15, "scanned_pages": 0, "body_pages_seen": 10},
+            ai_mode="hybrid",
+            run_profile="premium",
+        )
+        assert eco["chunks"] == 30
+        assert prem_sci["local_minutes_max"] > eco["local_minutes_max"]
+        assert prem_sci["cloud_cost_usd_max"] > eco["cloud_cost_usd_max"]
+        assert "paczek" in eco["summary"]
+
+        loc = estimate_book_run(total_pages=50, chunk_size=5, profile={}, ai_mode="local")
+        assert "$0.00" in loc["summary"]
+
+    def test_image_translate_enforces_hard_85_percent_gate(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, evaluate_image_labels_gate, replace_image_labels_safe
+
+        src_img = tmp_path / "diagram.png"
+        Image.new("RGB", (320, 200), (245, 245, 245)).save(src_img)
+        orig_bytes = src_img.read_bytes()
+
+        # 3/5 = 60% (< 85%) -> MUST keep original untouched
+        low_labels = [
+            LabelBox("Input", "Wejście", (10, 10, 90, 35), confidence=0.95),
+            LabelBox("Output", "Wyjście", (10, 50, 90, 75), confidence=0.92),
+            LabelBox("Heat", "Ciepło", (10, 90, 90, 115), confidence=0.90),
+            LabelBox("Unclear1", "", (10, 130, 90, 155), confidence=0.40),
+            LabelBox("Unclear2", "?", (10, 165, 90, 190), confidence=0.50, bg_uniform=False),
+        ]
+        gate_low = evaluate_image_labels_gate(low_labels)
+        assert gate_low["allow"] is False
+        out_kept = tmp_path / "diagram_kept.png"
+        res_kept = replace_image_labels_safe(str(src_img), str(out_kept), low_labels, target_lang="pl")
+        assert res_kept["applied"] is False
+        assert res_kept["kept_original"] is True
+        assert out_kept.read_bytes() == orig_bytes
+
+        # 6/6 = 100% (>= 85%) -> applies translation cleanly on copy
+        good_labels = [
+            LabelBox(f"Label {i}", f"Etykieta {i}", (20, 10 + i * 28, 160, 32 + i * 28), confidence=0.95)
+            for i in range(6)
+        ]
+        out_tr = tmp_path / "diagram_pl.png"
+        res_tr = replace_image_labels_safe(str(src_img), str(out_tr), good_labels, target_lang="pl")
+        assert res_tr["applied"] is True
+        assert res_tr["kept_original"] is False
+        assert res_tr["replaced"] == 6
+        assert out_tr.read_bytes() != orig_bytes
