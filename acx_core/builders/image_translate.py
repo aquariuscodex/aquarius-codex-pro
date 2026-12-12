@@ -313,6 +313,27 @@ def _parse_vision_labels_json(
     return out
 
 
+def sort_image_vision_chain(vision_chain: Sequence[dict]) -> list[dict]:
+    """Orders Vision engines for illustration label translation: Gemma / Local -> DeepSeek -> Gemini -> others."""
+    def _rank(eng: dict) -> tuple[int, int]:
+        u = (eng.get("api_url") or "").strip().lower()
+        m = (eng.get("model_id") or "").strip().lower()
+        is_local = u.startswith("http://")
+        if "gemma" in m and is_local:
+            return (0, 0)
+        if is_local:
+            return (1, 0)
+        if "gemma" in m:
+            return (2, 0)
+        if "deepseek" in m:
+            return (3, 0)
+        if "gemini" in m:
+            return (4, 0)
+        return (5, 0)
+
+    return sorted(list(vision_chain or []), key=_rank)
+
+
 def detect_and_translate_image_labels(
     img_path: str,
     target_lang_name: str,
@@ -347,31 +368,37 @@ def detect_and_translate_image_labels(
         ],
     }]
 
+    last_err = ""
     for eng in vision_chain:
         u = (eng.get("api_url") or "").strip().rstrip("/")
         m = (eng.get("model_id") or "").strip()
         k = (eng.get("api_key") or "").strip()
         if not u or not m or (u.lower(), m.lower()) in _NON_VISION_ENGINES:
             continue
+        is_local = u.lower().startswith("http://")
+        payload = {"model": m, "messages": messages, "max_tokens": 1400, "temperature": 0.1}
         try:
             if call_vision is not None:
                 raw = call_vision(eng, messages)
             else:
                 raw = safe_chat_completion(
-                    u, k, m, messages,
-                    temperature=0.1,
-                    timeout=90,
-                    max_tokens=1400,
-                    stream_override=False,
+                    u, k, payload,
+                    idle_timeout=120 if is_local else 60,
+                    total_timeout=240 if is_local else 120,
+                    max_retries=1,
+                    use_stream=False,
+                    apply_controls=True,
+                    apply_temperature=False,
                 )
             labels = _parse_vision_labels_json(raw or "", orig_w, orig_h, im=im_rgb)
             return labels, m
         except Exception as err:
+            last_err = f"{m}: {str(err)[:160]}"
             err_l = str(err).lower()
-            if any(h in err_l for h in ("image_url", "vision", "multimodal", "does not support image", "invalid content type")):
+            if any(h in err_l for h in ("image_url", "vision", "multimodal", "does not support image", "invalid content type", "content must be a string", "unsupported")):
                 _NON_VISION_ENGINES.add((u.lower(), m.lower()))
             continue
-    return [], "vision_error"
+    return [], (f"vision_error:{last_err}" if last_err else "vision_error")
 
 
 def translate_book_images_safe(
@@ -414,14 +441,16 @@ def translate_book_images_safe(
     if not ref_files:
         return stats
 
+    ordered_chain = sort_image_vision_chain(vision_chain)
     orig_backup_dir = os.path.join(images_dir, "_orig_img")
     cache = progress.setdefault("translated_images", {}) if isinstance(progress, dict) else {}
     lang_code = str(target_lang or "pl").strip().lower()[:5]
     consec_errors = 0
     dirty = False
+    chain_desc = " → ".join(e.get("model_id") or "?" for e in ordered_chain[:3])
 
     print(
-        f"🖼️ Tłumaczenie napisów na ilustracjach (Vision beta, próg ≥{int(round(min_ready_ratio * 100))}%): "
+        f"🖼️ Tłumaczenie napisów na ilustracjach (Vision beta, próg ≥{int(round(min_ready_ratio * 100))}% | {chain_desc}): "
         f"sprawdzam {len(ref_files)} grafik…",
         flush=True,
     )
@@ -444,7 +473,7 @@ def translate_book_images_safe(
         labels, engine_used = detect_and_translate_image_labels(
             src_for_vision,
             target_lang_name=target_lang_name,
-            vision_chain=vision_chain,
+            vision_chain=ordered_chain,
             call_vision=call_vision,
         )
         if engine_used == "skip_small":
@@ -452,9 +481,12 @@ def translate_book_images_safe(
             stats["kept_original"] += 1
             dirty = True
             continue
-        if engine_used in ("vision_error", "encode_error"):
+        if engine_used.startswith("vision_error") or engine_used == "encode_error":
             stats["errors"] += 1
             consec_errors += 1
+            err_detail = engine_used.split(":", 1)[1] if ":" in engine_used else engine_used
+            if consec_errors == 1 and err_detail:
+                print(f"   ⚠️ Błąd Vision ({fname}): {err_detail}", flush=True)
             if consec_errors >= 3:
                 print("   ⚠️ Przerwano tłumaczenie grafik po 3 kolejnych błędach Vision — pozostałe w oryginale.", flush=True)
                 break

@@ -355,3 +355,46 @@ class TestBookRunEstimatorAndImageTranslate:
         assert "米" not in cleaned_p
         assert "1000 20 • Ćwiczenia" not in cleaned_p
         assert "(a) (b)" in cleaned_p
+
+    def test_image_vision_chain_priority_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
+        import json as _json
+        import acx_core.llm.client as llm_client
+        from acx_core.builders.image_translate import detect_and_translate_image_labels, sort_image_vision_chain
+
+        # Priority order: Gemma (local) -> DeepSeek -> Gemini -> others
+        chain = [
+            {"api_url": "https://api.mistral.ai/v1", "model_id": "mistral-large", "api_key": "k"},
+            {"api_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model_id": "gemini-2.5-flash", "api_key": "k"},
+            {"api_url": "https://api.deepseek.com/v1", "model_id": "deepseek-flash", "api_key": "k"},
+            {"api_url": "http://127.0.0.1:1234/v1", "model_id": "google/gemma-4-12b", "api_key": "local"},
+        ]
+        ordered = sort_image_vision_chain(chain)
+        assert [e["model_id"] for e in ordered] == [
+            "google/gemma-4-12b",
+            "deepseek-flash",
+            "gemini-2.5-flash",
+            "mistral-large",
+        ]
+
+        # Verify actual safe_chat_completion(u, k, payload, ...) signature without call_vision override
+        captured = {}
+
+        def _fake_safe_chat(api_url, api_key, payload, **kwargs):
+            captured["api_url"] = api_url
+            captured["payload"] = payload
+            captured["kwargs"] = kwargs
+            return _json.dumps({
+                "has_translatable_text": True,
+                "labels": [
+                    {"text": "Temperature", "translation": "Temperatura", "bbox": [50, 50, 400, 180], "confidence": 0.96},
+                ],
+            })
+
+        monkeypatch.setattr(llm_client, "safe_chat_completion", _fake_safe_chat)
+        img_p = tmp_path / "chart.png"
+        Image.new("RGB", (320, 200), (255, 255, 255)).save(img_p)
+        labels, used_model = detect_and_translate_image_labels(str(img_p), "Polish", ordered)
+        assert used_model == "google/gemma-4-12b"
+        assert captured["payload"]["model"] == "google/gemma-4-12b"
+        assert captured["kwargs"].get("use_stream") is False
+        assert len(labels) == 1 and labels[0].translation == "Temperatura"
