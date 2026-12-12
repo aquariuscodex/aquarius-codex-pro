@@ -53,3 +53,11 @@ class TestLlmRouterAndClient:
         a, b = google_client._gt_split_half("Pierwszy akapit.\n\nDrugi akapit.")
         assert "Pierwszy" in a and "Drugi" in b
         assert "MANDATORY STYLE" in prompts.format_rules_prompt("- Keep names")
+
+    def test_google_translate_wrappers_accept_calls_without_timeout_error(self, monkeypatch):
+        from acx_core.builders import toc_extract
+        from acx_core.llm import workers
+
+        monkeypatch.setattr(google_client, "_google_translate_segment", lambda seg, tl: f"[{tl}]{seg}")
+        assert workers.translate_text_google_free("Hello world.", "pl") == "[pl]Hello world."
+        assert toc_extract.translate_text_google_free("Chapter 1", "pl", timeout=15) == "[pl]Chapter 1"

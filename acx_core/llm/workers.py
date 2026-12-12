@@ -55,7 +55,7 @@ from acx_core.shared.terminology_runtime import (
 )
 
 def translate_text_google_free(text: str, target_lang: str, timeout: int = 20) -> str:
-    return _core_translate_text_google_free(text, target_lang, timeout=timeout, scientific_mode=runtime.SCIENTIFIC_MODE)
+    return _core_translate_text_google_free(text, target_lang, scientific_mode=runtime.SCIENTIFIC_MODE)
 
 _DOCLING_MD_CACHE: dict[str, str] = {}
 

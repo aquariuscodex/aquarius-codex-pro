@@ -50,7 +50,7 @@ from acx_core.shared.terminology_runtime import filter_glossary_for_text, format
 from acx_core.state import save_progress
 
 def translate_text_google_free(text: str, target_lang: str, timeout: int = 20) -> str:
-    return _core_translate_text_google_free(text, target_lang, timeout=timeout, scientific_mode=runtime.SCIENTIFIC_MODE)
+    return _core_translate_text_google_free(text, target_lang, scientific_mode=runtime.SCIENTIFIC_MODE)
 
 _TEXT_TOC_PAGES: set[int] = set()
 
