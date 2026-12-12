@@ -1,7 +1,7 @@
 ﻿; =============================================================================
-;  Aquarius Codex Pro v1.8.0 — instalator Windows (Inno Setup 6.1+)
+;  Aquarius Codex Pro v2.0.0 — instalator Windows (Inno Setup 6.1+)
 ;  Kompilacja: Build_Installer.bat  (lub otwórz ten plik w Inno Setup i naciśnij F9)
-;  Wynik:      installer\Output\AquariusCodexPro-1.8.0-Setup.exe
+;  Wynik:      installer\Output\AquariusCodexPro-2.0.0-Setup.exe
 ;
 ;  Co robi instalator:
 ;   1. Kopiuje program do %LOCALAPPDATA%\Programs\Aquarius Codex Pro (bez uprawnień administratora —
@@ -15,7 +15,7 @@
 ; =============================================================================
 
 #define AppName "Aquarius Codex Pro"
-#define AppVersion "1.8.0"
+#define AppVersion "2.0.0"
 #define AppPublisher "jogin87 (Michał Chałupczak)"
 #define AppURL "https://www.aquariuscodex.com"
 #define PyVersion "3.12.10"
@@ -126,6 +126,11 @@ Source: "gui_launcher.py";          DestDir: "{app}"; Flags: ignoreversion
 Source: "gui_analiza_launcher.py";  DestDir: "{app}"; Flags: ignoreversion
 Source: "analiza_backup.py";        DestDir: "{app}"; Flags: ignoreversion
 Source: "acx_online.py";            DestDir: "{app}"; Flags: ignoreversion
+; --- pakiety modularne v2.0 (rdzeń, analizator, GUI + HTML/CSS/JS/i18n, próbka Quick Start) ---
+Source: "acx_core\*";               DestDir: "{app}\acx_core";     Excludes: "__pycache__,*.pyc,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "acx_analyzer\*";           DestDir: "{app}\acx_analyzer"; Excludes: "__pycache__,*.pyc,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "acx_gui\*";                DestDir: "{app}\acx_gui";      Excludes: "__pycache__,*.pyc,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "samples\quickstart_sample_3p.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "Aquarius Codex Pro.exe";   DestDir: "{app}"; Flags: ignoreversion
 Source: "Aquarius Codex Pro - Backup Analyzer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Install.bat";              DestDir: "{app}"; Flags: ignoreversion
@@ -156,6 +161,8 @@ Source: "glossary\prompt_template.txt";  DestDir: "{app}\glossary"; Flags: onlyi
 Name: "{app}\backup"
 Name: "{app}\pdf_out"
 Name: "{app}\logs"
+Name: "{app}\_cache"
+Name: "{app}\samples"
 
 [Icons]
 Name: "{group}\{#AppName}";            Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"
@@ -173,6 +180,10 @@ Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"; Description: "{cm
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\venv"
 Type: filesandordirs; Name: "{app}\__pycache__"
+Type: filesandordirs; Name: "{app}\_cache"
+Type: filesandordirs; Name: "{app}\acx_core"
+Type: filesandordirs; Name: "{app}\acx_analyzer"
+Type: filesandordirs; Name: "{app}\acx_gui"
 
 [Code]
 var

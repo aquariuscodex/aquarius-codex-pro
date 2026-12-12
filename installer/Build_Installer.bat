@@ -54,6 +54,9 @@ if not exist "..\Aquarius Codex Pro.exe" (
   pause
   exit /b 1
 )
+if not exist "..\samples\quickstart_sample_3p.pdf" (
+  python -c "import sys; sys.path.insert(0, '..'); from acx_core.quickstart import ensure_quickstart_sample; ensure_quickstart_sample()" >nul 2>&1
+)
 echo Kompiluje instalator...
 "!ISCC!" "AquariusCodexPro.iss"
 if errorlevel 1 (
@@ -62,6 +65,6 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo GOTOWE: installer\Output\AquariusCodexPro-1.8.0-Setup.exe
+echo GOTOWE: installer\Output\AquariusCodexPro-2.0.0-Setup.exe
 explorer "%~dp0Output"
 pause
