@@ -28,8 +28,8 @@ import shutil
 import unicodedata
 from typing import Callable, Sequence
 
-CACHE_VERSION = "v2"
-MIN_IMAGE_CONFIDENCE_RATIO = 0.0   # share of word labels that must be replaceable (0 = replace what is safe)
+CACHE_VERSION = "v3"  # v3: box snapping + second look before verification (v2 entries were mostly false "unverified")
+MIN_IMAGE_CONFIDENCE_RATIO = 1.0   # "all or nothing": every word label of an illustration must be replaceable
 MIN_LABEL_CONFIDENCE = 0.85        # kept for compatibility (verification similarity threshold below)
 MIN_BG_UNIFORM = 0.85              # share of the ring around a label that has the background colour
 MIN_VERIFY_SIM = 0.75              # crop read vs. detected text
@@ -57,6 +57,14 @@ PROMPT_READ = (
 PROMPT_VERIFY = (
     "Read the text in this small image crop exactly as printed. Output only that text, nothing else. "
     "If there is no readable text, output: NONE"
+)
+PROMPT_REFINE = (
+    "This image is a zoomed-in crop of a figure. Find the text \"{TEXT}\" in it.\n"
+    "Output ONE line in this exact format: {FMT}\n"
+    "= a tight box around that text, integers normalized to 0-1000 relative to THIS crop "
+    "(y from the top, x from the left).\n"
+    "If that text is not visible in this crop, output: NONE\n"
+    "Do NOT use JSON. Output only the one line."
 )
 PROMPT_TRANSLATE = (
     "You translate short text labels taken from ONE illustration in a science/technical book into {lang}.\n"
@@ -124,6 +132,9 @@ def no_translate_reason(text: str) -> str:
         return "formula"
     if not words:
         return "no_words"
+    toks = t.split()
+    if len(toks) >= 2 and all(no_translate_reason(tok) for tok in toks):
+        return "chemical"  # "CO2- Na+", "H2O NaCl"
     return ""
 
 
@@ -203,8 +214,8 @@ def parse_read_lines(raw: str, order: str = "yx") -> tuple[list[dict], bool]:
     txt = _clean_model_text(raw)
     if not txt:
         return [], False
-    if re.fullmatch(r"(?i)\W*none\W*", txt):
-        return [], True
+    if re.fullmatch(r"(?i)\W*none\W*", txt) or re.fullmatch(r"\s*(?:\[\s*\]|\{\s*\}|\{\s*\"labels\"\s*:\s*\[\s*\]\s*\})\s*", txt):
+        return [], True  # Gemma answers "[]" for a photo without text
     out: list[dict] = []
     for line in txt.splitlines():
         m = _LINE_RE.match(line)
@@ -599,9 +610,14 @@ def replace_image_labels_safe(
     min_confidence: float = MIN_LABEL_CONFIDENCE,
     min_ready_ratio: float = MIN_IMAGE_CONFIDENCE_RATIO,
     verify_fn: Callable | None = None,
+    require_all: bool | None = None,
 ) -> dict:
     """Writes translations of ready labels on a copy (letter pixels only). Gate not met / nothing written →
-    the original is copied unchanged. verify_fn(img, rect, translation) -> bool reads a written label back."""
+    the original is copied unchanged. verify_fn(img, rect, translation) -> bool reads a written label back.
+    require_all (default: min_ready_ratio >= 1): "all or nothing" — when any label cannot be written,
+    the whole illustration stays original (no half-translated diagrams)."""
+    if require_all is None:
+        require_all = min_ready_ratio >= 0.999
     gate = evaluate_image_labels_gate(labels, min_confidence=min_confidence, min_ready_ratio=min_ready_ratio)
 
     def _keep(extra: dict) -> dict:
@@ -646,6 +662,12 @@ def replace_image_labels_safe(
                 continue
         if lb.status == "replaced":
             replaced += 1
+    failed = [lb for lb in labels if lb.status not in ("replaced", "same")]
+    if require_all and failed:
+        for lb in labels:
+            if lb.status == "replaced":
+                lb.status = "rolled_back"
+        return _keep({"reason": "not_all_labels", "failed": [f"{lb.text}: {lb.status}" for lb in failed][:8]})
     if not replaced:
         return _keep({"reason": "nothing_written"})
     os.makedirs(os.path.dirname(os.path.abspath(out_image_path)), exist_ok=True)
@@ -751,6 +773,54 @@ def _similar(got: str, exp: str) -> tuple[float, float]:
     return sim, len(g) / max(1, len(e))
 
 
+def refine_box(img, bbox, text: str, eng: dict, call_vision: Callable | None):
+    """Second, zoomed-in look (probe v1.2): a crop with a wide margin around the preliminary box is sent with
+    "where is the text X here?". → new pixel box or None."""
+    from PIL import Image
+
+    W, H = img.size
+    l, t, r, b = bbox
+    bw, bh = max(8, r - l), max(8, b - t)
+    order = box_order_for_model(eng.get("model_id") or "")
+    fmt = "x1|y1|x2|y2" if order == "xy" else "y1|x1|y2|x2"
+    for frac, mult in ((0.15, 1.5), (0.35, 3.0)):
+        mx = max(int(bw * mult), int(W * frac), 60)
+        my = max(int(bh * mult * 1.5), int(H * frac), 60)
+        cl, ct, cr, cb = max(0, l - mx), max(0, t - my), min(W, r + mx), min(H, b + my)
+        if cr - cl < 16 or cb - ct < 16:
+            continue
+        crop = img.crop((cl, ct, cr, cb))
+        sc = max(1.0, 768 / max(crop.size))
+        if sc > 1.0:
+            crop = crop.resize((int(crop.width * sc), int(crop.height * sc)), Image.Resampling.LANCZOS)
+        prompt = PROMPT_REFINE.replace("{TEXT}", text.replace('"', "'")[:120]).replace("{FMT}", fmt)
+        raw = _clean_model_text(_vision_call(eng, prompt, crop, 1024, 200, call_vision))
+        m = re.search(r"(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})", raw)
+        if not m or raw.strip().upper().startswith("NONE"):
+            continue
+        v = [int(m.group(i)) for i in range(1, 5)]
+        y1, x1, y2, x2 = (v[1], v[0], v[3], v[2]) if order == "xy" else tuple(v)
+        y1, y2, x1, x2 = min(y1, y2), max(y1, y2), min(x1, x2), max(x1, x2)
+        if max(y2, x2) > 1000 or y2 - y1 < 2 or x2 - x1 < 2:
+            continue
+        cw, ch = cr - cl, cb - ct
+        return (int(cl + x1 / 1000 * cw), int(ct + y1 / 1000 * ch), int(cl + x2 / 1000 * cw), int(ct + y2 / 1000 * ch))
+    return None
+
+
+def _check_box(img, bbox, text, eng, call_vision) -> tuple[bool, tuple, float, str]:
+    """Snap the model box to the letters (pixels) and read that crop. → (ok, box, similarity, read)."""
+    an = analyse_label(img, bbox)
+    box = tuple(an["tight"]) if an.get("ok") else tuple(bbox)
+    try:
+        got = _read_crop(img, box, eng, call_vision)
+    except Exception as err:
+        _note_engine_error(eng, err)
+        return False, box, 0.0, ""
+    sim, cov = _similar(got, text)
+    return (sim >= MIN_VERIFY_SIM and cov >= 0.85), box, round(sim, 3), got
+
+
 def detect_image_labels(img, vision_chain: Sequence[dict], call_vision: Callable | None = None,
                         verify: bool = True) -> tuple[list[LabelBox], str, str]:
     """→ (labels with pixel boxes, model used, status: ok | none | error:<detail>). Translations are empty."""
@@ -781,17 +851,25 @@ def detect_image_labels(img, vision_chain: Sequence[dict], call_vision: Callable
                 continue
             lb = LabelBox(text=txt, translation=it.get("translation", ""), bbox=bbox, confidence=1.0)
             if verify:
-                try:
-                    got = _read_crop(img, bbox, eng, call_vision)
-                except Exception as err:
-                    _note_engine_error(eng, err)
-                    got = ""
-                sim, cov = _similar(got, txt)
-                lb.confidence = round(sim, 3)
+                ok, box, sim, got = _check_box(img, bbox, txt, eng, call_vision)
+                if not ok:
+                    try:
+                        nb = refine_box(img, bbox, txt, eng, call_vision)
+                    except Exception as err:
+                        _note_engine_error(eng, err)
+                        nb = None
+                    if nb:
+                        ok2, box2, sim2, got2 = _check_box(img, nb, txt, eng, call_vision)
+                        if ok2 or sim2 > sim:
+                            ok, box, sim, got = ok2, box2, sim2, got2
+                            lb.info["refined"] = True
+                lb.bbox = box
+                lb.confidence = sim if ok else min(sim, MIN_LABEL_CONFIDENCE - 0.01)
                 lb.info["verify_read"] = got[:80]
-                if sim < MIN_VERIFY_SIM or cov < 0.85:
+                if not ok:
                     lb.status = "unverified"
-                    lb.confidence = min(lb.confidence, MIN_LABEL_CONFIDENCE - 0.01)
+                elif lb.confidence < MIN_LABEL_CONFIDENCE:
+                    lb.confidence = MIN_LABEL_CONFIDENCE  # verified (sim >= 0.75, full coverage) = ready
             seen.add(_norm_txt(txt))
             labels.append(lb)
             if len(labels) >= MAX_LABELS_PER_IMAGE:
@@ -1024,6 +1102,8 @@ def translate_book_images_safe(
                   + (f" (w oryginale: {', '.join(left[:4])})" if left else ""), flush=True)
         else:
             stats["kept_original"] += 1
+            if res.get("reason") == "not_all_labels":
+                print(f"   ↩️ {fname}: oryginał (zasada „wszystko albo nic”: {'; '.join(res.get('failed', [])[:3])})", flush=True)
         if progress_file and save_progress_fn and isinstance(progress, dict) and stats["checked"] % 5 == 0:
             try:
                 save_progress_fn(progress_file, progress)

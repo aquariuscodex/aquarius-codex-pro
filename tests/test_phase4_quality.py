@@ -295,12 +295,13 @@ class TestImageLabelsV2:
         items, ok = parse_read_lines('[{"box_2d": [100, 200, 150, 400], "label": "Open end"}]', "xy")
         assert ok and items[0]["box"] == [100, 200, 150, 400]  # box_2d is always y-first
         assert parse_read_lines("NONE", "yx") == ([], True)
+        assert parse_read_lines("[]", "yx") == ([], True)  # Gemma: photo without text
         assert parse_read_lines("I cannot see any labels here.", "yx")[1] is False
 
     def test_no_translate_filter_skips_formulas_acronyms_letters(self):
         from acx_core.builders.image_translate import no_translate_reason
 
-        for t in ("KCl", "H2O", "C₂H₅O₂N (g)", "AM", "FM", "A", "x", "42", "6.00 in.", "U-238", "kJ", "Ag+"):
+        for t in ("KCl", "H2O", "C₂H₅O₂N (g)", "AM", "FM", "A", "x", "42", "6.00 in.", "U-238", "kJ", "Ag+", "CO2- Na+"):
             assert no_translate_reason(t), t
         for t in ("Molar mass", "Drop of oil", "Signal", "Volume of pure substance A"):
             assert no_translate_reason(t) == "", t
@@ -337,6 +338,49 @@ class TestImageLabelsV2:
                                          [LabelBox("Label", "Etykieta", (40, 40, 160, 70), 0.95)], target_lang="pl")
         assert res2["applied"] is False
 
+    def test_all_or_nothing_keeps_whole_illustration_original(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, replace_image_labels_safe
+
+        src = tmp_path / "fig.png"
+        boxes = _label_image(src, ["Drop of oil", "Signal"])
+        out = tmp_path / "fig_pl.png"
+        labels = [LabelBox("Drop of oil", "Kropla oleju", tuple(boxes[0]), 0.95),
+                  LabelBox("Signal", "Sygnał", tuple(boxes[1]), 0.95)]
+        # the written "Signal" is not read back correctly -> nothing is written at all
+        res = replace_image_labels_safe(str(src), str(out), labels, target_lang="pl",
+                                        verify_fn=lambda im, rect, tr: tr != "Sygnał")
+        assert res["applied"] is False and res["reason"] == "not_all_labels"
+        assert out.read_bytes() == src.read_bytes()
+        # one unverified label (low confidence) -> gate refuses before rendering
+        labels2 = [LabelBox("Drop of oil", "Kropla oleju", tuple(boxes[0]), 0.95),
+                   LabelBox("Signal", "Sygnał", tuple(boxes[1]), 0.50)]
+        res2 = replace_image_labels_safe(str(src), str(tmp_path / "fig2.png"), labels2, target_lang="pl")
+        assert res2["applied"] is False
+
+    def test_second_look_snaps_offset_model_box(self):
+        from acx_core.builders import image_translate as it
+
+        img = Image.new("RGB", (400, 200), (255, 255, 255))
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(img)
+        font = it._font(it._font_path("pl"), 22)
+        d.text((200, 120), "Molar mass", font=font, fill=(0, 0, 0))
+        real = d.textbbox((200, 120), "Molar mass", font=font)
+        calls = []
+
+        def fake(eng, messages):
+            txt = messages[0]["content"][0]["text"]
+            calls.append(txt[:40])
+            if txt.startswith("This image is a zoomed-in crop"):
+                return "300|300|700|700"  # roughly the centre of the crop
+            return "NONE"
+
+        nb = it.refine_box(img, (190, 110, 320, 150), "Molar mass", {"model_id": "google/gemma-4-12b"}, fake)
+        assert nb is not None and nb[0] < nb[2] and nb[1] < nb[3]
+        assert any(c.startswith("This image is a zoomed") for c in calls)
+        an = it.analyse_label(img, (real[0] + 15, real[1] + 3, real[2] - 10, real[3] - 2))  # too tight model box
+        assert an["ok"] and an["tight"][0] <= real[0] + 3 and an["tight"][2] >= real[2] - 3
+
     def test_box_on_other_object_is_rejected(self):
         from acx_core.builders.image_translate import _font_path, box_matches_text
 
@@ -344,7 +388,7 @@ class TestImageLabelsV2:
         assert box_matches_text("Energy (kJ)", 30, 70, fp) is False  # model box on stacked axis numbers
         assert box_matches_text("Drop of oil", 115, 22, fp) is True
 
-    def test_book_runner_caches_v2_and_never_caches_read_errors(self, tmp_path):
+    def test_book_runner_caches_v3_and_never_caches_read_errors(self, tmp_path):
         from acx_core.builders.image_translate import translate_book_images_safe
 
         img_dir = tmp_path / "imgs"
@@ -372,7 +416,7 @@ class TestImageLabelsV2:
         assert st["applied"] == 1 and st["labels"] == 2
         assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
         assert fig.read_bytes() != orig_bytes
-        assert "strona_001_img_1.png|pl|v2" in progress["translated_images"]
+        assert "strona_001_img_1.png|pl|v3" in progress["translated_images"]
         st2 = translate_book_images_safe(sections, str(img_dir), "pl", "Polish", chain, progress=progress,
                                          call_vision=fake_vision, text_chain=chain, call_text=fake_text, verify=False)
         assert st2["cached"] == 1 and calls["vision"] == 1
@@ -385,7 +429,7 @@ class TestImageLabelsV2:
                                          progress=progress2, call_vision=lambda e, m: "Sorry, I can't help.",
                                          text_chain=chain, call_text=fake_text, verify=False)
         assert st3["errors"] == 1
-        assert "strona_002_img_1.png|pl|v2" not in progress2.get("translated_images", {})
+        assert "strona_002_img_1.png|pl|v3" not in progress2.get("translated_images", {})
 
     def test_chain_order_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
         import acx_core.llm.client as llm_client
