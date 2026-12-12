@@ -20,6 +20,7 @@ v2.0.0 (Current)
 + 📐 Layout & EPUB 3 upgrades: cleaner fallback TOC (no Answer/Solution junk, preserves Part order), table CJK/span sanitization, EPUB 3 image compression, and vertical `y`-ratio figure anchoring.
 + 🔍 New Analyzer checks: PDF blank-page detection, detached figure-caption detection, and list/SI duplicate false-alarm protection.
 + ⏱️ Time/cost estimator in the Book Profile window, beta illustration label translation module (≥ 85% confidence gate), Quick Start 3-page sample button, Free/Pro licensing flags, and 92 automated `pytest` tests.
++ 🖼️ Illustration labels (beta) fixed: proven read protocol with box verification, glossary-aware translation, only letter pixels replaced (leader lines kept), read errors no longer poison the cache.
 
 v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).

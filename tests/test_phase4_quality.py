@@ -225,107 +225,6 @@ class TestBookRunEstimatorAndImageTranslate:
         for key in ("deepseek", "gemini", "google_translate", "openrouter", "groq", "cerebras", "cohere", "mistral", "nvidia", "zai", "custom"):
             assert f"pk === '{key}'" in app_js, f"Missing tooltip branch for provider {key}"
 
-    def test_image_translate_enforces_hard_85_percent_gate(self, tmp_path):
-        from acx_core.builders.image_translate import LabelBox, evaluate_image_labels_gate, replace_image_labels_safe
-
-        src_img = tmp_path / "diagram.png"
-        Image.new("RGB", (320, 200), (245, 245, 245)).save(src_img)
-        orig_bytes = src_img.read_bytes()
-
-        # 3/5 = 60% (< 85%) -> MUST keep original untouched
-        low_labels = [
-            LabelBox("Input", "Wejście", (10, 10, 90, 35), confidence=0.95),
-            LabelBox("Output", "Wyjście", (10, 50, 90, 75), confidence=0.92),
-            LabelBox("Heat", "Ciepło", (10, 90, 90, 115), confidence=0.90),
-            LabelBox("Unclear1", "", (10, 130, 90, 155), confidence=0.40),
-            LabelBox("Unclear2", "?", (10, 165, 90, 190), confidence=0.50, bg_uniform=False),
-        ]
-        gate_low = evaluate_image_labels_gate(low_labels)
-        assert gate_low["allow"] is False
-        out_kept = tmp_path / "diagram_kept.png"
-        res_kept = replace_image_labels_safe(str(src_img), str(out_kept), low_labels, target_lang="pl")
-        assert res_kept["applied"] is False
-        assert res_kept["kept_original"] is True
-        assert out_kept.read_bytes() == orig_bytes
-
-        # 6/6 = 100% (>= 85%) -> applies translation cleanly on copy
-        good_labels = [
-            LabelBox(f"Label {i}", f"Etykieta {i}", (20, 10 + i * 28, 160, 32 + i * 28), confidence=0.95)
-            for i in range(6)
-        ]
-        out_tr = tmp_path / "diagram_pl.png"
-        res_tr = replace_image_labels_safe(str(src_img), str(out_tr), good_labels, target_lang="pl")
-        assert res_tr["applied"] is True
-        assert res_tr["kept_original"] is False
-        assert res_tr["replaced"] == 6
-        assert out_tr.read_bytes() != orig_bytes
-
-    def test_translate_book_images_safe_backs_up_original_and_caches(self, tmp_path):
-        import json as _json
-        from acx_core.builders.image_translate import _parse_vision_labels_json, translate_book_images_safe
-
-        img_dir = tmp_path / "book_imgs"
-        img_dir.mkdir()
-        diag = img_dir / "strona_001_img_1.png"
-        Image.new("RGB", (400, 240), (250, 250, 250)).save(diag)
-        orig_bytes = diag.read_bytes()
-
-        # Pure chemical formulas / numbers are ignored by parser
-        parsed = _parse_vision_labels_json(
-            '```json\n{"has_translatable_text": true, "labels": ['
-            '{"text": "H2O", "translation": "H2O", "bbox": [10, 10, 100, 80], "confidence": 0.99},'
-            '{"text": "Molar mass", "translation": "Masa molowa", "bbox": [100, 100, 450, 220], "confidence": 0.96}'
-            ']}\n```',
-            400,
-            240,
-        )
-        assert len(parsed) == 1
-        assert parsed[0].translation == "Masa molowa"
-
-        calls = {"n": 0}
-
-        def _fake_vision(eng, messages):
-            calls["n"] += 1
-            return _json.dumps({
-                "has_translatable_text": True,
-                "labels": [
-                    {"text": "Mass of compound", "translation": "Masa związku", "bbox": [80, 80, 480, 220], "confidence": 0.96},
-                    {"text": "Moles of compound", "translation": "Mole związku", "bbox": [80, 320, 480, 460], "confidence": 0.95},
-                ],
-            })
-
-        sections = ['<figure class="image-zone"><img src="book_imgs/strona_001_img_1.png"/></figure>']
-        progress = {}
-        fake_chain = [{"name": "TestVision", "api_url": "http://127.0.0.1:1234/v1", "model_id": "gemma-4", "api_key": "local"}]
-
-        st1 = translate_book_images_safe(
-            chunk_sections=sections,
-            images_dir=str(img_dir),
-            target_lang="pl",
-            target_lang_name="Polish",
-            vision_chain=fake_chain,
-            progress=progress,
-            call_vision=_fake_vision,
-        )
-        assert st1["applied"] == 1
-        assert calls["n"] == 1
-        # Untouched original is preserved in _orig_img/ and target PNG was updated
-        assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
-        assert diag.read_bytes() != orig_bytes
-
-        # Second run (e.g. --rebuild) hits cache and makes 0 extra Vision calls
-        st2 = translate_book_images_safe(
-            chunk_sections=sections,
-            images_dir=str(img_dir),
-            target_lang="pl",
-            target_lang_name="Polish",
-            vision_chain=fake_chain,
-            progress=progress,
-            call_vision=_fake_vision,
-        )
-        assert st2["cached"] == 1
-        assert calls["n"] == 1
-
     def test_sanitize_tables_merges_repeated_cells_and_fixes_cjk_equals(self):
         from acx_core.quality.text_cleaner import clean_docling_ocr_artifacts, sanitize_tables_html
 
@@ -356,12 +255,142 @@ class TestBookRunEstimatorAndImageTranslate:
         assert "1000 20 • Ćwiczenia" not in cleaned_p
         assert "(a) (b)" in cleaned_p
 
-    def test_image_vision_chain_priority_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
-        import json as _json
-        import acx_core.llm.client as llm_client
-        from acx_core.builders.image_translate import detect_and_translate_image_labels, sort_image_vision_chain
 
-        # Priority order: Gemma (local) -> DeepSeek -> Gemini -> others
+def _label_image(path, labels, size=(420, 240), bg=(250, 250, 250)):
+    """Test illustration: real letters (TrueType) + a leader line next to each label."""
+    from PIL import ImageDraw
+    from acx_core.builders import image_translate as it
+
+    im = Image.new("RGB", size, bg)
+    d = ImageDraw.Draw(im)
+    font = it._font(it._font_path("pl"), 22)
+    boxes = []
+    for i, txt in enumerate(labels):
+        y = 20 + i * 60
+        d.text((120, y), txt, font=font, fill=(0, 0, 0))
+        bb = d.textbbox((120, y), txt, font=font)
+        d.line((20, (bb[1] + bb[3]) // 2, 110, (bb[1] + bb[3]) // 2), fill=(0, 0, 0), width=2)
+        boxes.append(bb)
+    im.save(path)
+    return boxes
+
+
+def _yx_line(bb, size, text):
+    w, h = size
+    return f"{int(bb[1] / h * 1000)}|{int(bb[0] / w * 1000)}|{int(bb[3] / h * 1000)}|{int(bb[2] / w * 1000)}|{text}"
+
+
+class TestImageLabelsV2:
+    """Phase 2b v2: probe protocol (lines with boxes), text-only translation, letter-pixel rendering."""
+
+    def test_parse_read_lines_understands_gemma_and_qwen_formats(self):
+        from acx_core.builders.image_translate import parse_read_lines
+
+        items, ok = parse_read_lines("100|200|150|400|Molar mass\n300|10|340|90|42", "yx")
+        assert ok and items[0]["box"] == [100, 200, 150, 400] and items[0]["text"] == "Molar mass"
+        items, ok = parse_read_lines("200|100|400|150|Molar mass", "xy")  # Qwen-VL: x1|y1|x2|y2
+        assert ok and items[0]["box"] == [100, 200, 150, 400]
+        items, ok = parse_read_lines('[{"id": "1", "output": "100|200|150|400|Signal"}]', "yx")
+        assert ok and items[0]["text"] == "Signal"
+        items, ok = parse_read_lines('[{"box_2d": [100, 200, 150, 400], "label": "Open end"}]', "xy")
+        assert ok and items[0]["box"] == [100, 200, 150, 400]  # box_2d is always y-first
+        assert parse_read_lines("NONE", "yx") == ([], True)
+        assert parse_read_lines("I cannot see any labels here.", "yx")[1] is False
+
+    def test_no_translate_filter_skips_formulas_acronyms_letters(self):
+        from acx_core.builders.image_translate import no_translate_reason
+
+        for t in ("KCl", "H2O", "C₂H₅O₂N (g)", "AM", "FM", "A", "x", "42", "6.00 in.", "U-238", "kJ", "Ag+"):
+            assert no_translate_reason(t), t
+        for t in ("Molar mass", "Drop of oil", "Signal", "Volume of pure substance A"):
+            assert no_translate_reason(t) == "", t
+
+    def test_render_erases_letters_only_and_keeps_leader_line(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, replace_image_labels_safe
+
+        src = tmp_path / "fig.png"
+        boxes = _label_image(src, ["Drop of oil", "Signal"])
+        out = tmp_path / "fig_pl.png"
+        labels = [LabelBox("Drop of oil", "Kropla oleju", tuple(boxes[0]), 0.95),
+                  LabelBox("Signal", "Sygnał", tuple(boxes[1]), 0.95)]
+        res = replace_image_labels_safe(str(src), str(out), labels, target_lang="pl")
+        assert res["applied"] is True and res["replaced"] == 2
+        orig, new = Image.open(src).convert("RGB"), Image.open(out).convert("RGB")
+        assert orig.tobytes() != new.tobytes()
+        y_mid = (boxes[0][1] + boxes[0][3]) // 2
+        assert all(new.getpixel((x, y_mid))[0] < 100 for x in range(30, 100, 10))  # leader line untouched
+
+    def test_low_confidence_or_busy_background_keeps_original(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, replace_image_labels_safe
+
+        src = tmp_path / "fig.png"
+        boxes = _label_image(src, ["Molar mass"])
+        out = tmp_path / "fig_pl.png"
+        res = replace_image_labels_safe(str(src), str(out),
+                                        [LabelBox("Molar mass", "Masa molowa", tuple(boxes[0]), 0.40)], target_lang="pl")
+        assert res["applied"] is False and out.read_bytes() == src.read_bytes()
+        noisy = tmp_path / "photo.png"
+        im = Image.new("RGB", (300, 120))
+        im.putdata([((x * 37) % 256, (x * 91) % 256, (x * 13) % 256) for x in range(300 * 120)])
+        im.save(noisy)
+        res2 = replace_image_labels_safe(str(noisy), str(tmp_path / "photo_pl.png"),
+                                         [LabelBox("Label", "Etykieta", (40, 40, 160, 70), 0.95)], target_lang="pl")
+        assert res2["applied"] is False
+
+    def test_box_on_other_object_is_rejected(self):
+        from acx_core.builders.image_translate import _font_path, box_matches_text
+
+        fp = _font_path("pl")
+        assert box_matches_text("Energy (kJ)", 30, 70, fp) is False  # model box on stacked axis numbers
+        assert box_matches_text("Drop of oil", 115, 22, fp) is True
+
+    def test_book_runner_caches_v2_and_never_caches_read_errors(self, tmp_path):
+        from acx_core.builders.image_translate import translate_book_images_safe
+
+        img_dir = tmp_path / "imgs"
+        img_dir.mkdir()
+        fig = img_dir / "strona_001_img_1.png"
+        boxes = _label_image(fig, ["Drop of oil", "Ionic end"])
+        orig_bytes = fig.read_bytes()
+        size = Image.open(fig).size
+        answer = "\n".join(_yx_line(b, size, t) for b, t in zip(boxes, ["Drop of oil", "Ionic end"])) + "\n10|10|60|60|H2O"
+        calls = {"vision": 0, "text": 0}
+
+        def fake_vision(eng, messages):
+            calls["vision"] += 1
+            return answer
+
+        def fake_text(eng, messages):
+            calls["text"] += 1
+            return "1|Kropla oleju\n2|Koniec jonowy"
+
+        sections = ['<figure><img src="imgs/strona_001_img_1.png"/></figure>']
+        chain = [{"api_url": "http://127.0.0.1:1234/v1", "model_id": "google/gemma-4-12b", "api_key": "local"}]
+        progress: dict = {}
+        st = translate_book_images_safe(sections, str(img_dir), "pl", "Polish", chain, progress=progress,
+                                        call_vision=fake_vision, text_chain=chain, call_text=fake_text, verify=False)
+        assert st["applied"] == 1 and st["labels"] == 2
+        assert (img_dir / "_orig_img" / "strona_001_img_1.png").read_bytes() == orig_bytes
+        assert fig.read_bytes() != orig_bytes
+        assert "strona_001_img_1.png|pl|v2" in progress["translated_images"]
+        st2 = translate_book_images_safe(sections, str(img_dir), "pl", "Polish", chain, progress=progress,
+                                         call_vision=fake_vision, text_chain=chain, call_text=fake_text, verify=False)
+        assert st2["cached"] == 1 and calls["vision"] == 1
+
+        # unknown answer format = read error: counted, NOT cached (a later rebuild retries)
+        fig2 = img_dir / "strona_002_img_1.png"
+        _label_image(fig2, ["Signal"])
+        progress2: dict = {}
+        st3 = translate_book_images_safe(['<img src="imgs/strona_002_img_1.png"/>'], str(img_dir), "pl", "Polish", chain,
+                                         progress=progress2, call_vision=lambda e, m: "Sorry, I can't help.",
+                                         text_chain=chain, call_text=fake_text, verify=False)
+        assert st3["errors"] == 1
+        assert "strona_002_img_1.png|pl|v2" not in progress2.get("translated_images", {})
+
+    def test_chain_order_and_safe_chat_completion_signature(self, tmp_path, monkeypatch):
+        import acx_core.llm.client as llm_client
+        from acx_core.builders.image_translate import detect_image_labels, sort_image_vision_chain
+
         chain = [
             {"api_url": "https://api.mistral.ai/v1", "model_id": "mistral-large", "api_key": "k"},
             {"api_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model_id": "gemini-2.5-flash", "api_key": "k"},
@@ -369,32 +398,34 @@ class TestBookRunEstimatorAndImageTranslate:
             {"api_url": "http://127.0.0.1:1234/v1", "model_id": "google/gemma-4-12b", "api_key": "local"},
         ]
         ordered = sort_image_vision_chain(chain)
-        assert [e["model_id"] for e in ordered] == [
-            "google/gemma-4-12b",
-            "deepseek-flash",
-            "gemini-2.5-flash",
-            "mistral-large",
-        ]
+        assert [e["model_id"] for e in ordered] == ["google/gemma-4-12b", "deepseek-flash", "gemini-2.5-flash", "mistral-large"]
 
-        # Verify actual safe_chat_completion(u, k, payload, ...) signature without call_vision override
+        fig = tmp_path / "chart.png"
+        boxes = _label_image(fig, ["Temperature"])
+        size = Image.open(fig).size
         captured = {}
 
-        def _fake_safe_chat(api_url, api_key, payload, **kwargs):
-            captured["api_url"] = api_url
-            captured["payload"] = payload
-            captured["kwargs"] = kwargs
-            return _json.dumps({
-                "has_translatable_text": True,
-                "labels": [
-                    {"text": "Temperature", "translation": "Temperatura", "bbox": [50, 50, 400, 180], "confidence": 0.96},
-                ],
-            })
+        def fake_safe_chat(api_url, api_key, payload, **kwargs):
+            captured.update(api_url=api_url, payload=payload, kwargs=kwargs)
+            return _yx_line(boxes[0], size, "Temperature")
 
-        monkeypatch.setattr(llm_client, "safe_chat_completion", _fake_safe_chat)
-        img_p = tmp_path / "chart.png"
-        Image.new("RGB", (320, 200), (255, 255, 255)).save(img_p)
-        labels, used_model = detect_and_translate_image_labels(str(img_p), "Polish", ordered)
-        assert used_model == "google/gemma-4-12b"
-        assert captured["payload"]["model"] == "google/gemma-4-12b"
-        assert captured["kwargs"].get("use_stream") is False
-        assert len(labels) == 1 and labels[0].translation == "Temperatura"
+        monkeypatch.setattr(llm_client, "safe_chat_completion", fake_safe_chat)
+        labels, model, status = detect_image_labels(Image.open(fig).convert("RGB"), ordered, verify=False)
+        assert status == "ok" and model == "google/gemma-4-12b"
+        assert captured["payload"]["model"] == "google/gemma-4-12b" and captured["kwargs"].get("use_stream") is False
+        assert len(labels) == 1 and labels[0].text == "Temperature"
+
+    def test_refusing_engine_is_skipped_for_the_rest_of_the_book(self, tmp_path):
+        from acx_core.builders import image_translate as it
+
+        fig = tmp_path / "x.png"
+        _label_image(fig, ["Signal"])
+        img = Image.open(fig).convert("RGB")
+        chain = [{"api_url": "https://api.mistral.ai/v1", "model_id": "mistral-large-test", "api_key": "k"}]
+
+        def refuse(eng, messages):
+            raise RuntimeError("HTTP Error 422 | input rejected by content safety screening")
+
+        _, _, status = it.detect_image_labels(img, chain, call_vision=refuse, verify=False)
+        assert status.startswith("error")
+        assert ("https://api.mistral.ai/v1", "mistral-large-test") in it._REFUSING_ENGINES

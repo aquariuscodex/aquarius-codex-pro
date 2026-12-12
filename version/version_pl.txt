@@ -9,6 +9,7 @@ v2.0.0
 + 🔍 Nowe kontrole Analizatora: wykrywanie pustych stron PDF, podpisów oddalonych od ilustracji oraz ochrona punktów list i jednostek SI przed fałszywymi dublami.
 + ⏱️ Estymator czasu i kosztów w oknie „Profil książki”, moduł podmiany napisów na ilustracjach (beta, próg ≥ 85%) oraz przycisk „🚀 Szybki start” z wbudowaną 3-stronicową próbką PDF.
 + 🛡️ 92 automatyczne testy regresji (`pytest`) i zaktualizowany instalator Windows v2.0.0.
++ 🖼️ Napisy na ilustracjach (beta) naprawione: odczyt sprawdzonym protokołem z weryfikacją ramek, tłumaczenie z glosariuszem, wymiana tylko pikseli liter (linie odnośników zostają), błędy odczytu nie blokują cache.
 
 v1.8.0
 + 🎚️ Profile EKO / STANDARD / PREMIUM, nowe presety Cerebras i DeepSeek, zapasowy klucz Google Cloud Translation (gdy darmowy Google zablokuje się błędem 429).

@@ -1,69 +1,152 @@
-"""Phase 2b (beta): safe illustration label translation with strict >=85% confidence gate."""
+"""Phase 2b (beta): illustration label translation on COPIES of book images.
+
+v2 (2026-12-12) — the protocol proven in TEST/image_text_probe.py + TEST/image_text_replace.py:
+  1. Detection (Vision): plain lines ``y1|x1|y2|x2|text`` (Gemma) / ``x1|y1|x2|y2|text`` (Qwen-VL), 0..1000 grid;
+     Gemma JSON wrappers ({"id","output"}, "box_2d") are understood too. Numbers, symbols, chemical formulas,
+     isotopes and units are filtered out without AI.
+  2. Verification (Vision): a crop of every candidate box is read again — the label is kept only when the
+     crop really contains that text (protects against boxes placed on the wrong spot).
+  3. Translation (text only, no image): one short request per illustration with the book glossary
+     (Gemma -> DeepSeek -> Gemini -> ... -> Google Translate).
+  4. Rendering (Pillow, no image generation): only the letter pixels are erased on a uniform background
+     (leader lines and axes are protected), the translation is written with the original size, colour,
+     weight and anchor; too long -> smaller font (min. 70%) or 2 lines when there is free room; otherwise
+     the label stays original. The written label is read back by the Vision model (mismatch -> original).
+A read/parse error is NEVER cached (status "error"), so a later --rebuild retries it. Originals: _orig_img/.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import base64
+import difflib
+import io
 import json
-import math
 import os
 import re
 import shutil
+import unicodedata
 from typing import Callable, Sequence
 
-MIN_IMAGE_CONFIDENCE_RATIO = 0.85
-MIN_LABEL_CONFIDENCE = 0.85
-MAX_BG_CHANNEL_STD = 42.0
+CACHE_VERSION = "v2"
+MIN_IMAGE_CONFIDENCE_RATIO = 0.0   # share of word labels that must be replaceable (0 = replace what is safe)
+MIN_LABEL_CONFIDENCE = 0.85        # kept for compatibility (verification similarity threshold below)
+MIN_BG_UNIFORM = 0.85              # share of the ring around a label that has the background colour
+MIN_VERIFY_SIM = 0.75              # crop read vs. detected text
+MIN_RENDER_SIM = 0.80              # read-back of the written translation
+MIN_TEXT_PX = 9
 MIN_IMAGE_WIDTH = 110
 MIN_IMAGE_HEIGHT = 70
 MIN_IMAGE_AREA = 12000
+MAX_LABELS_PER_IMAGE = 24
+READ_SIDE = 1280
 
-_IMG_LABEL_PROMPT = (
-    "You are inspecting a scientific diagram, chart, or textbook illustration being translated into {target_lang_name}.\n"
-    "Identify ALL human-language text labels or annotations drawn inside the image that should be translated into {target_lang_name}.\n"
-    "Rules:\n"
-    "1. SKIP pure numbers, single letters (a, b, x, y, N, C, H, O), chemical formulas (H2O, CO2, HCN, Fe2O3, C6H8O6), math symbols, and standalone SI units (g, mol, cm, nm, °C, K, kHz, GHz).\n"
-    "2. Include words, phrases, axis titles, diagram callouts, arrows' text labels, and legends.\n"
-    "3. Keep chemical formulas or symbols inside a phrase untouched (e.g. 'Mass of CO2' -> 'Masa CO2').\n"
-    "4. bbox must be [x1, y1, x2, y2] as integers on a 0..1000 normalized coordinate grid (0=left/top, 1000=right/bottom) tightly enclosing each label.\n"
-    "5. Set confidence (0.0 to 1.0) honestly: >=0.90 only if text is crisp, clearly readable, and sits on a clean uniform background; <0.75 if rotated, curved, overlapping artwork/lines, or uncertain.\n"
-    "6. If this is a pure photo, decorative graphic, or has only formulas/numbers/letters with NO translatable words, return: {{\"has_translatable_text\": false, \"labels\": []}}.\n"
-    "Return ONLY valid JSON with no markdown or explanation:\n"
-    "{{\"has_translatable_text\": true, \"labels\": [{{\"text\": \"...\", \"translation\": \"...\", \"bbox\": [x1, y1, x2, y2], \"confidence\": 0.95}}]}}"
+# ---------------------------------------------------------------------------------------------- prompts
+PROMPT_READ = (
+    "Find every piece of readable text in this figure: labels, titles, legends, axis titles, callouts, "
+    "numbers and symbols.\n"
+    "For EACH text block output ONE line in this exact format:\n"
+    "{FMT}|text\n"
+    "{CORNERS} of a tight box around that text, as integers normalized to 0-1000 "
+    "(y from the top, x from the left edge of the image).\n"
+    "A label written on 2-3 lines is ONE block: one box around all its lines, text joined with a space.\n"
+    "Copy the text exactly as printed (do not translate, do not correct).\n"
+    "Do NOT use JSON, do NOT add ids, do NOT use code blocks. Output only these plain lines, one per text block. "
+    "If there is no text at all, output: NONE"
+)
+PROMPT_VERIFY = (
+    "Read the text in this small image crop exactly as printed. Output only that text, nothing else. "
+    "If there is no readable text, output: NONE"
+)
+PROMPT_TRANSLATE = (
+    "You translate short text labels taken from ONE illustration in a science/technical book into {lang}.\n"
+    "All labels of this illustration (for context):\n{all_labels}\n"
+    "{gloss}"
+    "Translate the labels with the terms a specialist would use, keep them AS SHORT as the original "
+    "(the translation must fit in the same place), keep the capitalisation style, keep chemical formulas, "
+    "symbols and numbers unchanged, add no quotes or notes.\n"
+    "Answer with exactly one line per label in the form: number|translation\n{todo}"
 )
 
-_NON_TRANSLATABLE_TOKEN_RE = re.compile(
-    r"^(?:[\d.,+\-–—=×÷·/()%\s°^_₀-₉⁰-⁹]+|"
-    r"[A-Za-z]|"
-    r"(?:[A-Z][a-z]?\d*){1,6}[+\-]?|"
-    r"(?:mol|g|kg|mg|mL|L|cm|mm|nm|pm|m|km|kJ|J|Pa|kPa|atm|Hz|kHz|MHz|GHz|eV|amu|°C|°F|K))$",
+# ------------------------------------------------------------------------------- "do not translate" filter
+_GREEK = "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"
+_RE_NUMERIC = re.compile(r"^[\s\d.,:;+\-−–±×·/*=<>()\[\]%°′″'\"^_~]+$")
+_RE_SHORT_SYMBOL = re.compile(r"^\(?[A-Za-z" + _GREEK + r"][\d'′₀-₉⁰-⁹]*\)?[.:]?$")
+_RE_CHEM = re.compile(r"^(?:\d*(?:[A-Z][a-z]?[\d₀-₉⁰-⁹¹²³]*)+(?:[⁰-⁹¹²³]*[⁺⁻]|\s*[+\-−]|\^?\d*[+\-−])?)+$")
+_RE_ISOTOPE = re.compile(r"^[A-Z][a-z]?\s*[-–]\s*\d{1,3}$")
+_RE_UNIT = re.compile(
+    r"^[\d.,\s]*(?:m|cm|mm|km|nm|pm|μm|Å|s|ms|min|h|a|y|yr|kg|g|mg|mol|K|°C|°F|J|kJ|cal|kcal|N|Pa|kPa|atm|"
+    r"mmHg|torr|Torr|L|mL|μL|dm|V|A|W|Hz|kHz|MHz|GHz|eV|keV|MeV|GeV|M|Bq|Ci|Gy|Sv|in|ft|lb|mi|oz)\.?"
+    r"(?:\s*[/·]\s*(?:m|s|kg|mol|K|L|min|h)|[\d⁻⁰-⁹-]*)*(?:\s*[" + _GREEK + r"])?$"
 )
-
-_FONT_CANDIDATES = {
-    "latin": (
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\calibri.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ),
-    "cjk": (
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\simhei.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    ),
+_RE_ISO_NOTATION = re.compile(r"^(?:\d{1,3}\s+\d{1,3}\s*[A-Z][a-z]?|[A-Z][a-z]?\s*\d{1,3}\s+\d{1,3}|\d{1,3}\s*[A-Z][a-z]?\s*\d{0,3})$")
+_UNIT_WORDS = {
+    "ev", "kev", "mev", "gev", "mol", "kj", "cal", "kcal", "atm", "mmhg", "torr", "pa", "kpa", "hz", "khz", "mhz",
+    "ghz", "min", "yr", "ml", "mg", "kg", "cm", "mm", "km", "nm", "pm", "in", "ft", "lb", "mi", "oz", "bq", "ci",
+    "gy", "sv", "ms", "μm", "μl", "dm", "wt", "ppm", "ppb",
 }
-_CJK_LANGS = {"zh", "ja", "ko"}
+_RE_ION = re.compile(r"^(?:[A-Z][a-z]?[\d₀-₉]*){1,4}(?:\^?[\d⁰-⁹¹²³]*[+\-−⁺⁻])$")
+_RE_ELEMENT = re.compile(r"^[A-Z][a-z]$")
+_RE_STATE_SUFFIX = re.compile(r"\s*\((?:g|l|s|aq|mol|g/mol)\)\s*$")
+_RE_CAPS2 = re.compile(r"^[A-Z][A-Z]?$|^[A-Z]{2}$")
+_RE_FORMULA = re.compile(r"[=^_\\]|(?:\b[a-zA-Z]\s*[+\-×/]\s*[a-zA-Z0-9]\b)")
+_RE_WORD = re.compile(r"[^\W\d_]{2,}")
 
 
+def no_translate_reason(text: str) -> str:
+    """'' when the label holds words worth translating; otherwise the reason (number, symbol, formula…)."""
+    t = (text or "").strip()
+    if not t:
+        return "empty"
+    if _RE_NUMERIC.match(t):
+        return "number"
+    if _RE_SHORT_SYMBOL.match(t) or (len(t) <= 2 and not t.isalpha()) or all(c in _GREEK + " ()" for c in t):
+        return "symbol"
+    if _RE_ISO_NOTATION.match(t):
+        return "isotope"
+    if re.search(r"[\d%]", t) and all(w.lower() in _UNIT_WORDS for w in _RE_WORD.findall(t)):
+        return "unit"
+    if _RE_ISOTOPE.match(t):
+        return "isotope"
+    if _RE_UNIT.match(t):
+        return "unit"
+    words = _RE_WORD.findall(t)
+    if _RE_ION.match(t) or (len(t) == 2 and _RE_CAPS2.match(t)) or _RE_ELEMENT.match(t):
+        return "chemical"
+    t_core = _RE_STATE_SUFFIX.sub("", t).strip()
+    if t_core != t and t_core and " " not in t_core and _RE_CHEM.match(t_core):
+        return "chemical"
+    if " " not in t and _RE_CHEM.match(t) and (
+            any(ch.isdigit() or ch in "₀₁₂₃₄₅₆₇₈₉⁺⁻¹²³" for ch in t)
+            or (sum(ch.isupper() for ch in t) >= 2 and any(ch.islower() for ch in t) and len(t) <= 8)):
+        return "chemical"
+    if _RE_FORMULA.search(t) and len(words) <= 1:
+        return "formula"
+    if not words:
+        return "no_words"
+    return ""
+
+
+def _norm_txt(t: str) -> str:
+    return re.sub(r"[^\w]+", " ", (t or "").lower()).strip()
+
+
+def _strip_acc(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))
+
+
+# ---------------------------------------------------------------------------------------- data classes
 @dataclass
 class LabelBox:
-    """Single detected text label on an illustration."""
+    """Single detected text label on an illustration (bbox in pixels: x1, y1, x2, y2)."""
 
     text: str
     translation: str
-    bbox: tuple[int, int, int, int]  # (x1, y1, x2, y2) in pixels
+    bbox: tuple[int, int, int, int]
     confidence: float = 1.0
     bg_uniform: bool = True
+    status: str = ""
+    info: dict = field(default_factory=dict)
 
 
 def _is_label_ready(lb: LabelBox, min_confidence: float = MIN_LABEL_CONFIDENCE) -> bool:
@@ -80,100 +163,432 @@ def evaluate_image_labels_gate(
     min_confidence: float = MIN_LABEL_CONFIDENCE,
     min_ready_ratio: float = MIN_IMAGE_CONFIDENCE_RATIO,
 ) -> dict:
-    """Hard gate: returns allow=True ONLY when >= min_ready_ratio (default 85%) of labels are high-confidence and ready."""
+    """allow=True when at least one label is ready AND the ready share reaches min_ready_ratio."""
     total = len(labels)
     if total == 0:
         return {"allow": False, "total": 0, "ready": 0, "ratio": 0.0, "reason": "no_labels"}
-    ready_labels = [lb for lb in labels if _is_label_ready(lb, min_confidence=min_confidence)]
-    ratio = len(ready_labels) / total
-    allow = ratio >= min_ready_ratio
-    return {
-        "allow": allow,
-        "total": total,
-        "ready": len(ready_labels),
-        "ratio": round(ratio, 4),
-        "reason": "ok" if allow else f"below_threshold_{int(round(min_ready_ratio * 100))}pct",
-    }
+    ready = sum(1 for lb in labels if _is_label_ready(lb, min_confidence=min_confidence))
+    ratio = ready / total
+    allow = ready > 0 and ratio >= min_ready_ratio
+    return {"allow": allow, "total": total, "ready": ready, "ratio": round(ratio, 4),
+            "reason": "ok" if allow else (f"below_threshold_{int(round(min_ready_ratio * 100))}pct" if ready else "none_ready")}
 
 
-def _pick_font(size_px: int, target_lang: str = "pl"):
-    from PIL import ImageFont
+# ------------------------------------------------------------------------------------- model responses
+_LINE_RE = re.compile(r"^\s*[-*•]?\s*\[?\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*\]?\s*[|:]\s*(.+?)\s*$")
+_JSON_BOX_RE = re.compile(r'"box_2d"\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]\s*,\s*"(?:label|text)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_ID_OUT_RE = re.compile(r'\{\s*"id"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"output"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}')
 
-    group = "cjk" if str(target_lang or "").strip().lower()[:2] in _CJK_LANGS else "latin"
-    for path in _FONT_CANDIDATES[group]:
-        if os.path.isfile(path):
+
+def box_order_for_model(model_id: str) -> str:
+    """'xy' for Qwen-VL (native x1,y1,x2,y2), 'yx' for Gemma and others (y1,x1,y2,x2)."""
+    return "xy" if "qwen" in (model_id or "").lower() else "yx"
+
+
+def read_prompt(order: str) -> str:
+    if order == "xy":
+        return PROMPT_READ.replace("{FMT}", "x1|y1|x2|y2").replace(
+            "{CORNERS}", "x1,y1 = top-left corner, x2,y2 = bottom-right corner")
+    return PROMPT_READ.replace("{FMT}", "y1|x1|y2|x2").replace(
+        "{CORNERS}", "y1,x1 = top-left corner, y2,x2 = bottom-right corner")
+
+
+def _clean_model_text(raw: str) -> str:
+    raw = re.sub(r"<(?:think|thought)>.*?(?:</(?:think|thought)>|$)", "", raw or "", flags=re.S | re.I)
+    return re.sub(r"^\s*```[a-z]*\s*|\s*```\s*$", "", raw.strip())
+
+
+def parse_read_lines(raw: str, order: str = "yx") -> tuple[list[dict], bool]:
+    """→ ([{'box': [y1,x1,y2,x2] (0..1000), 'text'}], understood). understood=False = unknown answer format."""
+    txt = _clean_model_text(raw)
+    if not txt:
+        return [], False
+    if re.fullmatch(r"(?i)\W*none\W*", txt):
+        return [], True
+    out: list[dict] = []
+    for line in txt.splitlines():
+        m = _LINE_RE.match(line)
+        if m:
+            out.append({"box": [int(m.group(i)) for i in range(1, 5)], "text": m.group(5).strip().strip('"'), "o": order})
+    if not out:  # Gemma: [{"id": "...", "output": "y1|x1|y2|x2|text"}] or id = box, output = text
+        for m in _ID_OUT_RE.finditer(txt):
             try:
-                return ImageFont.truetype(path, max(9, int(size_px)))
+                id_s, out_s = json.loads('"' + m.group(1) + '"'), json.loads('"' + m.group(2) + '"')
             except Exception:
                 continue
-    return ImageFont.load_default()
+            out_s = re.sub(r"\s*\n\s*", " ", out_s).strip()
+            m_out = _LINE_RE.match(out_s)
+            m_id = re.match(r"^\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*[|,]\s*(\d{1,4})\s*$", id_s)
+            if m_out:
+                out.append({"box": [int(m_out.group(i)) for i in range(1, 5)], "text": m_out.group(5).strip(), "o": order})
+            elif m_id and out_s:
+                out.append({"box": [int(m_id.group(i)) for i in range(1, 5)], "text": out_s, "o": order})
+    if not out:  # Gemma's own detection JSON: box_2d is always [y1, x1, y2, x2]
+        for m in _JSON_BOX_RE.finditer(txt):
+            out.append({"box": [int(m.group(i)) for i in range(1, 5)], "text": json.loads('"' + m.group(5) + '"'), "o": "yx"})
+    if not out and txt.lstrip().startswith("{") and '"labels"' in txt:
+        # legacy v1 JSON {"labels": [{"text", "bbox": [x1,y1,x2,y2]}]} — still understood
+        try:
+            payload = json.loads(re.search(r"\{.*\}", txt, flags=re.S).group(0))
+            for it in payload.get("labels") or []:
+                bb = it.get("bbox")
+                if isinstance(bb, (list, tuple)) and len(bb) == 4 and it.get("text"):
+                    vals = [float(v) for v in bb]
+                    if max(vals) <= 1.05:
+                        vals = [v * 1000 for v in vals]
+                    out.append({"box": [int(vals[0]), int(vals[1]), int(vals[2]), int(vals[3])], "text": str(it["text"]),
+                                "o": "xy", "translation": str(it.get("translation") or "")})
+        except Exception:
+            pass
+    clean = []
+    for it in out:
+        b = it["box"]
+        y1, x1, y2, x2 = (b[1], b[0], b[3], b[2]) if it.get("o") == "xy" else tuple(b)
+        y1, y2 = min(y1, y2), max(y1, y2)
+        x1, x2 = min(x1, x2), max(x1, x2)
+        if max(y2, x2) > 1000 or y2 - y1 < 3 or x2 - x1 < 3:
+            continue
+        clean.append({"box": [y1, x1, y2, x2], "text": re.sub(r"\s+", " ", it["text"]).strip(),
+                      "translation": it.get("translation", "")})
+    return clean, bool(out)
 
 
-def _sample_border_pixels(im, bbox: tuple[int, int, int, int]) -> list[tuple[int, int, int]]:
-    w, h = im.size
-    x1, y1, x2, y2 = bbox
-    samples: list[tuple[int, int, int]] = []
-    px = im.load()
-    for x in range(max(0, x1 - 2), min(w, x2 + 2)):
-        for y in (max(0, y1 - 2), min(h - 1, y2 + 1)):
-            samples.append(px[x, y][:3])
-    for y in range(max(0, y1), min(h, y2)):
-        for x in (max(0, x1 - 2), min(w - 1, x2 + 1)):
-            samples.append(px[x, y][:3])
-    return samples
+def _box_px(img_size: tuple[int, int], box_yx: list[int]) -> tuple[int, int, int, int]:
+    w, h = img_size
+    y1, x1, y2, x2 = box_yx
+    return int(x1 / 1000 * w), int(y1 / 1000 * h), int(x2 / 1000 * w), int(y2 / 1000 * h)
 
 
-def _sample_border_bg_color(im, bbox: tuple[int, int, int, int]) -> tuple[int, int, int]:
-    """Median RGB color from the 1-2px ring just outside the label bounding box."""
-    samples = _sample_border_pixels(im, bbox)
-    if not samples:
-        return (255, 255, 255)
-    rs = sorted(c[0] for c in samples)
-    gs = sorted(c[1] for c in samples)
-    bs = sorted(c[2] for c in samples)
-    mid = len(samples) // 2
-    return (rs[mid], gs[mid], bs[mid])
+# ------------------------------------------------------------------------------------- pixel analysis
+def _ring_stats(img, box: tuple[int, int, int, int], ring: int = 4):
+    """Strip around the box → (dominant colour, share of pixels close to it)."""
+    w, h = img.size
+    l, t, r, b = box
+    px: list[tuple[int, int, int]] = []
+    for sb in ((l - ring, t - ring, r + ring, t), (l - ring, b, r + ring, b + ring), (l - ring, t, l, b), (r, t, r + ring, b)):
+        sl, st, sr, sbm = max(0, sb[0]), max(0, sb[1]), min(w, sb[2]), min(h, sb[3])
+        if sr - sl >= 1 and sbm - st >= 1:
+            raw = img.crop((sl, st, sr, sbm)).tobytes()
+            px.extend(zip(raw[0::3], raw[1::3], raw[2::3]))
+    if not px:
+        return None
+    buckets: dict[tuple[int, int, int], int] = {}
+    for c in px:
+        k = (c[0] >> 4, c[1] >> 4, c[2] >> 4)
+        buckets[k] = buckets.get(k, 0) + 1
+    kb = max(buckets, key=buckets.get)
+    near = [c for c in px if abs((c[0] >> 4) - kb[0]) <= 1 and abs((c[1] >> 4) - kb[1]) <= 1 and abs((c[2] >> 4) - kb[2]) <= 1]
+    dom = tuple(int(sum(c[i] for c in near) / len(near)) for i in range(3))
+    close = sum(1 for c in px if max(abs(c[0] - dom[0]), abs(c[1] - dom[1]), abs(c[2] - dom[2])) <= 22) / len(px)
+    return dom, close
 
 
-def _is_region_bg_uniform(
-    im,
-    bbox: tuple[int, int, int, int],
-    max_channel_std: float = MAX_BG_CHANNEL_STD,
-) -> bool:
-    """Checks whether the 2px ring around a label bbox has a uniform background (safe for clean overlay)."""
-    samples = _sample_border_pixels(im, bbox)
-    if len(samples) < 8:
-        return False
-    n = len(samples)
-    for ch in range(3):
-        mean = sum(c[ch] for c in samples) / n
-        var = sum((c[ch] - mean) ** 2 for c in samples) / n
-        if math.sqrt(var) > max_channel_std:
-            return False
-    return True
+def _text_mask(img, box, bg, thr: int = 48):
+    from PIL import Image, ImageChops
+
+    crop = img.crop(box)
+    diff = ImageChops.difference(crop, Image.new("RGB", crop.size, bg)).convert("L")
+    return diff.point(lambda v: 255 if v > thr else 0)
 
 
-def _contrast_text_color(bg_rgb: tuple[int, int, int]) -> tuple[int, int, int]:
-    lum = 0.299 * bg_rgb[0] + 0.587 * bg_rgb[1] + 0.114 * bg_rgb[2]
-    return (20, 20, 20) if lum >= 135 else (245, 245, 245)
+def _strip_lines(mask, h: int):
+    """Removes thin long lines (leader lines, axes) from a text mask; letters touching a line stay letters."""
+    w, hh = mask.size
+    px = mask.load()
+    out = mask.copy()
+    po = out.load()
+    lim = max(12, int(1.2 * h))
+    for y in range(hh):
+        x = 0
+        while x < w:
+            if not px[x, y]:
+                x += 1
+                continue
+            x0 = x
+            while x < w and px[x, y]:
+                x += 1
+            if x - x0 < lim:
+                continue
+            for xx in range(x0, x):
+                if not any(px[xx, yy] for yy in range(max(0, y - 6), min(hh, y + 7)) if abs(yy - y) > 2):
+                    for dy in (-2, -1, 0, 1, 2):
+                        if 0 <= y + dy < hh:
+                            po[xx, y + dy] = 0
+    for x in range(w):
+        y = 0
+        while y < hh:
+            if not px[x, y]:
+                y += 1
+                continue
+            y0 = y
+            while y < hh and px[x, y]:
+                y += 1
+            if y - y0 < max(lim, int(1.6 * h)):
+                continue
+            for yy in range(y0, y):
+                if not any(px[xx, yy] for xx in range(max(0, x - 6), min(w, x + 7)) if abs(xx - x) > 2):
+                    for dx in (-2, -1, 0, 1, 2):
+                        if 0 <= x + dx < w:
+                            po[x + dx, yy] = 0
+    return out
 
 
-def _wrap_label_lines(draw, text: str, font, max_w: int) -> list[str]:
-    words = text.split()
-    if len(words) <= 1:
-        return [text]
-    lines: list[str] = []
-    cur = words[0]
-    for wd in words[1:]:
-        cand = cur + " " + wd
-        tb = draw.textbbox((0, 0), cand, font=font)
-        if (tb[2] - tb[0]) <= max_w:
-            cur = cand
+def exact_text_box(orig, box, bg):
+    """Own tight box of the letters around a model box: thin lines removed, cut-off letters pulled in.
+    → (tight [l,t,r,b], erase mask, hard mask, erase box) or (None, None, None, None)."""
+    from PIL import Image, ImageChops, ImageFilter
+
+    l, t, r, b = box
+    W, H = orig.size
+    h = max(4, b - t)
+    # the model box can be much lower than the letters (Qwen-VL: 8 px for 22 px text) — the letter height
+    # decides what counts as a "long thin line", so it is measured from the pixels around the box
+    dv = max(4, int(0.6 * h))
+    probe_box = (max(0, l), max(0, t - dv), min(W, r), min(H, b + dv))
+    pb = _text_mask(orig, probe_box, bg).getbbox()
+    if pb:
+        h = max(h, min(2 * h + 2 * dv, pb[3] - pb[1]))
+    ex = max(6, h)
+    R = (max(0, l - 2 * ex), max(0, t - ex), min(W, r + 2 * ex), min(H, b + ex))
+    hx = max(ex, 3 * h)
+    RB = (max(0, l - hx), R[1], min(W, r + hx), R[3])
+    mraw = _text_mask(orig, RB, bg)
+    mb = _strip_lines(mraw, h)
+    cropbox = (R[0] - RB[0], 0, R[2] - RB[0], R[3] - R[1])
+    m = mb.crop(cropbox)
+    lines_px = ImageChops.subtract(mraw, mb).filter(ImageFilter.MaxFilter(3)).crop(cropbox)
+    mw, mh = m.size
+    cl, ct, cr, cb = l - R[0], t - R[1], r - R[0], b - R[1]
+    seed = m.crop((cl, ct, cr, cb)).getbbox()
+    if not seed:
+        return None, None, None, None
+    bl, bt, br, bb = cl + seed[0], ct + seed[1], cl + seed[2], ct + seed[3]
+    g, gv = max(3, int(0.5 * h)), max(2, int(0.25 * h))
+    for _ in range(12):
+        ox, oy = max(0, bl - g), max(0, bt - gv)
+        sub = m.crop((ox, oy, min(mw, br + g), min(mh, bb + gv))).getbbox()
+        if not sub:
+            break
+        nb = (min(ox + sub[0], bl), min(oy + sub[1], bt), max(ox + sub[2], br), max(oy + sub[3], bb))
+        if nb == (bl, bt, br, bb):
+            break
+        bl, bt, br, bb = nb
+    if (br - bl) > 1.8 * max(1, r - l) + 2 * h or (bb - bt) > 1.8 * max(1, b - t):
+        return None, None, None, None
+    tight = [R[0] + bl, R[1] + bt, R[0] + br, R[1] + bb]
+    e = (max(0, bl - 2), max(0, bt - 2), min(mw, br + 2), min(mh, bb + 2))
+    ebox = [R[0] + e[0], R[1] + e[1], R[0] + e[2], R[1] + e[3]]
+    crop = orig.crop(tuple(ebox))
+    soft = ImageChops.difference(crop, Image.new("RGB", crop.size, bg)).convert("L").point(lambda v: 255 if v > 16 else 0)
+    emask = ImageChops.subtract(soft.filter(ImageFilter.MaxFilter(3)), lines_px.crop(e))
+    return tight, emask, m.crop(e), ebox
+
+
+def analyse_label(img, box_px) -> dict:
+    """Background + exact letter box for a candidate label (no AI). The model box is widened step by step
+    (up to ~4% of the shorter side) until the ring around it is background and no letter is cut."""
+    l0, t0, r0, b0 = box_px
+    if r0 - l0 < 2 or b0 - t0 < 2:
+        return {"ok": False, "reason": "empty_box"}
+    W, H = img.size
+    best = None
+    for frac in (0.006, 0.012, 0.022, 0.04):
+        pad = max(3, int(min(W, H) * frac))
+        box = (max(0, l0 - pad), max(0, t0 - pad), min(W, r0 + pad), min(H, b0 + pad))
+        stats = _ring_stats(img, box)
+        if not stats:
+            continue
+        bg, close = stats
+        if close < MIN_BG_UNIFORM:
+            if best is None:
+                best = {"ok": False, "reason": "busy_bg", "bg_close": round(close, 3)}
+            continue
+        tight, emask, hmask, ebox = exact_text_box(img, box, bg)
+        if not tight:
+            best = {"ok": False, "reason": "no_box", "bg_close": round(close, 3)}
+            continue
+        tw, th = tight[2] - tight[0], tight[3] - tight[1]
+        if th < MIN_TEXT_PX:
+            return {"ok": False, "reason": "small"}
+        if th > 1.6 * max(1, tw):
+            return {"ok": False, "reason": "vertical"}
+        return {"ok": True, "tw": tw, "th": th, "bg": bg, "bg_close": round(close, 3), "tight": tight, "emask": emask, "hmask": hmask,
+                "ebox": ebox}
+    return best or {"ok": False, "reason": "empty_box"}
+
+
+# ------------------------------------------------------------------------------------------- fonts
+_FONT_CANDIDATES = {
+    "latin": (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\calibri.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    "cjk": (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf", r"C:\Windows\Fonts\msgothic.ttc",
+            r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
+}
+_CJK_LANGS = {"zh", "ja", "ko"}
+_BOLD_OF = {"arial.ttf": "arialbd.ttf", "segoeui.ttf": "segoeuib.ttf", "calibri.ttf": "calibrib.ttf",
+            "LiberationSans-Regular.ttf": "LiberationSans-Bold.ttf", "DejaVuSans.ttf": "DejaVuSans-Bold.ttf"}
+
+
+def _font_path(target_lang: str) -> str:
+    group = "cjk" if str(target_lang or "").strip().lower()[:2] in _CJK_LANGS else "latin"
+    for p in _FONT_CANDIDATES[group] + _FONT_CANDIDATES["latin"]:
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def _bold_variant(path: str) -> str:
+    b = _BOLD_OF.get(os.path.basename(path))
+    cand = os.path.join(os.path.dirname(path), b) if b else ""
+    return cand if cand and os.path.isfile(cand) else path
+
+
+def _font(path: str, size: int):
+    from PIL import ImageFont
+
+    try:
+        return ImageFont.truetype(path, max(6, int(size))) if path else ImageFont.load_default()
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _fit_size(path: str, text: str, target: int, axis: str) -> int:
+    lo, hi, best = 6, 200, 6
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        l, t, r, b = _font(path, mid).getbbox(text)
+        if ((b - t) if axis == "h" else (r - l)) <= target:
+            best, lo = mid, mid + 1
         else:
-            lines.append(cur)
-            cur = wd
-    lines.append(cur)
-    return lines
+            hi = mid - 1
+    return best
+
+
+def _ink_ratio(mask) -> float:
+    bb = mask.getbbox()
+    if not bb:
+        return 0.0
+    c = mask.crop(bb)
+    return c.histogram()[255] / max(1, c.width * c.height)
+
+
+def _text_color(img, box, bg) -> tuple[int, int, int]:
+    raw = img.crop(box).tobytes()
+    px = list(zip(raw[0::3], raw[1::3], raw[2::3]))
+    far = [c for c in px if max(abs(c[0] - bg[0]), abs(c[1] - bg[1]), abs(c[2] - bg[2])) > 96]
+    if not far:
+        lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]
+        return (20, 20, 20) if lum >= 135 else (245, 245, 245)
+    far.sort(key=lambda c: abs(c[0] - bg[0]) + abs(c[1] - bg[1]) + abs(c[2] - bg[2]), reverse=True)
+    core = far[: max(1, len(far) // 2)]
+    return tuple(int(sum(c[i] for c in core) / len(core)) for i in range(3))
+
+
+def _region_free(orig, rect, bg, allow_rect) -> bool:
+    from PIL import Image, ImageChops, ImageDraw
+
+    W, H = orig.size
+    l, t, r, b = rect
+    if l < 0 or t < 0 or r > W or b > H or r <= l or b <= t:
+        return False
+    diff = ImageChops.difference(orig.crop(rect), Image.new("RGB", (r - l, b - t), bg)).convert("L").point(
+        lambda v: 255 if v > 48 else 0)
+    al, at, ar, ab = allow_rect
+    ImageDraw.Draw(diff).rectangle((al - l, at - t, ar - l - 1, ab - t - 1), fill=0)
+    return diff.histogram()[255] <= max(3, 0.002 * (r - l) * (b - t))
+
+
+def _overlaps(a, b) -> bool:
+    return not (a[2] <= b[0] or a[0] >= b[2] or a[3] <= b[1] or a[1] >= b[3])
+
+
+def box_matches_text(text: str, tw: int, th: int, font_path: str) -> bool:
+    """The letters found in the box must be able to be this text: written in one line (or two) at the box
+    height it would be about as wide as the box. A box on axis numbers or on a drawing fails (e.g. a model
+    box for "Energy (kJ)" lying on the 40/35/30 tick labels)."""
+    def _w(s: str, hh: int) -> int:
+        size = _fit_size(font_path, s, hh, "h")
+        bb = _font(font_path, size).getbbox(s)
+        return max(1, bb[2] - bb[0])
+
+    one = _w(text, th)
+    if 0.55 * one <= tw <= 1.8 * one:
+        return True
+    words = text.split()
+    if len(words) >= 2:
+        k = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
+        two = max(_w(" ".join(words[:k]), int(th / 2.25)), _w(" ".join(words[k:]), int(th / 2.25)))
+        if 0.6 * two <= tw <= 1.6 * two:
+            return True
+    return False
+
+
+def render_label(img, orig, text: str, translation: str, an: dict, font_path: str, taken: list) -> tuple[str, dict]:
+    """Writes one translated label on img (orig = untouched reference). → (status, info)."""
+    from PIL import Image, ImageDraw
+
+    l, t, r, b = an["tight"]
+    h = b - t
+    bg, emask, hmask, ebox = an["bg"], an["emask"], an["hmask"], tuple(an["ebox"])
+    if not box_matches_text(text, r - l, h, font_path):
+        return "box_mismatch", {"bg_close": an.get("bg_close")}
+    size_h = _fit_size(font_path, text, h, "h")
+    size_w = int(_fit_size(font_path, text, r - l, "w") * 1.1)
+    size0 = size_w if size_w < 0.75 * size_h else size_h
+    ref = Image.new("L", (max(8, r - l + 20), max(8, h + 20)), 0)
+    fr = _font(font_path, size0)
+    rb = fr.getbbox(text)
+    ImageDraw.Draw(ref).text((10 - rb[0], 10 - rb[1]), text, font=fr, fill=255)
+    is_bold = _ink_ratio(hmask) > 1.3 * max(0.01, _ink_ratio(ref.point(lambda v: 255 if v > 110 else 0)))
+    fpath = _bold_variant(font_path) if is_bold else font_path
+    color = _text_color(orig, ebox, bg)
+    W = orig.width
+
+    words = translation.split()
+    one = [translation]
+    two = None
+    if len(words) >= 2:
+        k = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
+        two = [" ".join(words[:k]), " ".join(words[k:])]
+    order = [(sc, one) for sc in (1.0, 0.92, 0.85, 0.78)]
+    if two:
+        order += [(sc, two) for sc in (1.0, 0.92, 0.85)]
+    order += [(0.70, one)] + ([(sc, two) for sc in (0.78, 0.70)] if two else [])
+
+    chosen = None
+    for scale, lines in order:
+        size = max(6, int(size0 * scale))
+        f = _font(fpath, size)
+        bbs = [f.getbbox(ln) for ln in lines]
+        tw = max(bb[2] - bb[0] for bb in bbs)
+        lh = max(bb[3] - bb[1] for bb in bbs)
+        gap = max(1, int(lh * 0.25))
+        th = lh * len(lines) + gap * (len(lines) - 1)
+        top = int(round((t + b) / 2 - th / 2)) if len(lines) == 1 else t
+        for x0 in (l, r - tw, int(round((l + r) / 2 - tw / 2))):
+            rect = (int(x0) - 1, top - 1, int(x0) + tw + 1, top + th + 1)
+            if rect[0] < 0 or rect[2] > W or any(_overlaps(rect, o) for o in taken):
+                continue
+            mx, my = max(3, int(0.3 * h)), max(2, int(0.3 * h))
+            if _region_free(orig, (rect[0] - mx, rect[1] - my, rect[2] + mx, rect[3] + my), bg, ebox):
+                chosen = (size, lines, int(x0), top, rect, f, bbs, lh, gap)
+                break
+        if chosen:
+            break
+    if not chosen:
+        return "skip_space", {"bg_close": an.get("bg_close")}
+    size, lines, x0, top, rect, f, bbs, lh, gap = chosen
+    img.paste(Image.new("RGB", emask.size, bg), (ebox[0], ebox[1]), emask)
+    d = ImageDraw.Draw(img)
+    y = top
+    for ln, bb in zip(lines, bbs):
+        d.text((x0 - bb[0], y - bb[1]), ln, font=f, fill=color)
+        y += lh + gap
+    taken.append(rect)
+    return "replaced", {"size": size, "size0": size0, "lines": len(lines), "bold": is_bold, "rect": list(rect),
+                        "erase_box": list(ebox), "bg_close": an.get("bg_close")}
 
 
 def replace_image_labels_safe(
@@ -183,224 +598,304 @@ def replace_image_labels_safe(
     target_lang: str = "pl",
     min_confidence: float = MIN_LABEL_CONFIDENCE,
     min_ready_ratio: float = MIN_IMAGE_CONFIDENCE_RATIO,
+    verify_fn: Callable | None = None,
 ) -> dict:
-    """
-    Translates illustration text labels onto a copy ONLY if >= 85% of detected labels pass the confidence gate.
-    Otherwise leaves the original untouched (copies original if out_image_path differs).
-    """
+    """Writes translations of ready labels on a copy (letter pixels only). Gate not met / nothing written →
+    the original is copied unchanged. verify_fn(img, rect, translation) -> bool reads a written label back."""
     gate = evaluate_image_labels_gate(labels, min_confidence=min_confidence, min_ready_ratio=min_ready_ratio)
-    if not gate["allow"]:
+
+    def _keep(extra: dict) -> dict:
         if os.path.abspath(src_image_path) != os.path.abspath(out_image_path) and os.path.isfile(src_image_path):
             os.makedirs(os.path.dirname(os.path.abspath(out_image_path)), exist_ok=True)
             shutil.copy2(src_image_path, out_image_path)
-        return {
-            "applied": False,
-            "kept_original": True,
-            "replaced": 0,
-            **gate,
-        }
+        return {"applied": False, "kept_original": True, "replaced": 0, **gate, **extra}
 
-    from PIL import Image, ImageDraw
+    if not gate["allow"]:
+        return _keep({})
+    from PIL import Image
 
     with Image.open(src_image_path) as im_in:
-        im = im_in.convert("RGB")
-
-    draw = ImageDraw.Draw(im)
-    w, h = im.size
+        orig = im_in.convert("RGB")
+    img = orig.copy()
+    font_path = _font_path(target_lang)
+    taken: list = []
     replaced = 0
-
-    for lb in labels:
+    for lb in sorted(labels, key=lambda x: (x.bbox[1], x.bbox[0])):
         if not _is_label_ready(lb, min_confidence=min_confidence):
+            lb.status = lb.status or "not_ready"
             continue
-        x1 = max(0, min(w - 1, int(lb.bbox[0])))
-        y1 = max(0, min(h - 1, int(lb.bbox[1])))
-        x2 = max(x1 + 1, min(w, int(lb.bbox[2])))
-        y2 = max(y1 + 1, min(h, int(lb.bbox[3])))
-        bg = _sample_border_bg_color(im, (x1, y1, x2, y2))
-        fg = _contrast_text_color(bg)
-
-        draw.rectangle([x1, y1, x2, y2], fill=bg)
-        box_w = max(8, x2 - x1)
-        box_h = max(8, y2 - y1)
-        font_sz = max(9, min(32, int(box_h * 0.78)))
-        font = _pick_font(font_sz, target_lang=target_lang)
-        lines = [lb.translation]
-        while font_sz > 9:
-            lines = _wrap_label_lines(draw, lb.translation, font, int(box_w * 1.12))
-            max_lw = max((draw.textbbox((0, 0), ln, font=font)[2] - draw.textbbox((0, 0), ln, font=font)[0]) for ln in lines)
-            line_h = max(10, int(font_sz * 1.15))
-            total_h = line_h * len(lines)
-            if max_lw <= box_w * 1.15 and total_h <= box_h * 1.12:
-                break
-            font_sz = max(9, int(font_sz * 0.88))
-            font = _pick_font(font_sz, target_lang=target_lang)
-
-        lines = _wrap_label_lines(draw, lb.translation, font, int(box_w * 1.12))
-        line_h = max(10, int(font_sz * 1.15))
-        total_h = line_h * len(lines)
-        ty = y1 + max(0, (box_h - total_h) // 2)
-        for ln in lines:
-            tb = draw.textbbox((0, 0), ln, font=font)
-            tw = tb[2] - tb[0]
-            tx = x1 + max(1, (box_w - tw) // 2)
-            draw.text((tx, ty), ln, fill=fg, font=font)
-            ty += line_h
-        replaced += 1
-
+        if _norm_txt(lb.translation) == _norm_txt(lb.text):
+            lb.status = "same"
+            continue
+        an = analyse_label(orig, lb.bbox)
+        if not an.get("ok"):
+            lb.status = an.get("reason", "skip")
+            continue
+        before = img.copy()
+        st, info = render_label(img, orig, lb.text, lb.translation, an, font_path, taken)
+        lb.status, lb.info = st, info
+        if st == "replaced" and verify_fn is not None:
+            try:
+                ok = bool(verify_fn(img, info["rect"], lb.translation))
+            except Exception:
+                ok = False
+            if not ok:
+                img = before
+                taken.pop()
+                lb.status = "verify_failed"
+                continue
+        if lb.status == "replaced":
+            replaced += 1
+    if not replaced:
+        return _keep({"reason": "nothing_written"})
     os.makedirs(os.path.dirname(os.path.abspath(out_image_path)), exist_ok=True)
-    im.save(out_image_path)
-    return {
-        "applied": True,
-        "kept_original": False,
-        "replaced": replaced,
-        **gate,
-    }
+    img.save(out_image_path)
+    return {"applied": True, "kept_original": False, "replaced": replaced, **gate}
 
 
-def _parse_vision_labels_json(
-    raw: str,
-    img_w: int,
-    img_h: int,
-    im=None,
-) -> list[LabelBox]:
-    """Parses Vision JSON response (0..1000 normalized bboxes) into pixel-space LabelBox objects."""
-    cleaned = re.sub(r"<(?:think|thought)>.*?(?:</(?:think|thought)>|$)", "", raw or "", flags=re.DOTALL | re.IGNORECASE)
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned.strip(), flags=re.IGNORECASE).strip()
-    m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-    if not m:
-        return []
-    try:
-        payload = json.loads(m.group(0))
-    except Exception:
-        return []
-    if not isinstance(payload, dict) or not payload.get("has_translatable_text"):
-        return []
-    raw_labels = payload.get("labels")
-    if not isinstance(raw_labels, list):
-        return []
-
-    out: list[LabelBox] = []
-    for item in raw_labels:
-        if not isinstance(item, dict):
-            continue
-        src_txt = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()
-        tr_txt = re.sub(r"\s+", " ", str(item.get("translation") or "")).strip()
-        if not src_txt or not tr_txt:
-            continue
-        if _NON_TRANSLATABLE_TOKEN_RE.match(src_txt):
-            continue
-        bbox_raw = item.get("bbox")
-        if not isinstance(bbox_raw, (list, tuple)) or len(bbox_raw) != 4:
-            continue
-        try:
-            nx1, ny1, nx2, ny2 = [float(v) for v in bbox_raw]
-        except (TypeError, ValueError):
-            continue
-        if max(nx1, ny1, nx2, ny2) <= 1.05:
-            nx1, ny1, nx2, ny2 = nx1 * 1000.0, ny1 * 1000.0, nx2 * 1000.0, ny2 * 1000.0
-        x1 = max(0, min(img_w - 1, int(round(nx1 * img_w / 1000.0))))
-        y1 = max(0, min(img_h - 1, int(round(ny1 * img_h / 1000.0))))
-        x2 = max(x1 + 1, min(img_w, int(round(nx2 * img_w / 1000.0))))
-        y2 = max(y1 + 1, min(img_h, int(round(ny2 * img_h / 1000.0))))
-        if (x2 - x1) < 8 or (y2 - y1) < 8 or (x2 - x1) > img_w * 0.96 or (y2 - y1) > img_h * 0.55:
-            continue
-        try:
-            conf = float(item.get("confidence", 0.0))
-        except (TypeError, ValueError):
-            conf = 0.0
-        bg_ok = _is_region_bg_uniform(im, (x1, y1, x2, y2)) if im is not None else True
-        out.append(LabelBox(text=src_txt, translation=tr_txt, bbox=(x1, y1, x2, y2), confidence=conf, bg_uniform=bg_ok))
-    return out
+# ------------------------------------------------------------------------------------- engines / calls
+_REFUSING_ENGINES: set[tuple[str, str]] = set()
 
 
 def sort_image_vision_chain(vision_chain: Sequence[dict]) -> list[dict]:
-    """Orders Vision engines for illustration label translation: Gemma / Local -> DeepSeek -> Gemini -> others."""
-    def _rank(eng: dict) -> tuple[int, int]:
+    """Gemma / local -> Qwen-VL -> DeepSeek -> Gemini -> others."""
+    def _rank(eng: dict) -> int:
         u = (eng.get("api_url") or "").strip().lower()
         m = (eng.get("model_id") or "").strip().lower()
         is_local = u.startswith("http://")
         if "gemma" in m and is_local:
-            return (0, 0)
+            return 0
         if is_local:
-            return (1, 0)
+            return 1
         if "gemma" in m:
-            return (2, 0)
+            return 2
         if "deepseek" in m:
-            return (3, 0)
+            return 3
         if "gemini" in m:
-            return (4, 0)
-        return (5, 0)
+            return 4
+        return 5
 
     return sorted(list(vision_chain or []), key=_rank)
 
 
-def detect_and_translate_image_labels(
-    img_path: str,
-    target_lang_name: str,
-    vision_chain: Sequence[dict],
-    call_vision: Callable | None = None,
-) -> tuple[list[LabelBox], str]:
-    """Calls the first working Vision engine in vision_chain to locate & translate labels in an illustration."""
-    if not img_path or not os.path.isfile(img_path) or not vision_chain:
-        return [], ""
+def _engine_key(eng: dict) -> tuple[str, str]:
+    return ((eng.get("api_url") or "").strip().rstrip("/").lower(), (eng.get("model_id") or "").strip().lower())
 
+
+def _encode(img, max_side: int) -> str:
+    rgb = img.convert("RGB").copy()
+    rgb.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    rgb.save(buf, format="JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _vision_call(eng: dict, prompt: str, img, max_side: int, max_tokens: int, call_vision: Callable | None) -> str:
+    messages = [{"role": "user", "content": [{"type": "text", "text": prompt},
+                                             {"type": "image_url", "image_url": {"url": _encode(img, max_side)}}]}]
+    if call_vision is not None:
+        return call_vision(eng, messages) or ""
+    from acx_core.llm import client as _client
+
+    u = (eng.get("api_url") or "").strip().rstrip("/")
+    is_local = u.lower().startswith("http://")
+    payload = {"model": eng.get("model_id"), "messages": messages, "max_tokens": max_tokens, "temperature": 0.0}
+    return _client.safe_chat_completion(
+        u, (eng.get("api_key") or "").strip() or "local", payload,
+        idle_timeout=180 if is_local else 60, total_timeout=300 if is_local else 120,
+        max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
+    ) or ""
+
+
+def _note_engine_error(eng: dict, err: Exception) -> None:
+    from acx_core.extractors.media_extractor import _NON_VISION_ENGINES
+
+    low = str(err).lower()
+    if any(h in low for h in ("image_url", "vision", "multimodal", "does not support image", "invalid content type",
+                              "content must be a string", "unsupported")):
+        _NON_VISION_ENGINES.add(_engine_key(eng))
+    if any(h in low for h in ("content safety", "safety screening", "content_filter", "content policy")):
+        _REFUSING_ENGINES.add(_engine_key(eng))
+
+
+def _usable(eng: dict) -> bool:
+    from acx_core.extractors.media_extractor import _NON_VISION_ENGINES
+
+    k = _engine_key(eng)
+    return bool(k[0] and k[1]) and k not in _NON_VISION_ENGINES and k not in _REFUSING_ENGINES
+
+
+def _read_crop(img, rect, eng, call_vision) -> str:
     from PIL import Image
-    from acx_core.extractors.media_extractor import _NON_VISION_ENGINES, _encode_image_for_vision
-    from acx_core.llm.client import safe_chat_completion
 
-    with Image.open(img_path) as im_in:
-        im_rgb = im_in.convert("RGB")
-        orig_w, orig_h = im_rgb.size
+    l, t, r, b = rect
+    pad_x, pad_y = max(8, int((r - l) * 0.15)), max(6, int((b - t) * 0.30))
+    crop = img.crop((max(0, l - pad_x), max(0, t - pad_y), min(img.width, r + pad_x), min(img.height, b + pad_y)))
+    sc = max(1.0, 512 / max(1, max(crop.size)))
+    if sc > 1.0:
+        crop = crop.resize((int(crop.width * sc), int(crop.height * sc)), Image.Resampling.LANCZOS)
+    raw = _clean_model_text(_vision_call(eng, PROMPT_VERIFY, crop, 768, 100, call_vision))
+    outs = re.findall(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', raw)
+    if outs:
+        raw = " ".join(outs)
+    return raw.strip()
 
-    if orig_w < MIN_IMAGE_WIDTH or orig_h < MIN_IMAGE_HEIGHT or (orig_w * orig_h) < MIN_IMAGE_AREA:
-        return [], "skip_small"
 
-    encoded = _encode_image_for_vision(img_path, max_side=1024)
-    if not encoded:
-        return [], "encode_error"
-    data_url, _, _ = encoded
-    prompt = _IMG_LABEL_PROMPT.format(target_lang_name=target_lang_name or "Polish")
-    messages = [{
-        "role": "user",
-        "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image_url", "image_url": {"url": data_url}},
-        ],
-    }]
+def _similar(got: str, exp: str) -> tuple[float, float]:
+    g, e = _strip_acc(_norm_txt(got)), _strip_acc(_norm_txt(exp))
+    if not g or g == "none" or not e:
+        return 0.0, 0.0
+    sim = difflib.SequenceMatcher(None, g, e).ratio()
+    if (e in g or g in e) and min(len(g), len(e)) / max(1, max(len(g), len(e))) >= 0.85:
+        sim = max(sim, 0.9)
+    return sim, len(g) / max(1, len(e))
 
+
+def detect_image_labels(img, vision_chain: Sequence[dict], call_vision: Callable | None = None,
+                        verify: bool = True) -> tuple[list[LabelBox], str, str]:
+    """→ (labels with pixel boxes, model used, status: ok | none | error:<detail>). Translations are empty."""
     last_err = ""
     for eng in vision_chain:
-        u = (eng.get("api_url") or "").strip().rstrip("/")
-        m = (eng.get("model_id") or "").strip()
-        k = (eng.get("api_key") or "").strip()
-        if not u or not m or (u.lower(), m.lower()) in _NON_VISION_ENGINES:
+        if not _usable(eng):
             continue
-        is_local = u.lower().startswith("http://")
-        payload = {"model": m, "messages": messages, "max_tokens": 1400, "temperature": 0.1}
+        model = eng.get("model_id") or "?"
+        order = box_order_for_model(model)
         try:
-            if call_vision is not None:
-                raw = call_vision(eng, messages)
-            else:
-                raw = safe_chat_completion(
-                    u, k, payload,
-                    idle_timeout=120 if is_local else 60,
-                    total_timeout=240 if is_local else 120,
-                    max_retries=1,
-                    use_stream=False,
-                    apply_controls=True,
-                    apply_temperature=False,
-                )
-            labels = _parse_vision_labels_json(raw or "", orig_w, orig_h, im=im_rgb)
-            return labels, m
+            raw = _vision_call(eng, read_prompt(order), img, READ_SIDE, 3000, call_vision)
         except Exception as err:
-            last_err = f"{m}: {str(err)[:160]}"
-            err_l = str(err).lower()
-            if any(h in err_l for h in ("image_url", "vision", "multimodal", "does not support image", "invalid content type", "content must be a string", "unsupported")):
-                _NON_VISION_ENGINES.add((u.lower(), m.lower()))
+            _note_engine_error(eng, err)
+            last_err = f"{model}: {str(err)[:160]}"
             continue
-    return [], (f"vision_error:{last_err}" if last_err else "vision_error")
+        items, understood = parse_read_lines(raw, order)
+        if not understood:
+            last_err = f"{model}: nieznany format odpowiedzi ({_clean_model_text(raw)[:80]!r})"
+            continue  # unknown answer format = error, never "no text"
+        labels: list[LabelBox] = []
+        seen: set[str] = set()
+        for it in items:
+            txt = it["text"]
+            if no_translate_reason(txt) or _norm_txt(txt) in seen:
+                continue
+            bbox = _box_px(img.size, it["box"])
+            if (bbox[2] - bbox[0]) > img.width * 0.96 or (bbox[3] - bbox[1]) > img.height * 0.55:
+                continue
+            lb = LabelBox(text=txt, translation=it.get("translation", ""), bbox=bbox, confidence=1.0)
+            if verify:
+                try:
+                    got = _read_crop(img, bbox, eng, call_vision)
+                except Exception as err:
+                    _note_engine_error(eng, err)
+                    got = ""
+                sim, cov = _similar(got, txt)
+                lb.confidence = round(sim, 3)
+                lb.info["verify_read"] = got[:80]
+                if sim < MIN_VERIFY_SIM or cov < 0.85:
+                    lb.status = "unverified"
+                    lb.confidence = min(lb.confidence, MIN_LABEL_CONFIDENCE - 0.01)
+            seen.add(_norm_txt(txt))
+            labels.append(lb)
+            if len(labels) >= MAX_LABELS_PER_IMAGE:
+                break
+        return labels, model, ("ok" if items else "none")
+    return [], "", f"error:{last_err or 'brak działającego modelu Vision'}"
 
 
+# ------------------------------------------------------------------------------------------ translation
+def load_glossary_pairs(path: str) -> list[tuple[str, str]]:
+    if not path or not os.path.isfile(path):
+        return []
+    out: list[tuple[str, str]] = []
+    try:
+        if path.lower().endswith(".json"):
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            for e in (d.get("entries") if isinstance(d, dict) else d) or []:
+                tr = e.get("human_edit") or e.get("ai_edit") or e.get("translation") or ""
+                if e.get("original") and tr:
+                    out.append((e["original"], tr))
+        else:
+            with open(path, "r", encoding="utf-8") as f:
+                for ln in f:
+                    if "=" in ln and not ln.lstrip().startswith("#"):
+                        a, b = ln.split("=", 1)
+                        if a.strip() and b.strip():
+                            out.append((a.strip(), b.strip()))
+    except Exception:
+        return []
+    return out
+
+
+def _glossary_hits(texts: Sequence[str], gloss: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    words = {w.lower() for t in texts for w in re.findall(r"[^\W\d_]{3,}", t)}
+    return [(a, b) for a, b in gloss if words & {w.lower() for w in re.findall(r"[^\W\d_]{3,}", a)}][:25]
+
+
+def translate_label_texts(
+    texts: Sequence[str],
+    target_lang: str,
+    target_lang_name: str,
+    text_chain: Sequence[dict] | None = None,
+    glossary: Sequence[tuple[str, str]] | None = None,
+    call_text: Callable | None = None,
+    google_fn: Callable | None = None,
+) -> tuple[list[str], str]:
+    """One text request per illustration (no image). → (translations aligned with texts, engine used)."""
+    texts = list(texts)
+    res = [""] * len(texts)
+    if not texts:
+        return res, ""
+    gh = _glossary_hits(texts, glossary or [])
+    gl = ("Book glossary (use these terms):\n" + "\n".join(f"- {a} = {b}" for a, b in gh) + "\n") if gh else ""
+    prompt = PROMPT_TRANSLATE.format(lang=target_lang_name or target_lang, all_labels="\n".join(f"- {t}" for t in texts),
+                                     gloss=gl, todo="\n".join(f"{i + 1}|{t}" for i, t in enumerate(texts)))
+    used = ""
+    for eng in text_chain or []:
+        k = _engine_key(eng)
+        if not (k[0] and k[1]) or k in _REFUSING_ENGINES:
+            continue
+        messages = [{"role": "user", "content": prompt}]
+        try:
+            if call_text is not None:
+                raw = call_text(eng, messages) or ""
+            else:
+                from acx_core.llm import client as _client
+
+                is_local = k[0].startswith("http://")
+                raw = _client.safe_chat_completion(
+                    (eng.get("api_url") or "").strip().rstrip("/"), (eng.get("api_key") or "").strip() or "local",
+                    {"model": eng.get("model_id"), "messages": messages, "max_tokens": 800, "temperature": 0.0},
+                    idle_timeout=120 if is_local else 60, total_timeout=240 if is_local else 120,
+                    max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
+                ) or ""
+        except Exception as err:
+            _note_engine_error(eng, err)
+            continue
+        for ln in _clean_model_text(raw).splitlines():
+            m = re.match(r"^\s*(\d{1,3})\s*[|:.)]\s*(.+?)\s*$", ln)
+            if m and 1 <= int(m.group(1)) <= len(texts) and not res[int(m.group(1)) - 1]:
+                res[int(m.group(1)) - 1] = m.group(2).strip().strip('"„”«»')
+        if any(res):
+            used = eng.get("model_id") or "?"
+            break
+    if not all(res):
+        if google_fn is None:
+            try:
+                from acx_core.llm.google_client import translate_text_google_free as google_fn  # noqa: N813
+            except Exception:
+                google_fn = None
+        if google_fn is not None:
+            for i, t in enumerate(texts):
+                if res[i]:
+                    continue
+                try:
+                    res[i] = (google_fn(t, target_lang) or "").strip()
+                    used = used or "google-translate"
+                except Exception:
+                    pass
+    return res, used
+
+
+# ------------------------------------------------------------------------------------------ book runner
 def translate_book_images_safe(
     chunk_sections: Sequence[str],
     images_dir: str,
@@ -413,131 +908,123 @@ def translate_book_images_safe(
     min_confidence: float = MIN_LABEL_CONFIDENCE,
     min_ready_ratio: float = MIN_IMAGE_CONFIDENCE_RATIO,
     call_vision: Callable | None = None,
+    text_chain: Sequence[dict] | None = None,
+    glossary: Sequence[tuple[str, str]] | None = None,
+    call_text: Callable | None = None,
+    google_fn: Callable | None = None,
+    verify: bool = True,
 ) -> dict:
-    """
-    Phase 2b pipeline runner: inspects book illustrations referenced in chunk_sections,
-    detects translatable text labels via Vision, and overlays translations ONLY when >=85%
-    of detected labels pass confidence + uniform-background checks. Caches decisions in progress.json
-    and keeps untouched originals in <images_dir>/_orig_img/ so rebuilds are idempotent.
-    """
-    stats = {"checked": 0, "applied": 0, "kept_original": 0, "cached": 0, "no_text": 0, "errors": 0}
+    """Phase 2b runner over the illustrations referenced in chunk_sections. Results are cached in
+    progress['translated_images'] under '<file>|<lang>|v2'; read errors are not cached."""
+    stats = {"checked": 0, "applied": 0, "kept_original": 0, "cached": 0, "no_text": 0, "errors": 0, "labels": 0,
+             "mixed": 0}
     if not images_dir or not os.path.isdir(images_dir) or not vision_chain:
         return stats
-
-    # Collect unique image filenames actually referenced in HTML sections (in reading order)
     ref_files: list[str] = []
     seen: set[str] = set()
-    img_src_re = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', flags=re.IGNORECASE)
     for sec in chunk_sections or []:
-        for m in img_src_re.finditer(sec or ""):
+        for m in re.finditer(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', sec or "", flags=re.IGNORECASE):
             fname = os.path.basename(m.group(1).split("?")[0])
-            if not fname or fname in seen or "_cover." in fname.lower():
-                continue
-            full_p = os.path.join(images_dir, fname)
-            if os.path.isfile(full_p):
+            if fname and fname not in seen and "_cover." not in fname.lower() and os.path.isfile(os.path.join(images_dir, fname)):
                 seen.add(fname)
                 ref_files.append(fname)
-
     if not ref_files:
         return stats
 
-    ordered_chain = sort_image_vision_chain(vision_chain)
-    orig_backup_dir = os.path.join(images_dir, "_orig_img")
-    cache = progress.setdefault("translated_images", {}) if isinstance(progress, dict) else {}
-    lang_code = str(target_lang or "pl").strip().lower()[:5]
-    consec_errors = 0
-    dirty = False
-    chain_desc = " → ".join(e.get("model_id") or "?" for e in ordered_chain[:3])
+    from PIL import Image
 
-    print(
-        f"🖼️ Tłumaczenie napisów na ilustracjach (Vision beta, próg ≥{int(round(min_ready_ratio * 100))}% | {chain_desc}): "
-        f"sprawdzam {len(ref_files)} grafik…",
-        flush=True,
-    )
+    v_chain = [e for e in sort_image_vision_chain(vision_chain)]
+    t_chain = sort_image_vision_chain(text_chain if text_chain is not None else vision_chain)
+    orig_dir = os.path.join(images_dir, "_orig_img")
+    cache = progress.setdefault("translated_images", {}) if isinstance(progress, dict) else {}
+    lang = str(target_lang or "pl").strip().lower()[:5]
+    font_path = _font_path(lang)
+    consec_err = 0
+    dirty = False
+    print(f"🖼️ Napisy na ilustracjach (beta v2 | odczyt: {' → '.join(e.get('model_id') or '?' for e in v_chain[:2])} | "
+          f"tłumaczenie: {' → '.join(e.get('model_id') or '?' for e in t_chain[:3])} → Google): sprawdzam {len(ref_files)} grafik…",
+          flush=True)
 
     for fname in ref_files:
-        cache_key = f"{fname}|{lang_code}"
-        if cache_key in cache and isinstance(cache[cache_key], dict):
+        key = f"{fname}|{lang}|{CACHE_VERSION}"
+        cur_path = os.path.join(images_dir, fname)
+        orig_path = os.path.join(orig_dir, fname)
+        if isinstance(cache.get(key), dict):
             stats["cached"] += 1
-            if cache[cache_key].get("status") == "applied":
+            if cache[key].get("status") == "applied":
                 stats["applied"] += 1
+                # a rebuild may have restored the original file: re-apply is not possible offline → keep the copy
             else:
                 stats["kept_original"] += 1
             continue
-
-        cur_path = os.path.join(images_dir, fname)
-        orig_path = os.path.join(orig_backup_dir, fname)
-        src_for_vision = orig_path if os.path.isfile(orig_path) else cur_path
-
-        stats["checked"] += 1
-        labels, engine_used = detect_and_translate_image_labels(
-            src_for_vision,
-            target_lang_name=target_lang_name,
-            vision_chain=ordered_chain,
-            call_vision=call_vision,
-        )
-        if engine_used == "skip_small":
-            cache[cache_key] = {"status": "skip_small"}
+        src = orig_path if os.path.isfile(orig_path) else cur_path
+        try:
+            with Image.open(src) as im_in:
+                img = im_in.convert("RGB")
+        except Exception:
+            stats["errors"] += 1
+            continue
+        if img.width < MIN_IMAGE_WIDTH or img.height < MIN_IMAGE_HEIGHT or img.width * img.height < MIN_IMAGE_AREA:
+            cache[key] = {"status": "skip_small"}
             stats["kept_original"] += 1
             dirty = True
             continue
-        if engine_used.startswith("vision_error") or engine_used == "encode_error":
+        stats["checked"] += 1
+        labels, model, status = detect_image_labels(img, v_chain, call_vision=call_vision, verify=verify)
+        if status.startswith("error"):
             stats["errors"] += 1
-            consec_errors += 1
-            err_detail = engine_used.split(":", 1)[1] if ":" in engine_used else engine_used
-            if consec_errors == 1 and err_detail:
-                print(f"   ⚠️ Błąd Vision ({fname}): {err_detail}", flush=True)
-            if consec_errors >= 3:
-                print("   ⚠️ Przerwano tłumaczenie grafik po 3 kolejnych błędach Vision — pozostałe w oryginale.", flush=True)
+            consec_err += 1
+            if consec_err == 1:
+                print(f"   ⚠️ {fname}: {status[6:][:200]}", flush=True)
+            if consec_err >= 3:
+                print("   ⚠️ 3 kolejne błędy odczytu — przerywam; pozostałe ilustracje zostają w oryginale "
+                      "(bez zapisu w cache, następna przebudowa spróbuje ponownie).", flush=True)
                 break
-            continue
-
-        consec_errors = 0
-        # Keep only labels whose translation actually differs from source text
-        changed_labels = [lb for lb in labels if lb.text.strip().lower() != lb.translation.strip().lower()]
-        if not changed_labels:
-            cache[cache_key] = {"status": "no_text", "engine": engine_used}
+            continue  # NOT cached
+        consec_err = 0
+        word_labels = [lb for lb in labels]
+        if not word_labels:
+            cache[key] = {"status": "no_text", "engine": model}
             stats["no_text"] += 1
             stats["kept_original"] += 1
             dirty = True
             continue
+        todo = [lb for lb in word_labels if not lb.translation]
+        if todo:
+            trs, t_used = translate_label_texts([lb.text for lb in todo], lang, target_lang_name, t_chain, glossary,
+                                                call_text=call_text, google_fn=google_fn)
+            for lb, tr in zip(todo, trs):
+                lb.translation = tr
 
-        gate = evaluate_image_labels_gate(changed_labels, min_confidence=min_confidence, min_ready_ratio=min_ready_ratio)
-        if gate["allow"]:
-            os.makedirs(orig_backup_dir, exist_ok=True)
-            if not os.path.isfile(orig_path):
-                shutil.copy2(cur_path, orig_path)
-            res = replace_image_labels_safe(
-                orig_path,
-                cur_path,
-                changed_labels,
-                target_lang=lang_code,
-                min_confidence=min_confidence,
-                min_ready_ratio=min_ready_ratio,
-            )
-            if res.get("applied"):
-                stats["applied"] += 1
-                cache[cache_key] = {
-                    "status": "applied",
-                    "replaced": res.get("replaced", 0),
-                    "ratio": res.get("ratio", 1.0),
-                    "engine": engine_used,
-                }
-            else:
-                stats["kept_original"] += 1
-                cache[cache_key] = {"status": "kept_original", "reason": res.get("reason", ""), "engine": engine_used}
+        verify_fn = None
+        if verify:
+            eng_v = next((e for e in v_chain if (e.get("model_id") or "") == model), None)
+            if eng_v is not None:
+                def verify_fn(im, rect, translation, _e=eng_v):  # noqa: E306
+                    sim, cov = _similar(_read_crop(im, rect, _e, call_vision), translation)
+                    return sim >= MIN_RENDER_SIM and cov >= 0.8
+
+        os.makedirs(orig_dir, exist_ok=True)
+        if not os.path.isfile(orig_path):
+            shutil.copy2(cur_path, orig_path)
+        res = replace_image_labels_safe(orig_path, cur_path, word_labels, target_lang=lang, min_confidence=min_confidence,
+                                        min_ready_ratio=min_ready_ratio, verify_fn=verify_fn)
+        left = [lb.text for lb in word_labels if lb.status != "replaced"]
+        entry = {"status": "applied" if res.get("applied") else "kept_original", "engine": model,
+                 "replaced": res.get("replaced", 0), "total": len(word_labels),
+                 "labels": [{"text": lb.text, "translation": lb.translation, "status": lb.status} for lb in word_labels]}
+        cache[key] = entry
+        dirty = True
+        if res.get("applied"):
+            stats["applied"] += 1
+            stats["labels"] += res.get("replaced", 0)
+            if left:
+                stats["mixed"] += 1
+            print(f"   🖼️ {fname}: wpisano {res.get('replaced', 0)}/{len(word_labels)}"
+                  + (f" (w oryginale: {', '.join(left[:4])})" if left else ""), flush=True)
         else:
             stats["kept_original"] += 1
-            cache[cache_key] = {
-                "status": "kept_original",
-                "reason": gate.get("reason", ""),
-                "ratio": gate.get("ratio", 0.0),
-                "total": gate.get("total", 0),
-                "engine": engine_used,
-            }
-        dirty = True
-
-        if dirty and progress_file and save_progress_fn and isinstance(progress, dict) and (stats["checked"] % 5 == 0):
+        if progress_file and save_progress_fn and isinstance(progress, dict) and stats["checked"] % 5 == 0:
             try:
                 save_progress_fn(progress_file, progress)
                 dirty = False
@@ -549,11 +1036,31 @@ def translate_book_images_safe(
             save_progress_fn(progress_file, progress)
         except Exception:
             pass
-
-    print(
-        f"   ✓ Ilustracje (Vision beta): przetłumaczono {stats['applied']} szt. | "
-        f"pozostawiono oryginał: {stats['kept_original']} szt. "
-        f"(bez napisów: {stats['no_text']}, z cache: {stats['cached']})",
-        flush=True,
-    )
+    print(f"   ✓ Ilustracje: przetłumaczono {stats['applied']} szt. ({stats['labels']} napisów; mieszane: {stats['mixed']}) | "
+          f"w oryginale: {stats['kept_original']} (bez napisów: {stats['no_text']}, z cache: {stats['cached']}) | "
+          f"błędy odczytu: {stats['errors']} (nie zapisane w cache)", flush=True)
     return stats
+
+
+# backward-compatible name used by older callers/tests
+def detect_and_translate_image_labels(img_path: str, target_lang_name: str, vision_chain: Sequence[dict],
+                                      call_vision: Callable | None = None) -> tuple[list[LabelBox], str]:
+    """v1 API: detection (+ verification) and translation of one image. → (labels, model or status)."""
+    from PIL import Image
+
+    if not img_path or not os.path.isfile(img_path) or not vision_chain:
+        return [], ""
+    with Image.open(img_path) as im_in:
+        img = im_in.convert("RGB")
+    if img.width < MIN_IMAGE_WIDTH or img.height < MIN_IMAGE_HEIGHT or img.width * img.height < MIN_IMAGE_AREA:
+        return [], "skip_small"
+    labels, model, status = detect_image_labels(img, vision_chain, call_vision=call_vision, verify=False)
+    if status.startswith("error"):
+        return [], "vision_error:" + status[6:]
+    todo = [lb for lb in labels if not lb.translation]
+    if todo:
+        trs, _ = translate_label_texts([lb.text for lb in todo], "", target_lang_name, vision_chain, None,
+                                       call_text=call_vision)
+        for lb, tr in zip(todo, trs):
+            lb.translation = tr
+    return labels, model
