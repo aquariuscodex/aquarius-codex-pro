@@ -357,6 +357,19 @@ def _render_toc_nav_html(toc_meta: list[tuple[int, str, str]], toc_heading: str)
 
 
 
+_FALLBACK_TOC_JUNK_HEADING_RE = re.compile(
+    r"^(?:odpowied[źz]|rozwi[ąa]zanie|przyk[łl]adowe\s+rozwi[ąa]zanie|wskaz[óo]wka|podpowied[źz]|"
+    r"sprawd[źz]\s+sw[óo]j\s+post[ęe]p|answer|solution|sample\s+solution|hint|check\s+your\s+learning|"
+    r"respuesta|soluci[óo]n|r[ée]ponse|l[öo]sung|antwort|ответ|решение)\s*(?:\d+[a-z]?)?\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+_FALLBACK_PART_HEADING_RE = re.compile(
+    r"^(?:cz[ęe][śs][ćc]|ksi[ęe]ga|tom|akt|part|book|volume|section|teil|partie|parte|часть|книга)\s+"
+    r"(?:[IVXLCDM]+|\d{1,3}|[a-ząćęłńóśźż]+)\b",
+    flags=re.IGNORECASE,
+)
+
+
 def build_fallback_toc_from_html(
     body_parts: list[str],
     toc_heading: str,
@@ -424,12 +437,15 @@ def build_fallback_toc_from_html(
                 continue
             if _TOC_HEADER_RE.fullmatch(text.strip(" .:;-–—")):
                 continue
+            if _FALLBACK_TOC_JUNK_HEADING_RE.match(text.strip()):
+                continue
             if re.search(r"(?:str|pag|p|s)\.\s*\d{1,4}\s*$", text, flags=re.IGNORECASE):
                 continue
             counter += 1
             anchor_id = f"auto-toc-{counter}"
             tag["id"] = anchor_id
-            lvl = 1 if (tag.name == "h1" or not _has_h1) else 2
+            is_part = bool(_FALLBACK_PART_HEADING_RE.match(text))
+            lvl = 1 if (is_part or tag.name == "h1" or not _has_h1) else 2
             display_txt = text
             if number_toc and own_mode:
                 own = _own_chapter_num(text)

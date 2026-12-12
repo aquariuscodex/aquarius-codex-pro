@@ -718,3 +718,121 @@ def fix_literal_newlines(chunk_sections: list[str]) -> tuple[list[str], int]:
             changed = True
         out.append(str(soup) if changed else sec)
     return out, fixed
+
+
+_CJK_TABLE_UNIT_MAP = (
+    ("千米", "km"),
+    ("厘米", "cm"),
+    ("毫米", "mm"),
+    ("微米", "μm"),
+    ("纳米", "nm"),
+    ("千克", "kg"),
+    ("毫克", "mg"),
+    ("毫升", "mL"),
+    ("米", "m"),
+    ("克", "g"),
+    ("升", "L"),
+    ("秒", "s"),
+    ("焦耳", "J"),
+    ("瓦特", "W"),
+    ("伏特", "V"),
+    ("安培", "A"),
+    ("欧姆", "Ω"),
+    ("牛顿", "N"),
+    ("帕斯卡", "Pa"),
+    ("℃", "°C"),
+    ("℉", "°F"),
+)
+_STRAY_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
+
+
+def sanitize_tables_html(html_str: str, target_lang: str = "pl") -> tuple[str, int]:
+    """Czyści tabele HTML: blokuje zabłąkane znaki CJK (np. 米→m) w językach nie-CJK, naprawia colspan/rowspan i puste wiersze."""
+    if not html_str or "<table" not in html_str.lower():
+        return html_str, 0
+
+    soup = BeautifulSoup(html_str, "html.parser")
+    is_cjk_target = str(target_lang or "").strip().lower()[:2] in ("zh", "ja", "ko")
+    fixes = 0
+
+    for tbl in soup.find_all("table"):
+        rows = tbl.find_all("tr")
+        if not rows:
+            continue
+
+        live_rows = []
+        for tr in list(rows):
+            cells = tr.find_all(["td", "th"], recursive=False)
+            if not cells:
+                tr.decompose()
+                fixes += 1
+                continue
+            has_content = any(
+                c.get_text(" ", strip=True) or c.find(["img", "svg", "math"])
+                for c in cells
+            )
+            if not has_content:
+                tr.decompose()
+                fixes += 1
+                continue
+            live_rows.append((tr, cells))
+
+        if not live_rows:
+            continue
+
+        unspanned_widths = [len(cells) for _, cells in live_rows if len(cells) > 1]
+        if unspanned_widths:
+            max_cols = max(unspanned_widths)
+        else:
+            max_cols = max(len(cells) for _, cells in live_rows)
+        max_rows = len(live_rows)
+        for r_idx, (_, cells) in enumerate(live_rows):
+            for c in cells:
+                if c.has_attr("colspan"):
+                    raw_cs = str(c["colspan"]).strip()
+                    try:
+                        cs = int(raw_cs)
+                    except ValueError:
+                        cs = 1
+                    clamped = max(1, min(cs, max_cols))
+                    if clamped != cs or not raw_cs.isdigit():
+                        fixes += 1
+                        if clamped == 1:
+                            del c["colspan"]
+                        else:
+                            c["colspan"] = str(clamped)
+                if c.has_attr("rowspan"):
+                    raw_rs = str(c["rowspan"]).strip()
+                    try:
+                        rs = int(raw_rs)
+                    except ValueError:
+                        rs = 1
+                    clamped_r = max(1, min(rs, max_rows - r_idx))
+                    if clamped_r != rs or not raw_rs.isdigit():
+                        fixes += 1
+                        if clamped_r == 1:
+                            del c["rowspan"]
+                        else:
+                            c["rowspan"] = str(clamped_r)
+
+        if not is_cjk_target:
+            for c in tbl.find_all(["td", "th"]):
+                for node in list(c.find_all(string=True)):
+                    if not isinstance(node, NavigableString) or isinstance(node, Comment):
+                        continue
+                    if any((p.name or "").lower() in ("svg", "math", "code", "pre") for p in node.parents):
+                        continue
+                    txt = str(node)
+                    if not (_STRAY_CJK_RE.search(txt) or "℃" in txt or "℉" in txt):
+                        continue
+                    new_txt = txt
+                    for src_u, dst_u in _CJK_TABLE_UNIT_MAP:
+                        if src_u in new_txt:
+                            new_txt = new_txt.replace(src_u, dst_u)
+                    new_txt = _STRAY_CJK_RE.sub("", new_txt)
+                    new_txt = re.sub(r"[ \t]{2,}", " ", new_txt)
+                    if new_txt != txt:
+                        node.replace_with(new_txt)
+                        fixes += 1
+
+    return (str(soup) if fixes else html_str), fixes

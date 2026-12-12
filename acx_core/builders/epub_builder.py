@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import io
 import mimetypes
 import os
 import re
@@ -10,6 +11,56 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 from bs4 import BeautifulSoup
+
+
+def _optimize_epub_image(
+    abs_img: str,
+    max_dim: int = 1600,
+    jpeg_quality: int = 84,
+    min_bytes: int = 80 * 1024,
+) -> tuple[bytes, str, str]:
+    """Kompresuje duże grafiki do pakietu EPUB 3 (przeskalowanie + JPEG/PNG optimize), zachowując ostrość i kanał alfa."""
+    with open(abs_img, "rb") as fh:
+        raw = fh.read()
+    ext = os.path.splitext(abs_img)[1].lower()
+    mtype, _ = mimetypes.guess_type(abs_img)
+    mtype = mtype or ("image/jpeg" if ext in (".jpg", ".jpeg") else "image/png")
+
+    if len(raw) < min_bytes or ext in (".svg", ".gif", ".webp"):
+        return raw, ext or ".png", mtype
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as im:
+            im.load()
+            w, h = im.size
+            resized = False
+            if max(w, h) > max_dim:
+                im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                resized = True
+
+            has_alpha = False
+            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                alpha = im.convert("RGBA").getchannel("A")
+                lo, _ = alpha.getextrema()
+                has_alpha = lo < 250
+
+            buf = io.BytesIO()
+            if not has_alpha:
+                rgb = im.convert("RGB")
+                rgb.save(buf, format="JPEG", quality=jpeg_quality, optimize=True, progressive=True)
+                cand = buf.getvalue()
+                if len(cand) < int(len(raw) * 0.85) or (resized and len(cand) < len(raw)):
+                    return cand, ".jpg", "image/jpeg"
+            else:
+                im.save(buf, format="PNG", optimize=True)
+                cand = buf.getvalue()
+                if len(cand) < int(len(raw) * 0.90) or (resized and len(cand) < len(raw)):
+                    return cand, ".png", "image/png"
+    except Exception:
+        pass
+    return raw, ext or ".png", mtype
 
 from acx_core.builders.html_builder import (
     BOOK_FONT_SIZE_PT,
@@ -190,8 +241,8 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
 
         combined_sections = "\n".join(chunk_sections)
         soup = BeautifulSoup(combined_sections, "html.parser")
-        embedded_images: list[tuple[str, str, str]] = []
-        seen_img_names = set()
+        embedded_images: list[tuple[str, bytes, str]] = []
+        seen_img_map: dict[str, str] = {}
 
         for img in soup.find_all("img"):
             src = img.get("src", "")
@@ -199,11 +250,14 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
                 img_name = src.split("/", 1)[1]
                 abs_img = os.path.join(images_dir, img_name)
                 if os.path.exists(abs_img):
-                    img["src"] = f"images/{img_name}"
-                    if img_name not in seen_img_names:
-                        seen_img_names.add(img_name)
-                        mtype, _ = mimetypes.guess_type(abs_img)
-                        embedded_images.append((f"images/{img_name}", abs_img, mtype or "image/png"))
+                    if img_name not in seen_img_map:
+                        opt_bytes, opt_ext, opt_mtype = _optimize_epub_image(abs_img)
+                        stem, orig_ext = os.path.splitext(img_name)
+                        zip_name = f"{stem}{opt_ext}" if (opt_ext and opt_ext != orig_ext.lower()) else img_name
+                        zip_rel = f"images/{zip_name}"
+                        seen_img_map[img_name] = zip_rel
+                        embedded_images.append((zip_rel, opt_bytes, opt_mtype))
+                    img["src"] = seen_img_map[img_name]
 
         # v1.7.6: osobny plik XHTML na każdy rozdział — czytniki zawsze zaczynają rozdział od nowej strony
         try:
@@ -377,8 +431,8 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
                 zf.writestr("OEBPS/cover.xhtml", cover_xhtml, compress_type=zipfile.ZIP_DEFLATED)
                 zf.write(cover_png, "OEBPS/images/cover.png", compress_type=zipfile.ZIP_DEFLATED)
 
-            for zip_rel, abs_img, _ in embedded_images:
-                zf.write(abs_img, f"OEBPS/{zip_rel}", compress_type=zipfile.ZIP_DEFLATED)
+            for zip_rel, img_bytes, _ in embedded_images:
+                zf.writestr(f"OEBPS/{zip_rel}", img_bytes, compress_type=zipfile.ZIP_DEFLATED)
 
         return os.path.exists(epub_path)
     except Exception as e:

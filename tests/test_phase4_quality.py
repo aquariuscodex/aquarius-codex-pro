@@ -1,0 +1,147 @@
+"""Regression tests for Phase 4b quality improvements: fallback TOC, table sanitization, EPUB image compression, y-anchoring."""
+
+from __future__ import annotations
+
+import zipfile
+from PIL import Image
+
+from acx_core.builders import epub_builder, toc_builder
+from acx_core.extractors import image_layout
+from acx_core.quality import text_cleaner
+
+
+class TestFallbackTocAndPartsOrder:
+    def test_fallback_toc_skips_answer_and_solution_headings(self):
+        parts = [
+            '<section id="chunk-1"><h1>Rozdział 1. Termodynamika</h1><p>Treść.</p>'
+            '<h2>Odpowiedź:</h2><p>42 J</p><h2>Rozwiązanie 1:</h2><p>Krok 1.</p>'
+            '<h2>Answer:</h2><p>42 J</p><h2>1.1. Entalpia</h2><p>Więcej treści.</p></section>'
+        ]
+        _, toc_html, toc_meta = toc_builder.build_fallback_toc_from_html(parts, "Spis treści", number_toc=False)
+        titles = [t for _, t, _ in toc_meta]
+        assert any("Termodynamika" in t for t in titles)
+        assert any("Entalpia" in t for t in titles)
+        assert not any(t.lower().startswith(("odpowiedź", "rozwiązanie", "answer")) for t in titles)
+        assert "Odpowiedź" not in toc_html
+
+    def test_fallback_toc_preserves_parts_and_stories_order(self):
+        parts = [
+            '<section id="chunk-1"><h2>Część I: Studium w szkarłacie</h2><p>Tekst.</p>'
+            '<h2>Rozdział 1. Pan Sherlock Holmes</h2><p>Tekst.</p></section>',
+            '<section id="chunk-2"><h2>Część II: Kraj Świętych</h2><p>Tekst.</p>'
+            '<h2>Rozdział 1. Na wielkiej równinie</h2><p>Tekst.</p></section>',
+        ]
+        _, _, toc_meta = toc_builder.build_fallback_toc_from_html(parts, "Spis treści", number_toc=False)
+        titles = [t for _, t, _ in toc_meta]
+        assert titles == [
+            "Część I: Studium w szkarłacie",
+            "Rozdział 1. Pan Sherlock Holmes",
+            "Część II: Kraj Świętych",
+            "Rozdział 1. Na wielkiej równinie",
+        ]
+        assert toc_meta[0][0] == 1 and toc_meta[2][0] == 1
+
+
+class TestTableSanitization:
+    def test_sanitize_tables_replaces_stray_cjk_units_and_clamps_spans(self):
+        html = (
+            "<table>"
+            '<tr><th colspan="9">Wyniki pomiarów</th></tr>'
+            '<tr><td>Długość</td><td>10 米</td></tr>'
+            '<tr><td>Czas</td><td>5 秒 (测试)</td></tr>'
+            '<tr><td></td><td>   </td></tr>'
+            "</table>"
+        )
+        out, fixes = text_cleaner.sanitize_tables_html(html, target_lang="pl")
+        assert fixes >= 3
+        assert "米" not in out and "秒" not in out and "测试" not in out
+        assert "10 m" in out and "5 s" in out
+        assert 'colspan="2"' in out
+        # Empty row was removed
+        assert out.count("<tr>") == 3
+
+    def test_sanitize_tables_preserves_cjk_when_target_is_chinese(self):
+        html = "<table><tr><td>长度</td><td>10 米</td></tr></table>"
+        out, fixes = text_cleaner.sanitize_tables_html(html, target_lang="zh")
+        assert fixes == 0
+        assert "10 米" in out
+
+
+class TestEpubImageCompression:
+    def test_large_opaque_png_is_compressed_to_jpeg_in_epub(self, tmp_path):
+        import random
+
+        img_path = tmp_path / "strona_3_img_1.png"
+        # Create a photo-like noisy 1200x800 PNG (> 150 KB)
+        rng = random.Random(42)
+        im = Image.frombytes("RGB", (600, 400), rng.randbytes(600 * 400 * 3)).resize((1200, 800))
+        im.save(img_path, format="PNG")
+        orig_size = img_path.stat().st_size
+        assert orig_size > 90 * 1024
+
+        epub_out = tmp_path / "compressed.epub"
+        sections = [
+            '<section id="chunk-1"><h1 id="ch1">Rozdział 1</h1>'
+            '<figure><img src="book/strona_3_img_1.png" alt="Fig"/></figure>'
+            '<p>Akapit testowy.</p></section>'
+        ]
+        ok = epub_builder.export_html_to_epub(
+            epub_path=str(epub_out),
+            book_title="Test EPUB",
+            target_lang="pl",
+            toc_heading="Spis treści",
+            has_cover=False,
+            cover_png="",
+            chunk_sections=sections,
+            images_dir=str(tmp_path),
+            rel_folder_name="book",
+            toc_meta=[(1, "Rozdział 1", "ch1")],
+        )
+        assert ok is True
+        with zipfile.ZipFile(epub_out, "r") as zf:
+            img_entries = [i for i in zf.infolist() if i.filename.startswith("OEBPS/images/")]
+            assert len(img_entries) == 1
+            assert img_entries[0].filename.endswith(".jpg")
+            assert img_entries[0].file_size < orig_size * 0.7
+
+
+class TestFigureYRatioAnchoring:
+    def test_compute_figure_y_ratio_top_and_bottom(self):
+        # PDF bottom-left coordinates (y1 > y2): top of page near 750 -> ratio near 0.05..0.15
+        top_r = image_layout.compute_figure_y_ratio([50, 740, 400, 660], page_height=792.0)
+        bot_r = image_layout.compute_figure_y_ratio([50, 140, 400, 60], page_height=792.0)
+        assert top_r is not None and bot_r is not None
+        assert top_r < 0.25
+        assert bot_r > 0.75
+
+    def test_relocate_html_images_uses_docling_y_coordinate(self, tmp_path):
+        img_name = "strona_1_img_1.png"
+        Image.new("RGB", (200, 150), (120, 140, 160)).save(tmp_path / img_name)
+        html = "".join(f"<p>Akapit numer {i} z treścią książki testowej.</p>" for i in range(1, 11))
+
+        # Top-of-page bbox (PDF bottom-left y near 740/792 -> y_norm ~ 0.1)
+        out_top = image_layout.relocate_html_images(
+            html_str=html,
+            html_file_path=str(tmp_path / "chunk_1.html"),
+            images_dir=str(tmp_path),
+            rel_folder_name="book",
+            chunk_idx=1,
+            chunk_fallback_imgs=[img_name],
+            pages_range_str="1-1",
+            page_range=(1, 1),
+            docling_pics=[{"page": 1, "bbox": [50, 760, 350, 680]}],
+        )
+        # Bottom-of-page bbox (PDF bottom-left y near 80/792 -> y_norm ~ 0.9)
+        out_bot = image_layout.relocate_html_images(
+            html_str=html,
+            html_file_path=str(tmp_path / "chunk_1.html"),
+            images_dir=str(tmp_path),
+            rel_folder_name="book",
+            chunk_idx=1,
+            chunk_fallback_imgs=[img_name],
+            pages_range_str="1-1",
+            page_range=(1, 1),
+            docling_pics=[{"page": 1, "bbox": [50, 120, 350, 40]}],
+        )
+        assert out_top.index("<figure") < out_top.index("Akapit numer 5")
+        assert out_bot.index("<figure") > out_bot.index("Akapit numer 6")

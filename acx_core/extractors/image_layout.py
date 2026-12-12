@@ -142,6 +142,23 @@ def _clean_photo_ocr_noise(soup: BeautifulSoup) -> None:
             tag.decompose()
 
 
+def compute_figure_y_ratio(bbox: list[float] | None, page_height: float = 792.0) -> float | None:
+    """Znormalizowana pozycja pionowa y (0.0=góra strony .. 1.0=dół strony) z ramki Doclinga/PDF."""
+    if not bbox or len(bbox) < 4 or page_height <= 0:
+        return None
+    try:
+        _, y1, _, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+        cy = (y1 + y2) * 0.5
+        # Układ PDF (BOTTOMLEFT): y1 > y2 lub wartości w pkt od dołu strony → odwracamy do top-down 0..1
+        if y1 > y2:
+            ratio = 1.0 - (cy / page_height)
+        else:
+            ratio = cy / page_height
+        return max(0.05, min(0.95, ratio))
+    except Exception:
+        return None
+
+
 def relocate_html_images(
     html_str,
     html_file_path,
@@ -345,7 +362,17 @@ def relocate_html_images(
         if not inserted and m_page and p_start > 0 and p_end >= p_start and len(body_paras) >= 3:
             img_pg = int(m_page.group(1))
             if p_start <= img_pg <= p_end:
-                ratio = (img_pg - p_start + 0.85) / max(1.0, float(p_end - p_start + 1))
+                # v2.0: jeśli Docling zapisał współrzędną y grafiki na stronie, kotwiczymy dokładnie po jej pozycji y (0..1)
+                y_norm = 0.85
+                if docling_pics:
+                    rel_pg = img_pg - p_start + 1
+                    for dp in docling_pics:
+                        if int(dp.get("page") or 0) in (rel_pg, img_pg):
+                            yr = compute_figure_y_ratio(dp.get("bbox"))
+                            if yr is not None:
+                                y_norm = yr
+                                break
+                ratio = (img_pg - p_start + y_norm) / max(1.0, float(p_end - p_start + 1))
                 t_idx = max(0, min(len(body_paras) - 1, int(round(ratio * (len(body_paras) - 1)))))
                 # Jeśli w pobliżu jest krótki akapit podpisu (np. 'Si-Fu Baker...', 'Mistrz Yang...'), przypnij zdjęcie tuż przed nim
                 for cand_i in range(max(0, t_idx - 2), min(len(body_paras), t_idx + 3)):
