@@ -1,0 +1,136 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 3 /Kids [4 0 R 6 0 R 8 0 R] >>
+endobj
+3 0 obj
+<< /Length 678 >>
+stream
+BT
+/F1 22 Tf
+1 0 0 1 72 740 Tm
+(Aquarius Codex PRO v2.0) Tj
+/F1 16 Tf
+1 0 0 1 72 708 Tm
+(Quick Start Sample Book \(3 Pages\)) Tj
+/F1 11 Tf
+1 0 0 1 72 665 Tm
+(This built-in sample lets you test the full translation pipeline) Tj
+/F1 11 Tf
+1 0 0 1 72 648 Tm
+(in under two minutes: text layout, terminology, formulas, and output) Tj
+/F1 11 Tf
+1 0 0 1 72 631 Tm
+(export to HTML, EPUB 3, and PDF with clickable bookmarks.) Tj
+/F1 14 Tf
+1 0 0 1 72 575 Tm
+(Table of Contents) Tj
+/F1 11 Tf
+1 0 0 1 72 550 Tm
+(Chapter 1. Principles of Thermal Energy .......................... 2) Tj
+/F1 11 Tf
+1 0 0 1 72 532 Tm
+(Chapter 2. Mass-Energy Equivalence and Practice .................. 3) Tj
+ET
+endstream
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>
+endobj
+5 0 obj
+<< /Length 936 >>
+stream
+BT
+/F1 16 Tf
+1 0 0 1 72 760 Tm
+(Chapter 1. Principles of Thermal Energy) Tj
+/F1 11 Tf
+1 0 0 1 72 725 Tm
+(Thermodynamics studies how heat and work transform energy inside) Tj
+/F1 11 Tf
+1 0 0 1 72 708 Tm
+(physical and chemical systems. When water absorbs thermal energy,) Tj
+/F1 11 Tf
+1 0 0 1 72 691 Tm
+(its molecules move faster and temperature rises proportionally.) Tj
+/F1 11 Tf
+1 0 0 1 72 660 Tm
+(Key laboratory measurements use standard SI units:) Tj
+/F1 11 Tf
+1 0 0 1 88 638 Tm
+(1. Sample mass: 250 g \(0.25 kg\) of distilled water.) Tj
+/F1 11 Tf
+1 0 0 1 88 621 Tm
+(2. Initial temperature: 20 C at atmospheric pressure 101 kPa.) Tj
+/F1 11 Tf
+1 0 0 1 88 604 Tm
+(3. Specific heat capacity: 4.184 J/\(g K\) under constant pressure.) Tj
+/F1 11 Tf
+1 0 0 1 72 570 Tm
+(Consistent terminology across chapters prevents confusion between) Tj
+/F1 11 Tf
+1 0 0 1 72 553 Tm
+(enthalpy, entropy, and internal energy in scientific textbooks.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 739 >>
+stream
+BT
+/F1 16 Tf
+1 0 0 1 72 760 Tm
+(Chapter 2. Mass-Energy Equivalence and Practice) Tj
+/F1 11 Tf
+1 0 0 1 72 725 Tm
+(In modern physics, mass and energy are linked by the famous) Tj
+/F1 11 Tf
+1 0 0 1 72 708 Tm
+(relation E = m * c^2, where c is the speed of light in vacuum.) Tj
+/F1 11 Tf
+1 0 0 1 72 675 Tm
+(Practical verification steps for your first translation run:) Tj
+/F1 11 Tf
+1 0 0 1 88 653 Tm
+(1. Click Start Translation to process all three pages.) Tj
+/F1 11 Tf
+1 0 0 1 88 636 Tm
+(2. Inspect the generated HTML, EPUB 3, and PDF files in pdf_out.) Tj
+/F1 11 Tf
+1 0 0 1 88 619 Tm
+(3. Verify that chapter headings match the clickable Table of Contents.) Tj
+/F1 11 Tf
+1 0 0 1 72 580 Tm
+(Thank you for trying Aquarius Codex PRO v2.0!) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000085 00000 n 
+0000000154 00000 n 
+0000000882 00000 n 
+0000001008 00000 n 
+0000001994 00000 n 
+0000002120 00000 n 
+0000002909 00000 n 
+0000003035 00000 n 
+trailer
+<< /Size 10 /Root 9 0 R >>
+startxref
+3084
+%%EOF

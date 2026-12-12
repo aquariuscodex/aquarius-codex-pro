@@ -58,3 +58,20 @@ class TestQuickStartSample:
         assert "btn-quickstart" in html
         assert "loadQuickstartSample" in html
         assert hasattr(HermesAPI, "load_quickstart_sample")
+
+
+class TestWindowsInstallerManifest:
+    def test_inno_setup_script_bundles_v2_packages_and_version(self):
+        from acx_core.version import APP_VERSION
+
+        iss = (ROOT / "installer" / "AquariusCodexPro.iss").read_text(encoding="utf-8")
+        assert f'#define AppVersion "{APP_VERSION}"' in iss
+        for required_entry in (
+            'Source: "acx_core\\*"',
+            'Source: "acx_analyzer\\*"',
+            'Source: "acx_gui\\*"',
+            'Source: "samples\\quickstart_sample_3p.pdf"',
+            "recursesubdirs",
+            "WebView2Installed",
+        ):
+            assert required_entry in iss, f"Missing installer entry: {required_entry}"

@@ -6,6 +6,7 @@ gui_config.json
 # Wyniki, kopie, logi
 backup/
 BAK/
+_cache/
 _patch_backups/
 Claude outputs/
 pdf_out/
@@ -14,6 +15,7 @@ Raports/
 bug_reports/
 *.bak
 *.pdf
+!samples/quickstart_sample_3p.pdf
 *.epub
 *.sqlite
 *.sqlite3
