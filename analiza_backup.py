@@ -16,6 +16,55 @@ from pypdf import PdfReader
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
+_ACX_ROOT = os.path.dirname(os.path.abspath(__file__))
+if _ACX_ROOT not in sys.path:
+    sys.path.insert(0, _ACX_ROOT)
+
+from acx_core.shared.latex import (  # noqa: E402
+    _BR,
+    _FORMULA_START_RE,
+    _LTX_BARE_RE,
+    _LTX_BARE_SYM_RE,
+    _LTX_DROP,
+    _LTX_FUNCS,
+    _LTX_SKIP_TAGS_RE,
+    _LTX_SPAN_RE,
+    _LTX_SYMBOLS,
+    _SUB,
+    _SUP,
+    _is_formula_para,
+    _ltx_script,
+    _ltx_wrap,
+    _reader_text,
+    latex_to_readable_html,
+    latex_to_unicode,
+)
+from acx_core.shared.html_utils import (  # noqa: E402
+    _ZW_CHARS_RE,
+    _vis_text,
+    extract_visible_body_soup,
+    extract_visible_body_text,
+    normalize_text,
+    strip_leading_num,
+)
+from acx_core.shared.lang_detect import (  # noqa: E402
+    _CONT_END_EXT_RE,
+    _LANG_TO_SCRIPT_CODE,
+    _LETTER_ANY_RE,
+    _SCRIPT_CHAR_RES,
+    _SENT_END_EXT_RE,
+    detect_dominant_script,
+    detect_target_lang_from_folder,
+    detect_text_script_share,
+    get_length_thresholds,
+    get_script_profile,
+)
+from acx_core.shared.glossary import (  # noqa: E402
+    _parse_json_glossary_file as _parse_glossary_json_file,
+    load_book_glossary_entries,
+)
+from acx_core.shared.sqlite_store import audit_sqlite_versions  # noqa: E402
+
 LANG_STOPWORDS = {
     "pl": {
         "nie", "się", "jest", "że", "jak", "ale", "tylko", "przez", "jego",
@@ -199,195 +248,9 @@ def _add_snippet(
     })
 
 
-def extract_visible_body_soup(raw_html: str) -> BeautifulSoup:
-    """Zwraca drzewo wyłącznie widocznej treści <body> bez <head>, <style>, <script>, <noscript>, <title>, paska czytnika."""
-    soup = BeautifulSoup(raw_html or "", "html.parser")
-    for bad in soup.find_all(["head", "style", "script", "noscript", "title", "meta", "link"]):
-        bad.decompose()
-    for bar in soup.find_all("div", class_="acx-reader-bar"):
-        bar.decompose()
-    if soup.body is not None:
-        return BeautifulSoup(soup.body.decode_contents(), "html.parser")
-    return soup
-
-
-# v1.7.9zn (kopia z tłumacza): LaTeX → tekst czytelnika — Analizator ocenia to, co zobaczy czytelnik (PDF/EPUB nie renderują LaTeX-a; czytelnik widział „$\frac{1}{60}$”)
-_LTX_SYMBOLS = {
-    "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥",
-    "neq": "≠", "ne": "≠", "approx": "≈", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←",
-    "Rightarrow": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "iff": "⇔", "implies": "⇒", "int": "∫", "iint": "∬",
-    "oint": "∮", "sum": "Σ", "prod": "Π", "partial": "∂", "nabla": "∇", "Delta": "Δ", "delta": "δ", "alpha": "α",
-    "beta": "β", "gamma": "γ", "Gamma": "Γ", "theta": "θ", "Theta": "Θ", "pi": "π", "Pi": "Π", "epsilon": "ε",
-    "varepsilon": "ε", "mu": "μ", "sigma": "σ", "Sigma": "Σ", "omega": "ω", "Omega": "Ω", "phi": "φ", "varphi": "φ",
-    "Phi": "Φ", "lambda": "λ", "Lambda": "Λ", "rho": "ρ", "tau": "τ", "eta": "η", "zeta": "ζ", "xi": "ξ", "kappa": "κ",
-    "nu": "ν", "chi": "χ", "psi": "ψ", "Psi": "Ψ", "ldots": "…", "dots": "…", "cdots": "⋯", "vdots": "⋮",
-    "propto": "∝", "equiv": "≡", "sim": "∼", "simeq": "≃", "angle": "∠", "circ": "°", "degree": "°", "prime": "′",
-    "in": "∈", "notin": "∉", "subset": "⊂", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "neg": "¬",
-    "parallel": "∥", "perp": "⊥", "therefore": "∴", "because": "∵", "cdotp": "·", "ast": "∗", "star": "⋆",
-    "langle": "⟨", "rangle": "⟩", "lbrace": "{", "rbrace": "}", "{": "{", "}": "}", "%": "%", "$": "$", "&": "&",
-    "_": "_", "#": "#", "quad": " ", "qquad": "  ", ",": " ", ";": " ", ":": " ", "!": "", " ": " ",
-}
-_LTX_FUNCS = ("sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim", "exp", "max", "min", "sinh", "cosh",
-              "tanh", "arcsin", "arccos", "arctan", "det", "deg", "sup", "inf", "lg")
-_LTX_DROP = ("left", "right", "displaystyle", "textstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl",
-             "Bigr", "limits", "nolimits", "mathrm", "mathbf", "mathit", "mathsf", "mathcal", "boldsymbol", "rm", "bf", "it")
-_SUP = dict(zip("0123456789+-−=()nixyabcdeklmoprstuvw", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱˣʸᵃᵇᶜᵈᵉᵏˡᵐᵒᵖʳˢᵗᵘᵛʷ"))
-_SUB = dict(zip("0123456789+-−=()aeioxhklmnpstj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₕₖₗₘₙₚₛₜⱼ"))
-_BR = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
-
-
-def _ltx_wrap(s: str) -> str:
-    s = s.strip()
-    if len(s) <= 1 or re.fullmatch(r"[\w.,′!]+|\([^()]*\)|√\S+|[\w.]+[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿˣʸ]+", s):
-        return s
-    return "(" + s + ")"
-
-
-def _ltx_script(s: str, table: dict, mark: str) -> str:
-    s = s.strip()
-    if s and all(ch in table for ch in s):
-        return "".join(table[ch] for ch in s)
-    return mark + (s if len(s) == 1 else "(" + s + ")")
-
-
-def latex_to_unicode(expr: str) -> str:
-    s = expr
-    s = re.sub(r"\\(?:text|textrm|textit|textbf|operatorname|mbox|mathrm|mathbf|mathit)\s*" + _BR, r"\1", s)
-    for _ in range(6):
-        prev = s
-        s = re.sub(r"\\[dt]?frac\s*" + _BR + r"\s*" + _BR,
-                   lambda m: _ltx_wrap(latex_to_unicode(m.group(1))) + "/" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
-        s = re.sub(r"\\sqrt\s*\[([^\]]+)\]\s*" + _BR,
-                   lambda m: _ltx_script(m.group(1), _SUP, "") + "√" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
-        s = re.sub(r"\\sqrt\s*" + _BR, lambda m: "√" + _ltx_wrap(latex_to_unicode(m.group(1))), s)
-        s = re.sub(r"\\sqrt\s*(\w)", r"√\1", s)
-        if s == prev:
-            break
-    s = re.sub(r"\^\s*\{?\s*\\(?:circ|degree)\s*\}?", "°", s)
-    s = re.sub(r"\^\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUP, "^"), s)
-    s = re.sub(r"_\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUB, "_"), s)
-    s = re.sub(r"\^\s*([\w+\-−])", lambda m: _ltx_script(m.group(1), _SUP, "^"), s)
-    s = re.sub(r"_\s*([\w])", lambda m: _ltx_script(m.group(1), _SUB, "_"), s)
-
-    def _cmd(m):
-        name = m.group(1)
-        if name in _LTX_SYMBOLS:
-            return _LTX_SYMBOLS[name]
-        if name in _LTX_FUNCS:
-            return name + " "
-        if name in _LTX_DROP:
-            return ""
-        return name
-    s = re.sub(r"\\([A-Za-z]+|[{}%$&_#,;:! ])", _cmd, s)
-    s = s.replace("{", "").replace("}", "")
-    s = re.sub(r"\b(" + "|".join(_LTX_FUNCS) + r") +([⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿ]+)", r"\1\2", s)
-    s = re.sub(r"[ \t]{2,}", " ", s)
-    s = re.sub(r"\s+([,.;)])", r"\1", s)
-    return s.strip()
-
-
-_LTX_SPAN_RE = re.compile(r"(?<![\\$])(\${1,2})(?!\s*\d+(?:[.,]\d+)?\s*\$)([^$<>]{1,800}?)(?<!\\)\1(?!\d)", flags=re.DOTALL)
-_LTX_BARE_RE = re.compile(r"\\(?:[dt]?frac|sqrt)\s*(?:\[[^\]]+\]\s*)?" + _BR + r"(?:\s*" + _BR + r")?")
-_LTX_BARE_SYM_RE = re.compile(r"\\(" + "|".join(sorted(
-    [k for k in list(_LTX_SYMBOLS) + list(_LTX_DROP) if re.fullmatch(r"[A-Za-z]{2,}", k)], key=len, reverse=True)) + r")(?![A-Za-z])")
-_LTX_SKIP_TAGS_RE = re.compile(r"(?is)<(svg|math|script|style|code|pre)\b.*?</\1>")
-
-
-def latex_to_readable_html(html_str: str) -> tuple[str, int]:
-    """v1.7.9zm: zamienia surowy LaTeX w tekście („$\\frac{1}{60}$”, „x^{2}”, „\\sqrt{a+b}”) na czytelny zapis Unicode
-    („1/60”, „x²”, „√(a+b)”). Wyrenderowane wzory (SVG/MathML), kod i skrypty zostają bez zmian."""
-    if not html_str or ("\\" not in html_str and "$" not in html_str):
-        return html_str, 0
-    n = 0
-    keep: list[str] = []
-
-    def _stash(m):
-        keep.append(m.group(0))
-        return f"\x00K{len(keep) - 1}\x00"
-    work = _LTX_SKIP_TAGS_RE.sub(_stash, html_str)
-    parts = re.split(r"(<[^>]+>)", work)
-    for i, seg in enumerate(parts):
-        if not seg or seg.startswith("<") or ("\\" not in seg and "$" not in seg):
-            continue
-
-        def _span(m):
-            nonlocal n
-            body = m.group(2)
-            if "\\" not in body and not re.search(r"[\^_{}]", body):
-                if not re.search(r"[=+\-−×·/]|^\s*[A-Za-z]\s*$|^\s*[A-Za-z][\w]{0,3}\s*$|^\s*[A-Za-z]['′]*\([^()$]{0,20}\)\s*$", body):
-                    # krótkie symbole („$2x$”, „$4t$”, „$u, v$”, „$0, 1, 2, 3$”) — ale nie kwoty („$5 a $10”: spacja przy $)
-                    if not (body == body.strip() and len(body) <= 40 and re.fullmatch(r"[\w\s,.;'′()\[\]]+", body)
-                            and all(len(w) <= 4 for w in re.findall(r"[^\W\d_]+", body))
-                            and re.search(r"[A-Za-z]", body)):
-                        return m.group(0)
-            n += 1
-            return latex_to_unicode(body)
-        seg2 = _LTX_SPAN_RE.sub(_span, seg)
-
-        def _bare(m):
-            nonlocal n
-            n += 1
-            return latex_to_unicode(m.group(0))
-        seg2 = _LTX_BARE_RE.sub(_bare, seg2)
-
-        def _bare_sym(m):
-            nonlocal n
-            n += 1
-            k = m.group(1)
-            return _LTX_SYMBOLS.get(k, "")
-        seg2 = _LTX_BARE_SYM_RE.sub(_bare_sym, seg2)
-        seg2 = re.sub(r"(?<=[\w)\]])\^(\d{1,2}|[nxy])(?![\w{])", lambda m: "".join(_SUP[ch] for ch in m.group(1)), seg2)
-        parts[i] = seg2
-    out = "".join(parts)
-    out = re.sub(r"\x00K(\d+)\x00", lambda m: keep[int(m.group(1))], out)
-    return out, n
-
-
-def _reader_text(txt: str) -> str:
-    """Tekst tak, jak zobaczy go czytelnik po złożeniu (LaTeX zamieniony na zapis Unicode)."""
-    if not txt or ("\\" not in txt and "$" not in txt):
-        return txt
-    try:
-        return latex_to_readable_html(txt.replace("<", "‹").replace(">", "›"))[0]
-    except Exception:
-        return txt
-
-
-_FORMULA_START_RE = re.compile(
-    r"^(?:[^\s=]{1,18}\s*=|(?:log|ln|lg|sin|cos|tan|cot|lim|exp|max|min|d[a-zα-ω]?/d|d[²³]|∫|√|[a-zα-ω]\s*[(/=+\-−×·]))",
-)
-
-
-def _is_formula_para(txt: str) -> bool:
-    t = (txt or "").strip()
-    return bool(_FORMULA_START_RE.match(t)) or ("=" in t[:30] and len(re.findall(r"[^\W\d_]{4,}", t[:40])) <= 2)
-
-
-def extract_visible_body_text(soup: BeautifulSoup) -> str:
-    """Wyciąga wyłącznie czysty tekst książki (bez CSS/JS; jeśli wyciekł surowy JSON DocuTranslate, liczy tylko pola 'output')."""
-    plain = soup.get_text(" ", strip=True)
-    if '"output":' in plain:
-        parts: list[str] = []
-        for m in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', plain, flags=re.DOTALL):
-            raw_v = m.group(1)
-            try:
-                parts.append(json.loads(f'"{raw_v}"'))
-            except Exception:
-                parts.append(raw_v.replace("\\n", " ").replace('\\"', '"'))
-        if parts:
-            non_json = re.sub(r"\[\s*\{.*?\}\s*\]", " ", plain, flags=re.DOTALL).strip()
-            combined = (non_json + " " + " ".join(parts)).strip()
-            return re.sub(r"\s+", " ", combined).strip()
-    return re.sub(r"\s+", " ", plain).strip()
-
-
-def normalize_text(text: str) -> str:
-    s = re.sub(r"[^\w\s]", " ", (text or "").lower())
-    return re.sub(r"\s+", " ", s).strip()
-
-
-def strip_leading_num(norm_text: str) -> str:
-    return re.sub(r"^(?:\d+(?:\s+\d+)*|[ivxlcdm]{1,5})\s+", "", (norm_text or "").strip()).strip()
+# Shared HTML/LaTeX helpers (extract_visible_body_soup, latex_to_unicode,
+# latex_to_readable_html, _reader_text, _is_formula_para, extract_visible_body_text,
+# normalize_text, strip_leading_num) imported from acx_core.shared above.
 
 
 _ORDINAL_MAP = {
@@ -509,180 +372,7 @@ def extract_pdf_text(pdf_path: str, running_headers: set[str] | None = None) -> 
         return ""
 
 
-def detect_target_lang_from_folder(folder_name: str) -> str:
-    m = re.search(r"_([A-Za-z]{2})$", (folder_name or "").strip())
-    return m.group(1).lower() if m else "pl"
-
-
-# ============================================================
-# PROFIL SKRYPTU I JĘZYKA DOCELOWEGO (SYNCHRONIZACJA Z AQUARIUS_TRANSLATOR)
-# ============================================================
-_SCRIPT_CHAR_RES = {
-    "cjk_zh": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
-    "cjk_ja": re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
-    "cjk_ko": re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f\u4e00-\u9fff]"),
-    "cjk": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]"),
-    "cyrillic": re.compile(r"[\u0400-\u052f]"),
-    "arabic": re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]"),
-    "hebrew": re.compile(r"[\u0590-\u05ff]"),
-    "greek": re.compile(r"[\u0370-\u03ff\u1f00-\u1fff]"),
-    "thai": re.compile(r"[\u0e00-\u0e7f]"),
-    "devanagari": re.compile(r"[\u0900-\u097f]"),
-    "latin": re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż\u0100-\u024f\u1e00-\u1eff]"),
-}
-_LETTER_ANY_RE = re.compile(r"[^\W\d_]")
-_SENT_END_EXT_RE = re.compile(r'[.!?…"”»。！？．」』》】）״।॥؟۔ฯๆ]\s*$')
-_CONT_END_EXT_RE = re.compile(r'[.!?…:;,"”»\)\]\-–—。！？．、：；」』》】）״।॥؟؛۔ฯๆ]\s*$')
-
-_LANG_TO_SCRIPT_CODE = {
-    "zh": ("zh", "cjk", "cjk_zh", False),
-    "zh-cn": ("zh", "cjk", "cjk_zh", False),
-    "zh-tw": ("zh", "cjk", "cjk_zh", False),
-    "zh-hans": ("zh", "cjk", "cjk_zh", False),
-    "zh-hant": ("zh", "cjk", "cjk_zh", False),
-    "chinese": ("zh", "cjk", "cjk_zh", False),
-    "ja": ("ja", "cjk", "cjk_ja", False),
-    "jp": ("ja", "cjk", "cjk_ja", False),
-    "japanese": ("ja", "cjk", "cjk_ja", False),
-    "ko": ("ko", "cjk", "cjk_ko", False),
-    "kr": ("ko", "cjk", "cjk_ko", False),
-    "korean": ("ko", "cjk", "cjk_ko", False),
-    "ru": ("ru", "cyrillic", "cyrillic", False),
-    "russian": ("ru", "cyrillic", "cyrillic", False),
-    "uk": ("uk", "cyrillic", "cyrillic", False),
-    "ukrainian": ("uk", "cyrillic", "cyrillic", False),
-    "bg": ("bg", "cyrillic", "cyrillic", False),
-    "sr": ("sr", "cyrillic", "cyrillic", False),
-    "mk": ("mk", "cyrillic", "cyrillic", False),
-    "be": ("be", "cyrillic", "cyrillic", False),
-    "kk": ("kk", "cyrillic", "cyrillic", False),
-    "mn": ("mn", "cyrillic", "cyrillic", False),
-    "ar": ("ar", "arabic", "arabic", True),
-    "arabic": ("ar", "arabic", "arabic", True),
-    "fa": ("fa", "arabic", "arabic", True),
-    "ur": ("ur", "arabic", "arabic", True),
-    "he": ("he", "hebrew", "hebrew", True),
-    "iw": ("he", "hebrew", "hebrew", True),
-    "hebrew": ("he", "hebrew", "hebrew", True),
-    "el": ("el", "greek", "greek", False),
-    "greek": ("el", "greek", "greek", False),
-    "th": ("th", "thai", "thai", False),
-    "thai": ("th", "thai", "thai", False),
-    "hi": ("hi", "devanagari", "devanagari", False),
-    "hindi": ("hi", "devanagari", "devanagari", False),
-}
-
-
-def get_script_profile(target_lang: str) -> dict:
-    raw = (target_lang or "").strip().lower().replace("_", "-")
-    hit = _LANG_TO_SCRIPT_CODE.get(raw)
-    if hit is None:
-        for key, val in _LANG_TO_SCRIPT_CODE.items():
-            if len(key) >= 4 and key in raw:
-                hit = val
-                break
-    if hit is None and "-" in raw:
-        hit = _LANG_TO_SCRIPT_CODE.get(raw.split("-", 1)[0])
-    if hit is None:
-        code = "pl" if (raw == "pl" or "polish" in raw) else (raw.split("-", 1)[0] if raw else "latin")
-        return {
-            "code": code,
-            "script": "latin",
-            "char_re": _SCRIPT_CHAR_RES["latin"],
-            "is_cjk": False,
-            "is_non_latin": False,
-            "is_rtl": False,
-        }
-    code, script, re_key, is_rtl = hit
-    return {
-        "code": code,
-        "script": script,
-        "char_re": _SCRIPT_CHAR_RES[re_key],
-        "is_cjk": script == "cjk",
-        "is_non_latin": script != "latin",
-        "is_rtl": is_rtl,
-    }
-
-
-def detect_text_script_share(text: str, target_lang: str) -> float:
-    if not text:
-        return 0.0
-    total_letters = len(_LETTER_ANY_RE.findall(text))
-    if total_letters == 0:
-        return 0.0
-    prof = get_script_profile(target_lang)
-    return len(prof["char_re"].findall(text)) / total_letters
-
-
-def detect_dominant_script(text: str) -> str:
-    if not text:
-        return "latin"
-    sample = text[:6000]
-    total_letters = len(_LETTER_ANY_RE.findall(sample))
-    if total_letters < 10:
-        return "latin"
-    for name in ("cjk", "cyrillic", "arabic", "hebrew", "greek", "thai", "devanagari"):
-        if len(_SCRIPT_CHAR_RES[name].findall(sample)) / total_letters >= 0.30:
-            return name
-    return "latin"
-
-
-def get_length_thresholds(src_text: str, target_lang: str, src_len: int) -> dict:
-    src_script = detect_dominant_script(src_text)
-    tgt_prof = get_script_profile(target_lang)
-    if tgt_prof["is_cjk"] and src_script != "cjk":
-        return {
-            "crit_min": 0.14 if src_len < 600 else 0.16,
-            "warn_min": 0.20 if src_len < 600 else 0.22,
-            "low_vol": 0.24,
-            "full_vol": 0.25,
-            "warn_max": 1.40,
-            "crit_max": 3.0,
-        }
-    if src_script == "cjk" and not tgt_prof["is_cjk"]:
-        return {
-            "crit_min": 0.55 if src_len < 600 else 0.72,
-            "warn_min": 0.68 if src_len < 600 else 0.80,
-            "low_vol": 0.88,
-            "full_vol": 0.90,
-            "warn_max": 5.50,
-            "crit_max": 7.5,
-        }
-    if src_script == "cjk" and tgt_prof["is_cjk"]:
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.55,
-            "warn_min": 0.58 if src_len < 600 else 0.65,
-            "low_vol": 0.72,
-            "full_vol": 0.75,
-            "warn_max": 1.65,
-            "crit_max": 3.2,
-        }
-    if tgt_prof["is_rtl"] and src_script != "cjk":
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.52,
-            "warn_min": 0.56 if src_len < 600 else 0.62,
-            "low_vol": 0.68,
-            "full_vol": 0.72,
-            "warn_max": 1.40,
-            "crit_max": 3.0,
-        }
-    if tgt_prof["script"] == "thai" and src_script != "cjk":
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.52,
-            "warn_min": 0.56 if src_len < 600 else 0.62,
-            "low_vol": 0.68,
-            "full_vol": 0.72,
-            "warn_max": 1.50,
-            "crit_max": 3.2,
-        }
-    return {
-        "crit_min": 0.55 if src_len < 600 else 0.72,
-        "warn_min": 0.68 if src_len < 600 else 0.80,
-        "low_vol": 0.88,
-        "full_vol": 0.90,
-        "warn_max": 1.40,
-        "crit_max": 3.0,
-    }
+# Shared script/language detection helpers imported from acx_core.shared.lang_detect above.
 
 
 # ============================================================
@@ -1138,12 +828,7 @@ def _continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
     return False
 
 
-_ZW_CHARS_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
-
-
-def _vis_text(tag) -> str:
-    """Tekst widoczny dla czytelnika (bez znaków zerowej szerokości)."""
-    return _reader_text(_ZW_CHARS_RE.sub("", tag.get_text(" ", strip=True)).strip())
+# _ZW_CHARS_RE and _vis_text imported from acx_core.shared.html_utils above.
 
 
 def check_sentence_continuity(
@@ -1281,114 +966,9 @@ def detect_photo_ocr_noise(
 
 # ============================================================
 # MODUŁ 3: GLOSARIUSZ 4-KOLUMNOWY + BAZA WERSJI SQLITE
+# (_parse_glossary_json_file, load_book_glossary_entries, audit_sqlite_versions
+#  imported from acx_core.shared.glossary / acx_core.shared.sqlite_store above.)
 # ============================================================
-def _parse_glossary_json_file(path: str) -> list[dict]:
-    if not path or not os.path.isfile(path):
-        return []
-    out: list[dict] = []
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            raw = json.load(f)
-    except Exception:
-        return []
-    if isinstance(raw, dict):
-        if isinstance(raw.get("entries"), list):
-            items = raw["entries"]
-        else:
-            for k, v in raw.items():
-                if str(k).startswith("_") or str(k).lower() in ("version", "updated_at", "profile"):
-                    continue
-                orig = str(k).strip()
-                if isinstance(v, dict):
-                    tr = str(v.get("translation") or "").strip()
-                    he = str(v.get("human_edit") or "").strip()
-                    ae = str(v.get("ai_edit") or "").strip()
-                else:
-                    tr, he, ae = str(v or "").strip(), "", ""
-                if len(orig) >= 2 and (tr or he or ae):
-                    out.append({"original": orig, "translation": tr or ae or he, "human_edit": he, "ai_edit": ae})
-            return out
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        return []
-
-    for it in items:
-        if not isinstance(it, dict):
-            continue
-        orig = str(it.get("original") or "").strip()
-        tr = str(it.get("translation") or "").strip()
-        he = str(it.get("human_edit") or "").strip()
-        ae = str(it.get("ai_edit") or "").strip()
-        if (len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae)):
-            out.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae})
-    return out
-
-
-def load_book_glossary_entries(book_dir: str) -> tuple[list[dict], list[str]]:
-    """Wczytuje 4-kolumnowy glosariusz z folderu książki (*_glossary.json, *_editor.json, *_glossary.txt)."""
-    if not os.path.isdir(book_dir):
-        return [], []
-    sources: list[tuple[float, str, list[dict]]] = []
-    for fn in os.listdir(book_dir):
-        full_p = os.path.join(book_dir, fn)
-        if not os.path.isfile(full_p):
-            continue
-        low = fn.lower()
-        if low.endswith(("_glossary.json", "_editor.json")):
-            sources.append((os.path.getmtime(full_p), fn, _parse_glossary_json_file(full_p)))
-        elif low.endswith("_glossary.txt"):
-            txt_rows: list[dict] = []
-            try:
-                with open(full_p, "r", encoding="utf-8", errors="replace") as f:
-                    for raw_ln in f:
-                        ln = raw_ln.strip()
-                        if not ln or ln.startswith("#") or "=" not in ln:
-                            continue
-                        ae = ""
-                        if "| AI:" in ln:
-                            ln, ae_p = ln.split("| AI:", 1)
-                            ae = ae_p.strip()
-                            ln = ln.strip()
-                        orig, rest = ln.split("=", 1)
-                        orig, rest = orig.strip(), rest.strip()
-                        if "=>" in rest:
-                            tr, he = rest.split("=>", 1)
-                            tr, he = tr.strip(), he.strip()
-                        else:
-                            tr, he = rest, ""
-                        if (len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae)):
-                            txt_rows.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae})
-            except Exception:
-                pass
-            sources.append((os.path.getmtime(full_p), fn, txt_rows))
-
-    sources.sort(key=lambda x: x[0])
-    merged: list[dict] = []
-    seen: dict[tuple[str, str], int] = {}
-    used_files: list[str] = []
-
-    for _, fn, lst in sources:
-        used_files.append(fn)
-        for it in lst:
-            orig = it["original"].strip()
-            tr = it["translation"].strip()
-            he = it["human_edit"].strip()
-            ae = it["ai_edit"].strip()
-            key = ("o", orig.lower()) if len(orig) >= 2 else ("t", tr.lower())
-            if key in seen:
-                cur = merged[seen[key]]
-                if he:
-                    cur["human_edit"] = he
-                if ae:
-                    cur["ai_edit"] = ae
-                if tr and not cur["translation"]:
-                    cur["translation"] = tr
-            else:
-                seen[key] = len(merged)
-                merged.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae})
-
-    return merged, used_files
 
 
 def _compile_glossary_rules(entries: list[dict]) -> tuple[list[tuple[re.Pattern, str, str, str]], list[tuple[re.Pattern, str, str]]]:
@@ -1609,101 +1189,7 @@ def check_chunk_glossary_compliance(
     return human_hits, untr_hits
 
 
-def audit_sqlite_versions(book_dir: str, glossary_entries: list[dict]) -> dict:
-    """Czyta *_terminology_history.sqlite z folderu książki i sprawdza aktualność paczek oraz użyte modele."""
-    out = {
-        "has_db": False,
-        "db_file": "",
-        "tracked_chunks": 0,
-        "outdated_chunks": [],
-        "models_used": {},
-        "versions_seen": [],
-        "current_glossary_hash": "",
-    }
-    if not os.path.isdir(book_dir):
-        return out
-
-    db_path = ""
-    for fn in os.listdir(book_dir):
-        if fn.lower().endswith("_terminology_history.sqlite") and os.path.isfile(os.path.join(book_dir, fn)):
-            db_path = os.path.join(book_dir, fn)
-            out["db_file"] = fn
-            break
-    if not db_path:
-        return out
-
-    active_dict: dict[str, str] = {}
-    for e in glossary_entries or []:
-        orig = (e.get("original") or "").strip()
-        val = (e.get("human_edit") or e.get("ai_edit") or e.get("translation") or "").strip()
-        if len(orig) >= 2 and val:
-            active_dict[orig] = val
-    g_canon = json.dumps(active_dict, ensure_ascii=False, sort_keys=True)
-    cur_g_hash = hashlib.sha1(g_canon.encode("utf-8")).hexdigest()[:8] if active_dict else ""
-    out["current_glossary_hash"] = cur_g_hash
-
-    try:
-        conn = sqlite3.connect(db_path)
-        try:
-            rows = conn.execute(
-                "SELECT chunk_idx, stage, engine_model, bundle_version, glossary_hash, rules_hash, created_at "
-                "FROM chunk_versions ORDER BY id ASC"
-            ).fetchall()
-        finally:
-            conn.close()
-    except Exception:
-        return out
-
-    out["has_db"] = True
-    latest: dict[int, dict] = {}
-    models_cnt: Counter = Counter()
-    versions_set: set[str] = set()
-
-    for r in rows:
-        c_idx = int(r[0])
-        latest[c_idx] = {
-            "chunk_idx": c_idx,
-            "stage": r[1],
-            "engine_model": r[2] or "",
-            "bundle_version": r[3] or "",
-            "glossary_hash": r[4] or "",
-            "rules_hash": r[5] or "",
-            "created_at": r[6] or "",
-        }
-        if r[2]:
-            models_cnt[f"{r[1]}:{r[2]}"] += 1
-        if r[3]:
-            versions_set.add(r[3])
-
-    out["tracked_chunks"] = len(latest)
-    out["models_used"] = dict(models_cnt.most_common(12))
-    out["versions_seen"] = sorted(versions_set)
-
-    db_hashes = {rec.get("glossary_hash") for rec in latest.values() if rec.get("glossary_hash")}
-    if cur_g_hash and cur_g_hash not in db_hashes and db_hashes:
-        # v1.7.9b: tłumacz liczy skrót z glosariusza książki POŁĄCZONEGO ze wspólnym glosariuszem (glossary/),
-        # a Analizator widzi tylko pliki z folderu książki — skróty się nie zgadzają mimo braku zmian
-        # (świeża książka: „nieaktualnych=39/39”). Odniesieniem jest wtedy najnowsza wersja zapisana w bazie.
-        newest = max(latest.values(), key=lambda rc: (rc.get("created_at") or "", rc.get("chunk_idx", 0)))
-        cur_g_hash = newest.get("glossary_hash") or cur_g_hash
-        out["current_glossary_hash"] = cur_g_hash
-    if cur_g_hash:
-        outdated = [
-            c_idx for c_idx, rec in sorted(latest.items())
-            if rec.get("glossary_hash") and rec["glossary_hash"] != cur_g_hash
-        ]
-        out["outdated_chunks"] = outdated
-    else:
-        # Jeśli nie ma glosariusza w folderze, wykryj niespójność między różnymi hashami w samej bazie
-        g_hashes = [rec["glossary_hash"] for rec in latest.values() if rec.get("glossary_hash")]
-        if len(set(g_hashes)) > 1:
-            newest_hash = g_hashes[-1]
-            out["outdated_chunks"] = [
-                c_idx for c_idx, rec in sorted(latest.items())
-                if rec.get("glossary_hash") != newest_hash
-            ]
-
-    return out
+# audit_sqlite_versions imported from acx_core.shared.sqlite_store above.
 
 
 # ============================================================

@@ -48,6 +48,87 @@ from pypdf.generic import NameObject
 import logging
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
+_ACX_ROOT = os.path.dirname(os.path.abspath(__file__))
+if _ACX_ROOT not in sys.path:
+    sys.path.insert(0, _ACX_ROOT)
+
+from acx_core.config import AuditReport, BookProfile, ChunkArtifact, EngineSpec, Preset, RunConfig  # noqa: E402
+from acx_core.state import (  # noqa: E402
+    _PROGRESS_LOCK,
+    compute_file_fingerprint,
+    find_chunk_html,
+    load_progress,
+    save_progress,
+    validate_source_file_lock,
+)
+from acx_core.shared.latex import (  # noqa: E402
+    _ARRAY_BLOCK_RE,
+    _BR,
+    _JSON_LATEX_ESC_RE,
+    _LATEX_CTRL_FIX,
+    _LATEX_CTRL_RES,
+    _LATEX_EATEN_TAIL_RES,
+    _LATEX_INLINE_NL_NU_RE,
+    _LTX_BARE_RE,
+    _LTX_BARE_SYM_RE,
+    _LTX_DROP,
+    _LTX_FUNCS,
+    _LTX_SKIP_TAGS_RE,
+    _LTX_SPAN_RE,
+    _LTX_SYMBOLS,
+    _MATH_SPAN_RE,
+    _NUM_DOLLAR_RE,
+    _RAW_LATEX_RE,
+    _SUB,
+    _SUP,
+    _escape_latex_in_json_text,
+    _ltx_script,
+    _ltx_wrap,
+    count_raw_latex,
+    display_math_arrays_to_tables,
+    latex_to_readable_html,
+    latex_to_unicode,
+    merge_split_display_math,
+    repair_latex_control_chars,
+    strip_numeric_dollar_math,
+)
+from acx_core.shared.html_utils import (  # noqa: E402
+    _ZW_CHARS_RE as _QG_ZW_RE,
+    extract_visible_body_soup,
+    extract_visible_body_text,
+    strip_zero_width_text as _qg_vis_text,
+)
+from acx_core.shared.lang_detect import (  # noqa: E402
+    _CITATION_SIGNAL_RES,
+    _CONT_END_EXT_RE,
+    _LANG_STOPWORDS,
+    _LANG_TO_SCRIPT_CODE,
+    _LETTER_ANY_RE,
+    _SCRIPT_CHAR_RES,
+    _SENT_END_EXT_RE,
+    _is_bibliography_block,
+    _is_citation_text,
+    detect_dominant_script,
+    detect_text_script_share,
+    get_length_thresholds,
+    get_script_profile,
+)
+from acx_core.shared.glossary import (  # noqa: E402
+    _GLOSSARY_IO_LOCK,
+    _entry_dedupe_key,
+    _merge_entry_lists,
+    _parse_glossary_txt_line,
+    _parse_json_glossary_file,
+    get_glossary_editor_path,
+    get_glossary_json_path,
+    load_glossary_dict,
+    load_glossary_entries,
+    merge_ai_glossary_updates,
+    save_glossary_dict,
+    save_glossary_entries,
+)
+from acx_core.shared.sqlite_store import TerminologyVersionStore  # noqa: E402
+
 _PDF_SLICE_STRIP_KEYS = ("/Annots", "/StructParents", "/B", "/Beads")
 
 
@@ -3098,8 +3179,8 @@ def translate_text_google_free(text: str, target_lang: str) -> str:
 
 # ============================================================
 # SILNIK GLOSARIUSZA 4-KOLUMNOWEGO, HOT-RELOAD, SQLITE I NADZORCA TERMINOLOGICZNY
+# (Core glossary I/O imported from acx_core.shared.glossary above.)
 # ============================================================
-_GLOSSARY_IO_LOCK = threading.Lock()
 _GUARDIAN_OFFLINE = False
 
 DEFAULT_RULES_TEMPLATE = """# AQUARIUS CODEX PRO — REGUŁY TŁUMACZENIA I KOREKTY (rules.txt)
@@ -3137,300 +3218,8 @@ STRICT RULES:
 {RULES}{GLOSSARY}{HUMAN_CORRECTIONS}{SCIENTIFIC_RULES}{DYNAMIC_GLOSSARY}"""
 
 
-def _parse_glossary_txt_line(raw_line: str) -> dict | None:
-    """Parsuje linie 4-kolumnowego glosariusza: 'orig = trans => human_edit | AI: ai_edit'."""
-    ln = (raw_line or "").strip()
-    if not ln or ln.startswith("#") or "=" not in ln:
-        return None
-    ai_edit = ""
-    if "| AI:" in ln:
-        ln, ai_part = ln.split("| AI:", 1)
-        ai_edit = ai_part.strip()
-        ln = ln.strip()
-    orig, rest = ln.split("=", 1)
-    orig = orig.strip()
-    rest = rest.strip()
-    if "=>" in rest:
-        tr, he = rest.split("=>", 1)
-        tr, he = tr.strip(), he.strip()
-    else:
-        tr, he = rest, ""
-    if (len(orig) >= 2 and (tr or he or ai_edit)) or (tr and (he or ai_edit)):
-        return {"original": orig, "translation": tr, "human_edit": he, "ai_edit": ai_edit}
-    return None
-
-
-def _entry_dedupe_key(entry: dict) -> tuple[str, str]:
-    orig = (entry.get("original") or "").strip().lower()
-    tr = (entry.get("translation") or "").strip().lower()
-    return ("o", orig) if len(orig) >= 2 else ("t", tr)
-
-
-def get_glossary_json_path(glossary_path: str) -> str:
-    if not glossary_path:
-        return ""
-    if glossary_path.lower().endswith(".txt"):
-        return glossary_path[:-4] + ".json"
-    if glossary_path.lower().endswith(".json"):
-        return glossary_path
-    return glossary_path + ".json"
-
-
-def get_glossary_editor_path(glossary_path: str) -> str:
-    if not glossary_path:
-        return ""
-    if glossary_path.lower().endswith(".txt"):
-        return glossary_path[:-4] + "_editor.json"
-    if glossary_path.lower().endswith(".json"):
-        return glossary_path[:-5] + "_editor.json"
-    return glossary_path + "_editor.json"
-
-
-def _parse_json_glossary_file(json_path: str) -> list[dict]:
-    """Obsługuje zarówno format 4-kolumnowy {"entries": [...]}, listę obiektów, jak i płaski dict {"Ojas": "ojas"}."""
-    if not json_path or not os.path.isfile(json_path):
-        return []
-    out: list[dict] = []
-    try:
-        with open(json_path, "r", encoding="utf-8", errors="replace") as f:
-            raw = json.load(f)
-    except Exception:
-        return []
-
-    if isinstance(raw, dict):
-        if isinstance(raw.get("entries"), list):
-            items = raw["entries"]
-        else:
-            for k, v in raw.items():
-                if str(k).startswith("_") or str(k).lower() in ("version", "updated_at", "profile"):
-                    continue
-                orig = str(k).strip()
-                if isinstance(v, dict):
-                    tr = str(v.get("translation") or "").strip()
-                    he = str(v.get("human_edit") or "").strip()
-                    ae = str(v.get("ai_edit") or "").strip()
-                    src = str(v.get("source") or "").strip()
-                else:
-                    tr = str(v or "").strip()
-                    he = ""
-                    ae = ""
-                    src = "manual_json"
-                if len(orig) >= 2 and (tr or he or ae):
-                    out.append({"original": orig, "translation": tr or he or ae, "human_edit": he, "ai_edit": ae, "source": src})
-            return out
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        return []
-
-    for it in items:
-        if not isinstance(it, dict):
-            continue
-        orig = str(it.get("original") or "").strip()
-        tr = str(it.get("translation") or "").strip()
-        he = str(it.get("human_edit") or "").strip()
-        ae = str(it.get("ai_edit") or "").strip()
-        src = str(it.get("source") or "").strip()
-        if (len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae)):
-            out.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae, "source": src})
-    return out
-
-
-def _merge_entry_lists(base_entries: list[dict], extra_entries: list[dict], extra_wins: bool = False) -> list[dict]:
-    merged: list[dict] = []
-    seen: dict[tuple[str, str], int] = {}
-
-    def _absorb(lst: list[dict], override: bool):
-        for it in lst:
-            entry = {
-                "original": str(it.get("original") or "").strip(),
-                "translation": str(it.get("translation") or "").strip(),
-                "human_edit": str(it.get("human_edit") or "").strip(),
-                "ai_edit": str(it.get("ai_edit") or "").strip(),
-                "source": str(it.get("source") or "").strip(),
-            }
-            if not ((len(entry["original"]) >= 2 and (entry["translation"] or entry["human_edit"] or entry["ai_edit"])) or (entry["translation"] and (entry["human_edit"] or entry["ai_edit"]))):
-                continue
-            key = _entry_dedupe_key(entry)
-            if key in seen:
-                cur = merged[seen[key]]
-                for fld in ("human_edit", "ai_edit", "translation", "source"):
-                    if entry[fld] and (override or not cur[fld]):
-                        cur[fld] = entry[fld]
-            else:
-                seen[key] = len(merged)
-                merged.append(entry)
-
-    _absorb(base_entries, override=False)
-    _absorb(extra_entries, override=extra_wins)
-    return merged
-
-
-def load_glossary_entries(glossary_path: str) -> list[dict]:
-    """Wczytuje 4-kolumnowy glosariusz (original | translation | human_edit | ai_edit) z *.json, *_editor.json i *.txt."""
-    with _GLOSSARY_IO_LOCK:
-        json_path = get_glossary_json_path(glossary_path)
-        ed_path = get_glossary_editor_path(glossary_path)
-
-        sources: list[tuple[float, list[dict]]] = []
-        if ed_path and os.path.isfile(ed_path):
-            sources.append((os.path.getmtime(ed_path), _parse_json_glossary_file(ed_path)))
-        if json_path and json_path != ed_path and os.path.isfile(json_path):
-            sources.append((os.path.getmtime(json_path), _parse_json_glossary_file(json_path)))
-        if glossary_path and glossary_path.lower().endswith(".txt") and os.path.isfile(glossary_path):
-            txt_entries: list[dict] = []
-            try:
-                with open(glossary_path, "r", encoding="utf-8", errors="replace") as f:
-                    for raw_ln in f:
-                        parsed = _parse_glossary_txt_line(raw_ln)
-                        if parsed:
-                            txt_entries.append(parsed)
-            except Exception:
-                pass
-            sources.append((os.path.getmtime(glossary_path), txt_entries))
-
-        sources.sort(key=lambda x: x[0])
-        merged: list[dict] = []
-        for _, lst in sources:
-            merged = _merge_entry_lists(merged, lst, extra_wins=True)
-        return merged
-
-
-def load_glossary_dict(glossary_path: str) -> dict[str, str]:
-    """Zwraca aktywny słownik pojęć wg hierarchii priorytetów: human_edit > ai_edit > translation."""
-    glossary: dict[str, str] = {}
-    for e in load_glossary_entries(glossary_path):
-        orig = e["original"].strip()
-        active_val = (e.get("human_edit") or e.get("ai_edit") or e.get("translation") or "").strip()
-        if len(orig) >= 2 and active_val:
-            glossary[orig] = active_val
-    return glossary
-
-
-def save_glossary_entries(glossary_path: str, entries: list[dict]):
-    """Zapisuje 4 kolumny atomowo do *_glossary.json, *_editor.json oraz *_glossary.txt."""
-    if not glossary_path:
-        return
-    with _GLOSSARY_IO_LOCK:
-        os.makedirs(os.path.dirname(glossary_path) or ".", exist_ok=True)
-        cleaned: list[dict] = []
-        seen: set[tuple[str, str]] = set()
-        for it in entries or []:
-            if not isinstance(it, dict):
-                continue
-            orig = str(it.get("original") or "").strip()
-            tr = str(it.get("translation") or "").strip()
-            he = str(it.get("human_edit") or "").strip()
-            ae = str(it.get("ai_edit") or "").strip()
-            src = str(it.get("source") or "").strip()
-            if not ((len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae))):
-                continue
-            entry = {
-                "original": orig,
-                "translation": tr or ae or he,
-                "human_edit": he,
-                "ai_edit": ae,
-            }
-            if src:
-                entry["source"] = src
-            key = _entry_dedupe_key(entry)
-            if key in seen:
-                continue
-            seen.add(key)
-            cleaned.append(entry)
-
-        payload_json = {
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "entries": cleaned,
-        }
-
-        for target_j in (get_glossary_json_path(glossary_path), get_glossary_editor_path(glossary_path)):
-            if not target_j:
-                continue
-            tmp_j = target_j + ".tmp"
-            with open(tmp_j, "w", encoding="utf-8") as f:
-                json.dump(payload_json, f, indent=2, ensure_ascii=False)
-            os.replace(tmp_j, target_j)
-
-        if glossary_path.lower().endswith(".txt"):
-            tmp_txt = glossary_path + ".tmp"
-            with open(tmp_txt, "w", encoding="utf-8") as f:
-                for it in cleaned:
-                    ai_part = f" | AI: {it['ai_edit']}" if it.get("ai_edit") else ""
-                    if it["human_edit"]:
-                        f.write(f"{it['original']} = {it['translation']} => {it['human_edit']}{ai_part}\n")
-                    else:
-                        f.write(f"{it['original']} = {it['translation']}{ai_part}\n")
-            os.replace(tmp_txt, glossary_path)
-
-
-def save_glossary_dict(glossary_path: str, glossary: dict[str, str]):
-    """Zapisuje słownik, zachowując istniejące wpisy z kolumny 3 (human_edit) i kolumny 4 (ai_edit)."""
-    existing_entries = load_glossary_entries(glossary_path)
-    by_key = {_entry_dedupe_key(e): e for e in existing_entries}
-    merged: list[dict] = []
-    used: set[tuple[str, str]] = set()
-    for orig, trans in glossary.items():
-        key = ("o", orig.strip().lower())
-        used.add(key)
-        if key in by_key:
-            old = by_key[key]
-            merged.append({
-                "original": orig,
-                "translation": old["translation"] or trans,
-                "human_edit": old.get("human_edit", ""),
-                "ai_edit": old.get("ai_edit", ""),
-                "source": old.get("source", ""),
-            })
-        else:
-            merged.append({"original": orig, "translation": trans, "human_edit": "", "ai_edit": "", "source": "scanner"})
-    for e in existing_entries:
-        if _entry_dedupe_key(e) not in used and (e.get("human_edit") or e.get("ai_edit")):
-            merged.append(e)
-    save_glossary_entries(glossary_path, merged)
-
-
-def merge_ai_glossary_updates(
-    glossary_path: str,
-    updates: dict[str, str],
-    source: str = "ai_teacher",
-) -> list[tuple[str, str]]:
-    """Dopisuje nowe pojęcia do kolumny 4 (ai_edit) w 4-kolumnowym glossary.json, NIGDY nie nadpisując human_edit."""
-    if not glossary_path or not updates:
-        return []
-    entries = load_glossary_entries(glossary_path)
-    by_key = {_entry_dedupe_key(e): e for e in entries}
-    added_or_updated: list[tuple[str, str]] = []
-
-    for raw_k, raw_v in updates.items():
-        orig = str(raw_k or "").strip()
-        val = str(raw_v or "").strip()
-        if len(orig) < 2 or len(orig) > 80 or not val or len(val) > 120:
-            continue
-        key = ("o", orig.lower())
-        if key in by_key:
-            cur = by_key[key]
-            if cur.get("human_edit"):
-                continue
-            if cur.get("ai_edit", "").lower() != val.lower() and cur.get("translation", "").lower() != val.lower():
-                cur["ai_edit"] = val
-                cur["source"] = source
-                added_or_updated.append((orig, val))
-        else:
-            new_e = {
-                "original": orig,
-                "translation": val,
-                "human_edit": "",
-                "ai_edit": val,
-                "source": source,
-            }
-            entries.append(new_e)
-            by_key[key] = new_e
-            added_or_updated.append((orig, val))
-
-    if added_or_updated:
-        save_glossary_entries(glossary_path, entries)
-    return added_or_updated
+# Core glossary functions (_parse_glossary_txt_line, load/save_glossary_*,
+# merge_ai_glossary_updates) imported from acx_core.shared.glossary above.
 
 
 def ensure_glossary_workspace(script_dir: str) -> dict[str, str]:
@@ -3656,141 +3445,7 @@ class TerminologyHotReloader:
             return dict(self._bundle)
 
 
-class TerminologyVersionStore:
-    """Lekka baza SQLite zapisująca dla każdego chunka wersję glosariusza, reguł i promptu (do audytu re-translacji)."""
-    def __init__(self, db_path: str):
-        self.db_path = db_path
-        self._lock = threading.Lock()
-        self._init_db()
-
-    def _init_db(self):
-        if not self.db_path:
-            return
-        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
-        with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS chunk_versions (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        chunk_idx INTEGER NOT NULL,
-                        stage TEXT NOT NULL,
-                        engine_model TEXT,
-                        bundle_version TEXT NOT NULL,
-                        glossary_hash TEXT NOT NULL,
-                        rules_hash TEXT NOT NULL,
-                        prompt_hash TEXT NOT NULL,
-                        glossary_count INTEGER DEFAULT 0,
-                        matched_terms_json TEXT,
-                        rules_snapshot TEXT,
-                        created_at TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_cv_chunk_stage ON chunk_versions(chunk_idx, stage)")
-                conn.commit()
-            finally:
-                conn.close()
-
-    def record(
-        self,
-        chunk_idx: int,
-        stage: str,
-        engine_model: str,
-        bundle: dict,
-        matched_terms: dict[str, str] | None = None,
-    ):
-        if not self.db_path or not bundle:
-            return
-        with self._lock:
-            try:
-                conn = sqlite3.connect(self.db_path)
-                try:
-                    conn.execute(
-                        """
-                        INSERT INTO chunk_versions (
-                            chunk_idx, stage, engine_model, bundle_version,
-                            glossary_hash, rules_hash, prompt_hash, glossary_count,
-                            matched_terms_json, rules_snapshot, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            int(chunk_idx),
-                            str(stage),
-                            str(engine_model or ""),
-                            str(bundle.get("bundle_version") or ""),
-                            str(bundle.get("glossary_hash") or ""),
-                            str(bundle.get("rules_hash") or ""),
-                            str(bundle.get("prompt_hash") or ""),
-                            len(bundle.get("glossary_dict") or {}),
-                            json.dumps(matched_terms or {}, ensure_ascii=False),
-                            (bundle.get("rules_text") or "")[:2000],
-                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        ),
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-            except Exception as e:
-                print(f"  [!] Ostrzeżenie zapisu historii wersji SQLite: {e}")
-
-    def get_latest_by_chunk(self, stage: str = "") -> dict[int, dict]:
-        if not self.db_path or not os.path.isfile(self.db_path):
-            return {}
-        with self._lock:
-            out: dict[int, dict] = {}
-            try:
-                conn = sqlite3.connect(self.db_path)
-                try:
-                    if stage:
-                        rows = conn.execute(
-                            "SELECT chunk_idx, stage, engine_model, bundle_version, glossary_hash, rules_hash, prompt_hash, glossary_count, matched_terms_json, created_at "
-                            "FROM chunk_versions WHERE stage = ? ORDER BY id ASC",
-                            (stage,),
-                        ).fetchall()
-                    else:
-                        rows = conn.execute(
-                            "SELECT chunk_idx, stage, engine_model, bundle_version, glossary_hash, rules_hash, prompt_hash, glossary_count, matched_terms_json, created_at "
-                            "FROM chunk_versions ORDER BY id ASC"
-                        ).fetchall()
-                    for r in rows:
-                        out[int(r[0])] = {
-                            "chunk_idx": int(r[0]),
-                            "stage": r[1],
-                            "engine_model": r[2],
-                            "bundle_version": r[3],
-                            "glossary_hash": r[4],
-                            "rules_hash": r[5],
-                            "prompt_hash": r[6],
-                            "glossary_count": r[7],
-                            "matched_terms": json.loads(r[8]) if r[8] else {},
-                            "created_at": r[9],
-                        }
-                finally:
-                    conn.close()
-            except Exception:
-                return {}
-            return out
-
-    def find_outdated_chunks(self, current_bundle: dict, stage: str = "") -> list[dict]:
-        """Zwraca listę paczek przetworzonych na starszej wersji glosariusza lub rules.txt."""
-        latest = self.get_latest_by_chunk(stage=stage)
-        cur_g = current_bundle.get("glossary_hash", "")
-        cur_r = current_bundle.get("rules_hash", "")
-        outdated: list[dict] = []
-        for c_idx in sorted(latest.keys()):
-            rec = latest[c_idx]
-            reasons = []
-            if cur_g and rec.get("glossary_hash") != cur_g:
-                reasons.append(f"glosariusz ({rec.get('glossary_hash')} → {cur_g})")
-            if cur_r and rec.get("rules_hash") != cur_r:
-                reasons.append(f"rules.txt ({rec.get('rules_hash')} → {cur_r})")
-            if reasons:
-                rec_copy = dict(rec)
-                rec_copy["reasons"] = reasons
-                outdated.append(rec_copy)
-        return outdated
+# TerminologyVersionStore imported from acx_core.shared.sqlite_store above.
 
 
 def format_rules_prompt(rules_text: str) -> str:
@@ -6778,20 +6433,7 @@ def _normalize_dialogue_lists_file(html_path: str) -> bool:
     return False
 
 
-_JSON_LATEX_ESC_RE = re.compile(
-    r'(?<!\\)((?:\\\\)*)\\(?=(?:'
-    r'(?:[dt]?frac|text(?:bf|it|rm|sf|tt)?|tilde|begin|binom|boxed)\s*\{'
-    r'|(?:forall|times|theta|triangle|bullet|beta|bigl|bigr|bmod|rightarrow|rho|rangle|rfloor|rceil|nabla|neq|nleq|ngeq)(?![A-Za-z])'
-    r'|right(?=[)\]\}|.\\])'
-    r'))'
-)
-
-
-def _escape_latex_in_json_text(raw: str) -> str:
-    """Doubles unescaped LaTeX backslashes (\\text, \\times, \\frac, \\begin, \\rho...) before json.loads."""
-    if not raw or "\\" not in raw:
-        return raw
-    return _JSON_LATEX_ESC_RE.sub(r"\1\\\\", raw)
+# _JSON_LATEX_ESC_RE and _escape_latex_in_json_text imported from acx_core.shared.latex above.
 
 
 def _extract_json_outputs_robust(block: str) -> list[str]:
@@ -10115,306 +9757,9 @@ def relocate_stacked_toc_headings(chunk_sections: list[str], toc_translated: lis
     return out, moved, len(cands)
 
 
-_RAW_LATEX_RE = re.compile(r"\$[^$\n]{0,160}\\[A-Za-z]{2,}[^$\n]{0,160}\$|\\(?:frac|sqrt|cdot|alpha|beta|theta|pi|sum|int|left|right)\b")
-_NUM_DOLLAR_RE = re.compile(r"(?<![\\$])\$(\s?[-−]?[£€¥]?\s?\d+(?:[.,]\d+)*\s?)\$(?![$\d])")
-
-
-# v1.7.9za: model oddał „\\frac” w JSON-ie jako „\\f” (znak sterujący) + „rac” — w PDF zostawało „$ rac{dy}{dx}$”.
-_LATEX_CTRL_FIX = [
-    ("\x0c", "f", ("rac", "orall", "lat")),
-    ("\x08", "b", ("eta", "egin", "ar", "igl", "igr", "ig", "inom", "ullet", "oxed", "f", "mod")),
-    ("\t", "t", ("imes", "heta", "anh", "an", "extbf", "extit", "extrm", "extsf", "exttt", "ext", "au", "ilde", "op", "o", "riangle", "frac")),
-    ("\r", "r", ("ho", "ightarrow", "ight", "angle", "m", "floor", "ceil")),
-    ("\x07", "a", ("lpha", "pprox", "ngle", "rcsin", "rccos", "rctan", "st")),
-    ("\x0b", "v", ("ec", "arepsilon", "arphi", "dots", "ee")),
-    ("\n", "n", ("eq", "abla", "eg", "leq", "geq")),
-]
-_LATEX_CTRL_RES = [
-    (re.compile(re.escape(ch) + r"(?=(?:" + "|".join(tails) + r")(?![a-z]))"), "\\" + letter)
-    for ch, letter, tails in _LATEX_CTRL_FIX
-]
-_LATEX_INLINE_NL_NU_RE = re.compile(r"\n(?=u(?![A-Za-z]))")
-_LATEX_EATEN_TAIL_RES = [
-    (re.compile(r"(?<![\\A-Za-z])rac(?=\s*\{)"), r"\frac"),
-    (re.compile(r"(?<![\\A-Za-z])ext(bf|it|rm|sf|tt)?(?=\s*\{)"), r"\text\1"),
-    (re.compile(r"(?<![\\A-Za-z])imes(?![A-Za-z])"), r"\times"),
-    (re.compile(r"(?<![\\A-Za-z])egin(?=\s*\{)"), r"\begin"),
-    (re.compile(r"(?<![\\A-Za-z])ightarrow(?![A-Za-z])"), r"\rightarrow"),
-    (re.compile(r"(?<![\\A-Za-z])heta(?![A-Za-z])"), r"\theta"),
-]
-_MATH_SPAN_RE = re.compile(
-    r"(\$\$)(?!\s*\$)([^$]{1,1500}?)\1"
-    r"|(\$)(?!\$)([^$]{1,1500}?)\3"
-    r"|(\\\()(.{1,1500}?)(\\\))"
-    r"|(\\\[)(.{1,1500}?)(\\\])",
-    flags=re.DOTALL,
-)
-
-
-def repair_latex_control_chars(html_str: str) -> tuple[str, int]:
-    """v1.7.9za + v2.0: przywraca polecenia LaTeX zepsute przez JSON (\\f→FF, \\t→TAB, \\b→BS, \\r→CR, \\n→LF)
-    oraz zjedzone ogony (ext{, imes, rac{, egin{, ightarrow, heta) wewnątrz wyrażeń matematycznych."""
-    if not html_str or ("$" not in html_str and "\\(" not in html_str and "\\[" not in html_str):
-        return html_str, 0
-    n = 0
-
-    def _fix(m):
-        nonlocal n
-        if m.group(1) is not None:
-            open_d, body, close_d = m.group(1), m.group(2), m.group(1)
-        elif m.group(3) is not None:
-            open_d, body, close_d = m.group(3), m.group(4), m.group(3)
-        elif m.group(5) is not None:
-            open_d, body, close_d = m.group(5), m.group(6), m.group(7)
-        else:
-            open_d, body, close_d = m.group(8), m.group(9), m.group(10)
-        new = body
-        for rx, repl in _LATEX_CTRL_RES:
-            new = rx.sub(lambda _m, r=repl: r, new)
-        if open_d in ("$", "\\("):
-            new = _LATEX_INLINE_NL_NU_RE.sub(lambda _m: r"\n", new)
-        for rx, repl in _LATEX_EATEN_TAIL_RES:
-            if r"\1" in repl:
-                new = rx.sub(lambda mm, p=repl: p.replace(r"\1", mm.group(1) or ""), new)
-            else:
-                new = rx.sub(lambda _m, r=repl: r, new)
-        if open_d == "$" and "\\" in new and new != new.strip():
-            new = new.strip()
-        if new != body:
-            n += 1
-        return open_d + new + close_d
-    return _MATH_SPAN_RE.sub(_fix, html_str), n
-
-
-def merge_split_display_math(html_str: str) -> tuple[str, int]:
-    """v1.8.1: blok „$$ … $$” rozcięty na kilka akapitów (<p>$$</p><p>dy/dx$$</p>) → jeden akapit,
-    żeby wzór dało się wyrenderować albo zamienić na czytelny zapis."""
-    if not html_str or html_str.count("$$") < 2:
-        return html_str, 0
-    soup = BeautifulSoup(html_str, "html.parser")
-    merged = 0
-    for p in list(soup.find_all("p")):
-        if getattr(p, "decomposed", False) or p.parent is None:
-            continue
-        if p.get_text().count("$$") % 2 == 0:
-            continue
-        # najpierw sprawdź, czy blok zamyka się w najbliższych akapitach (model potrafi zgubić zamykające „$$”)
-        group = []
-        cnt = p.get_text().count("$$")
-        nxt = p.find_next_sibling()
-        while nxt is not None and nxt.name == "p" and len(group) < 6:
-            group.append(nxt)
-            cnt += nxt.get_text().count("$$")
-            if cnt % 2 == 0:
-                break
-            nxt = nxt.find_next_sibling()
-        if cnt % 2 == 1:
-            # niedomknięty blok — samotne „$$” usuwamy z akapitu (reszta tekstu zostaje)
-            if p.get_text().count("$$") % 2 == 1:
-                for t_node in list(p.find_all(string=lambda x: "$$" in x)):
-                    t_node.replace_with(t_node.replace("$$", ""))
-                merged += 1
-            continue
-        for g in group:
-            p.append(" ")
-            for ch in list(g.contents):
-                p.append(ch.extract())
-            g.decompose()
-            merged += 1
-    return (str(soup), merged) if merged else (html_str, 0)
-
-
-_ARRAY_BLOCK_RE = re.compile(r"^\s*\$\$\s*\\begin\{(array|tabular|matrix|pmatrix|bmatrix)\}(?:\{[^}]*\})?(.*?)\\end\{\1\}\s*\$\$\s*$", re.S)
-
-
-def display_math_arrays_to_tables(html_str: str) -> tuple[str, int]:
-    """v1.8.1 (bez trybu naukowego): akapit „$$\\begin{array}…\\end{array}$$” → zwykła tabela HTML z czytelnym zapisem
-    komórek („x^{2}” → „x²”); \\rule, \\hline i puste wiersze znikają."""
-    if not html_str or "begin{" not in html_str:
-        return html_str, 0
-    soup = BeautifulSoup(html_str, "html.parser")
-    n = 0
-    for p in list(soup.find_all("p")):
-        if p.find(["img", "svg", "math", "table"]):
-            continue
-        m = _ARRAY_BLOCK_RE.match(p.get_text())
-        if not m:
-            continue
-        body = re.sub(r"\\rule\s*\{[^}]*\}\s*\{[^}]*\}|\\hline|\\cline\{[^}]*\}", " ", m.group(2))
-        rows = []
-        for row in re.split(r"\\\\", body):
-            cells = [latex_to_unicode(c).strip() for c in row.split("&")]
-            if any(cells):
-                rows.append(cells)
-        if not rows:
-            continue
-        width = max(len(r) for r in rows)
-        tbl = soup.new_tag("table")
-        tbl["class"] = ["acx-math-table"]
-        for ri, r in enumerate(rows):
-            tr = soup.new_tag("tr")
-            for c in r + [""] * (width - len(r)):
-                td = soup.new_tag("th" if ri == 0 else "td")
-                td.string = c
-                tr.append(td)
-            tbl.append(tr)
-        p.replace_with(tbl)
-        n += 1
-    return (str(soup), n) if n else (html_str, 0)
-
-
-def strip_numeric_dollar_math(html_str: str) -> tuple[str, int]:
-    """v1.7.9v: „$2.11$” → „2.11” (sama liczba w znakach $ nie jest wzorem i zostawała w tekście)."""
-    if not html_str or "$" not in html_str:
-        return html_str, 0
-    n = 0
-
-    def _sub(m):
-        nonlocal n
-        n += 1
-        return m.group(1).strip()
-    return _NUM_DOLLAR_RE.sub(_sub, html_str), n
-
-
-def count_raw_latex(html_str: str) -> int:
-    """v1.7.9v: surowy zapis LaTeX widoczny w tekście (poza wyrenderowanymi wzorami SVG/MathML)."""
-    if not html_str or ("\\" not in html_str and "$" not in html_str):
-        return 0
-    txt = re.sub(r"(?is)<(svg|math|script|style|code|pre)\b.*?</\1>", " ", html_str)
-    txt = re.sub(r"<[^>]+>", " ", txt)
-    return len(_RAW_LATEX_RE.findall(html_lib.unescape(txt)))
-
-
-# v1.7.9zm: LaTeX → czytelny tekst Unicode (PDF/EPUB nie renderują LaTeX-a; czytelnik widział „$\frac{1}{60}$”)
-_LTX_SYMBOLS = {
-    "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥",
-    "neq": "≠", "ne": "≠", "approx": "≈", "infty": "∞", "to": "→", "rightarrow": "→", "leftarrow": "←",
-    "Rightarrow": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "iff": "⇔", "implies": "⇒", "int": "∫", "iint": "∬",
-    "oint": "∮", "sum": "Σ", "prod": "Π", "partial": "∂", "nabla": "∇", "Delta": "Δ", "delta": "δ", "alpha": "α",
-    "beta": "β", "gamma": "γ", "Gamma": "Γ", "theta": "θ", "Theta": "Θ", "pi": "π", "Pi": "Π", "epsilon": "ε",
-    "varepsilon": "ε", "mu": "μ", "sigma": "σ", "Sigma": "Σ", "omega": "ω", "Omega": "Ω", "phi": "φ", "varphi": "φ",
-    "Phi": "Φ", "lambda": "λ", "Lambda": "Λ", "rho": "ρ", "tau": "τ", "eta": "η", "zeta": "ζ", "xi": "ξ", "kappa": "κ",
-    "nu": "ν", "chi": "χ", "psi": "ψ", "Psi": "Ψ", "ldots": "…", "dots": "…", "cdots": "⋯", "vdots": "⋮",
-    "propto": "∝", "equiv": "≡", "sim": "∼", "simeq": "≃", "angle": "∠", "circ": "°", "degree": "°", "prime": "′",
-    "in": "∈", "notin": "∉", "subset": "⊂", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "neg": "¬",
-    "parallel": "∥", "perp": "⊥", "therefore": "∴", "because": "∵", "cdotp": "·", "ast": "∗", "star": "⋆",
-    "langle": "⟨", "rangle": "⟩", "lbrace": "{", "rbrace": "}", "{": "{", "}": "}", "%": "%", "$": "$", "&": "&",
-    "_": "_", "#": "#", "quad": " ", "qquad": "  ", ",": " ", ";": " ", ":": " ", "!": "", " ": " ",
-}
-_LTX_FUNCS = ("sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim", "exp", "max", "min", "sinh", "cosh",
-              "tanh", "arcsin", "arccos", "arctan", "det", "deg", "sup", "inf", "lg")
-_LTX_DROP = ("left", "right", "displaystyle", "textstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl",
-             "Bigr", "limits", "nolimits", "mathrm", "mathbf", "mathit", "mathsf", "mathcal", "boldsymbol", "rm", "bf", "it")
-_SUP = dict(zip("0123456789+-−=()nixyabcdeklmoprstuvw", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱˣʸᵃᵇᶜᵈᵉᵏˡᵐᵒᵖʳˢᵗᵘᵛʷ"))
-_SUB = dict(zip("0123456789+-−=()aeioxhklmnpstj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₕₖₗₘₙₚₛₜⱼ"))
-_BR = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
-
-
-def _ltx_wrap(s: str) -> str:
-    s = s.strip()
-    if len(s) <= 1 or re.fullmatch(r"[\w.,′!]+|\([^()]*\)|√\S+|[\w.]+[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿˣʸ]+", s):
-        return s
-    return "(" + s + ")"
-
-
-def _ltx_script(s: str, table: dict, mark: str) -> str:
-    s = s.strip()
-    if s and all(ch in table for ch in s):
-        return "".join(table[ch] for ch in s)
-    return mark + (s if len(s) == 1 else "(" + s + ")")
-
-
-def latex_to_unicode(expr: str) -> str:
-    s = expr
-    s = re.sub(r"\\(?:text|textrm|textit|textbf|operatorname|mbox|mathrm|mathbf|mathit)\s*" + _BR, r"\1", s)
-    for _ in range(6):
-        prev = s
-        s = re.sub(r"\\[dt]?frac\s*" + _BR + r"\s*" + _BR,
-                   lambda m: _ltx_wrap(latex_to_unicode(m.group(1))) + "/" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
-        s = re.sub(r"\\sqrt\s*\[([^\]]+)\]\s*" + _BR,
-                   lambda m: _ltx_script(m.group(1), _SUP, "") + "√" + _ltx_wrap(latex_to_unicode(m.group(2))), s)
-        s = re.sub(r"\\sqrt\s*" + _BR, lambda m: "√" + _ltx_wrap(latex_to_unicode(m.group(1))), s)
-        s = re.sub(r"\\sqrt\s*(\w)", r"√\1", s)
-        if s == prev:
-            break
-    s = re.sub(r"\^\s*\{?\s*\\(?:circ|degree)\s*\}?", "°", s)
-    s = re.sub(r"\^\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUP, "^"), s)
-    s = re.sub(r"_\s*" + _BR, lambda m: _ltx_script(latex_to_unicode(m.group(1)), _SUB, "_"), s)
-    s = re.sub(r"\^\s*([\w+\-−])", lambda m: _ltx_script(m.group(1), _SUP, "^"), s)
-    s = re.sub(r"_\s*([\w])", lambda m: _ltx_script(m.group(1), _SUB, "_"), s)
-
-    def _cmd(m):
-        name = m.group(1)
-        if name in _LTX_SYMBOLS:
-            return _LTX_SYMBOLS[name]
-        if name in _LTX_FUNCS:
-            return name + " "
-        if name in _LTX_DROP:
-            return ""
-        return name
-    s = re.sub(r"\\([A-Za-z]+|[{}%$&_#,;:! ])", _cmd, s)
-    s = s.replace("{", "").replace("}", "")
-    s = re.sub(r"\b(" + "|".join(_LTX_FUNCS) + r") +([⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿ]+)", r"\1\2", s)
-    s = re.sub(r"[ \t]{2,}", " ", s)
-    s = re.sub(r"\s+([,.;)])", r"\1", s)
-    return s.strip()
-
-
-_LTX_SPAN_RE = re.compile(r"(?<![\\$])(\${1,2})(?!\s*\d+(?:[.,]\d+)?\s*\$)([^$<>]{1,800}?)(?<!\\)\1(?!\d)", flags=re.DOTALL)
-_LTX_BARE_RE = re.compile(r"\\(?:[dt]?frac|sqrt)\s*(?:\[[^\]]+\]\s*)?" + _BR + r"(?:\s*" + _BR + r")?")
-_LTX_BARE_SYM_RE = re.compile(r"\\(" + "|".join(sorted(
-    [k for k in list(_LTX_SYMBOLS) + list(_LTX_DROP) if re.fullmatch(r"[A-Za-z]{2,}", k)], key=len, reverse=True)) + r")(?![A-Za-z])")
-_LTX_SKIP_TAGS_RE = re.compile(r"(?is)<(svg|math|script|style|code|pre)\b.*?</\1>")
-
-
-def latex_to_readable_html(html_str: str) -> tuple[str, int]:
-    """v1.7.9zm: zamienia surowy LaTeX w tekście („$\\frac{1}{60}$”, „x^{2}”, „\\sqrt{a+b}”) na czytelny zapis Unicode
-    („1/60”, „x²”, „√(a+b)”). Wyrenderowane wzory (SVG/MathML), kod i skrypty zostają bez zmian."""
-    if not html_str or ("\\" not in html_str and "$" not in html_str):
-        return html_str, 0
-    n = 0
-    keep: list[str] = []
-
-    def _stash(m):
-        keep.append(m.group(0))
-        return f"\x00K{len(keep) - 1}\x00"
-    work = _LTX_SKIP_TAGS_RE.sub(_stash, html_str)
-    parts = re.split(r"(<[^>]+>)", work)
-    for i, seg in enumerate(parts):
-        if not seg or seg.startswith("<") or ("\\" not in seg and "$" not in seg):
-            continue
-
-        def _span(m):
-            nonlocal n
-            body = m.group(2)
-            if "\\" not in body and not re.search(r"[\^_{}]", body):
-                if not re.search(r"[=+\-−×·/]|^\s*[A-Za-z]\s*$|^\s*[A-Za-z][\w]{0,3}\s*$|^\s*[A-Za-z]['′]*\([^()$]{0,20}\)\s*$", body):
-                    # krótkie symbole („$2x$”, „$4t$”, „$u, v$”, „$0, 1, 2, 3$”) — ale nie kwoty („$5 a $10”: spacja przy $)
-                    if not (body == body.strip() and len(body) <= 40 and re.fullmatch(r"[\w\s,.;'′()\[\]]+", body)
-                            and all(len(w) <= 4 for w in re.findall(r"[^\W\d_]+", body))
-                            and re.search(r"[A-Za-z]", body)):
-                        return m.group(0)
-            n += 1
-            return latex_to_unicode(body)
-        seg2 = _LTX_SPAN_RE.sub(_span, seg)
-
-        def _bare(m):
-            nonlocal n
-            n += 1
-            return latex_to_unicode(m.group(0))
-        seg2 = _LTX_BARE_RE.sub(_bare, seg2)
-
-        def _bare_sym(m):
-            nonlocal n
-            n += 1
-            k = m.group(1)
-            return _LTX_SYMBOLS.get(k, "")
-        seg2 = _LTX_BARE_SYM_RE.sub(_bare_sym, seg2)
-        seg2 = re.sub(r"(?<=[\w)\]])\^(\d{1,2}|[nxy])(?![\w{])", lambda m: "".join(_SUP[ch] for ch in m.group(1)), seg2)
-        parts[i] = seg2
-    out = "".join(parts)
-    out = re.sub(r"\x00K(\d+)\x00", lambda m: keep[int(m.group(1))], out)
-    return out, n
+# Shared LaTeX helpers (repair_latex_control_chars, merge_split_display_math,
+# display_math_arrays_to_tables, strip_numeric_dollar_math, count_raw_latex,
+# latex_to_unicode, latex_to_readable_html) imported from acx_core.shared.latex above.
 
 
 # v1.7.9zl: żywe paginy z numerem strony w środku akapitu („…kosztowi KRZYWIZNA KRZYWYCH 117 1 tony węgla”)
@@ -14709,234 +14054,9 @@ def prepare_epub_chunk_html_no_translate(
         return False
 
 # ============================================================
-# PROFIL SKRYPTU I JĘZYKA DOCELOWEGO (27 JĘZYKÓW / CJK / CYRYLICA / RTL)
+# PROFIL SKRYPTU I JĘZYKA DOCELOWEGO (29 JĘZYKÓW / CJK / CYRYLICA / RTL)
+# (Imported from acx_core.shared.lang_detect above.)
 # ============================================================
-_SCRIPT_CHAR_RES = {
-    "cjk_zh": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
-    "cjk_ja": re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"),
-    "cjk_ko": re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f\u4e00-\u9fff]"),
-    "cjk": re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]"),
-    "cyrillic": re.compile(r"[\u0400-\u052f]"),
-    "arabic": re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]"),
-    "hebrew": re.compile(r"[\u0590-\u05ff]"),
-    "greek": re.compile(r"[\u0370-\u03ff\u1f00-\u1fff]"),
-    "thai": re.compile(r"[\u0e00-\u0e7f]"),
-    "devanagari": re.compile(r"[\u0900-\u097f]"),
-    "latin": re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż\u0100-\u024f\u1e00-\u1eff]"),
-}
-_LETTER_ANY_RE = re.compile(r"[^\W\d_]")
-_SENT_END_EXT_RE = re.compile(r'[.!?…"”»。！？．」』》】）״।॥؟۔ฯๆ]\s*$')
-_CONT_END_EXT_RE = re.compile(r'[.!?…:;,"”»\)\]\-–—。！？．、：；」』》】）״।॥؟؛۔ฯๆ]\s*$')
-
-_LANG_TO_SCRIPT_CODE = {
-    "zh": ("zh", "cjk", "cjk_zh", False),
-    "zh-cn": ("zh", "cjk", "cjk_zh", False),
-    "zh-tw": ("zh", "cjk", "cjk_zh", False),
-    "zh-hans": ("zh", "cjk", "cjk_zh", False),
-    "zh-hant": ("zh", "cjk", "cjk_zh", False),
-    "chinese": ("zh", "cjk", "cjk_zh", False),
-    "ja": ("ja", "cjk", "cjk_ja", False),
-    "jp": ("ja", "cjk", "cjk_ja", False),
-    "japanese": ("ja", "cjk", "cjk_ja", False),
-    "ko": ("ko", "cjk", "cjk_ko", False),
-    "kr": ("ko", "cjk", "cjk_ko", False),
-    "korean": ("ko", "cjk", "cjk_ko", False),
-    "ru": ("ru", "cyrillic", "cyrillic", False),
-    "russian": ("ru", "cyrillic", "cyrillic", False),
-    "uk": ("uk", "cyrillic", "cyrillic", False),
-    "ukrainian": ("uk", "cyrillic", "cyrillic", False),
-    "bg": ("bg", "cyrillic", "cyrillic", False),
-    "bulgarian": ("bg", "cyrillic", "cyrillic", False),
-    "sr": ("sr", "cyrillic", "cyrillic", False),
-    "serbian": ("sr", "cyrillic", "cyrillic", False),
-    "mk": ("mk", "cyrillic", "cyrillic", False),
-    "be": ("be", "cyrillic", "cyrillic", False),
-    "kk": ("kk", "cyrillic", "cyrillic", False),
-    "mn": ("mn", "cyrillic", "cyrillic", False),
-    "ar": ("ar", "arabic", "arabic", True),
-    "arabic": ("ar", "arabic", "arabic", True),
-    "fa": ("fa", "arabic", "arabic", True),
-    "persian": ("fa", "arabic", "arabic", True),
-    "ur": ("ur", "arabic", "arabic", True),
-    "urdu": ("ur", "arabic", "arabic", True),
-    "he": ("he", "hebrew", "hebrew", True),
-    "iw": ("he", "hebrew", "hebrew", True),
-    "hebrew": ("he", "hebrew", "hebrew", True),
-    "el": ("el", "greek", "greek", False),
-    "greek": ("el", "greek", "greek", False),
-    "th": ("th", "thai", "thai", False),
-    "thai": ("th", "thai", "thai", False),
-    "hi": ("hi", "devanagari", "devanagari", False),
-    "hindi": ("hi", "devanagari", "devanagari", False),
-}
-
-
-def get_script_profile(target_lang: str) -> dict:
-    """Zwraca profil skryptu i języka docelowego dla 29 języków (CJK, cyrylica, RTL, tajski, inne pisma, łacina)."""
-    raw = (target_lang or "").strip().lower().replace("_", "-")
-    hit = _LANG_TO_SCRIPT_CODE.get(raw)
-    if hit is None:
-        for key, val in _LANG_TO_SCRIPT_CODE.items():
-            if len(key) >= 4 and key in raw:
-                hit = val
-                break
-    if hit is None and "-" in raw:
-        hit = _LANG_TO_SCRIPT_CODE.get(raw.split("-", 1)[0])
-    if hit is None:
-        code = "pl" if (raw == "pl" or "polish" in raw) else (raw.split("-", 1)[0] if raw else "latin")
-        return {
-            "code": code,
-            "script": "latin",
-            "char_re": _SCRIPT_CHAR_RES["latin"],
-            "is_cjk": False,
-            "is_non_latin": False,
-            "is_rtl": False,
-        }
-    code, script, re_key, is_rtl = hit
-    return {
-        "code": code,
-        "script": script,
-        "char_re": _SCRIPT_CHAR_RES[re_key],
-        "is_cjk": script == "cjk",
-        "is_non_latin": script != "latin",
-        "is_rtl": is_rtl,
-    }
-
-
-def detect_text_script_share(text: str, target_lang: str) -> float:
-    """Udział znaków skryptu docelowego wśród wszystkich liter w tekście (0.0–1.0)."""
-    if not text:
-        return 0.0
-    total_letters = len(_LETTER_ANY_RE.findall(text))
-    if total_letters == 0:
-        return 0.0
-    prof = get_script_profile(target_lang)
-    hits = len(prof["char_re"].findall(text))
-    return hits / total_letters
-
-
-def detect_dominant_script(text: str) -> str:
-    """Rozpoznaje dominujący skrypt tekstu źródłowego (cjk / cyrillic / arabic / hebrew / greek / thai / devanagari / latin)."""
-    if not text:
-        return "latin"
-    sample = text[:6000]
-    total_letters = len(_LETTER_ANY_RE.findall(sample))
-    if total_letters < 10:
-        return "latin"
-    for name in ("cjk", "cyrillic", "arabic", "hebrew", "greek", "thai", "devanagari"):
-        if len(_SCRIPT_CHAR_RES[name].findall(sample)) / total_letters >= 0.30:
-            return name
-    return "latin"
-
-
-def get_length_thresholds(src_text: str, target_lang: str, src_len: int) -> dict:
-    """Progi objętości i limitu SSE zależne od pary skryptów (źródło <-> cel)."""
-    src_script = detect_dominant_script(src_text)
-    tgt_prof = get_script_profile(target_lang)
-    if tgt_prof["is_cjk"] and src_script != "cjk":
-        return {
-            "crit_min": 0.14 if src_len < 600 else 0.16,
-            "warn_min": 0.20 if src_len < 600 else 0.22,
-            "low_vol": 0.24,
-            "full_vol": 0.25,
-            "warn_max": 1.40,
-            "crit_max": 3.0,
-            "plan_b_min": 0.06,
-            "sse_mult": 2.6,
-        }
-    if src_script == "cjk" and not tgt_prof["is_cjk"]:
-        return {
-            "crit_min": 0.55 if src_len < 600 else 0.72,
-            "warn_min": 0.68 if src_len < 600 else 0.80,
-            "low_vol": 0.88,
-            "full_vol": 0.90,
-            "warn_max": 5.50,
-            "crit_max": 7.5,
-            "plan_b_min": 0.20,
-            "sse_mult": 6.5,
-        }
-    if src_script == "cjk" and tgt_prof["is_cjk"]:
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.55,
-            "warn_min": 0.58 if src_len < 600 else 0.65,
-            "low_vol": 0.72,
-            "full_vol": 0.75,
-            "warn_max": 1.65,
-            "crit_max": 3.2,
-            "plan_b_min": 0.15,
-            "sse_mult": 2.6,
-        }
-    if tgt_prof["is_rtl"] and src_script != "cjk":
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.52,
-            "warn_min": 0.56 if src_len < 600 else 0.62,
-            "low_vol": 0.68,
-            "full_vol": 0.72,
-            "warn_max": 1.40,
-            "crit_max": 3.0,
-            "plan_b_min": 0.16,
-            "sse_mult": 2.6,
-        }
-    if tgt_prof["script"] == "thai" and src_script != "cjk":
-        return {
-            "crit_min": 0.45 if src_len < 600 else 0.52,
-            "warn_min": 0.56 if src_len < 600 else 0.62,
-            "low_vol": 0.68,
-            "full_vol": 0.72,
-            "warn_max": 1.50,
-            "crit_max": 3.2,
-            "plan_b_min": 0.16,
-            "sse_mult": 2.8,
-        }
-    return {
-        "crit_min": 0.55 if src_len < 600 else 0.72,
-        "warn_min": 0.68 if src_len < 600 else 0.80,
-        "low_vol": 0.88,
-        "full_vol": 0.90,
-        "warn_max": 1.40,
-        "crit_max": 3.0,
-        "plan_b_min": 0.20,
-        "sse_mult": 2.6,
-    }
-
-
-_LANG_STOPWORDS = {
-    "pl": {"nie", "się", "jest", "że", "jak", "ale", "tylko", "przez", "jego", "jej", "tym", "tego", "który", "która", "będzie", "może", "już", "gdy", "oraz", "dla"},
-    "en": {"the", "and", "that", "with", "for", "this", "from", "have", "were", "their", "which", "would", "there", "about", "into"},
-    "pt": {"que", "não", "para", "com", "uma", "por", "mais", "como", "mas", "dos", "das", "pelo", "pela", "seu", "sua", "entre", "ainda"},
-}
-
-
-_CITATION_SIGNAL_RES = [
-    re.compile(r"\b(?:1[5-9]|20)\d{2}\b"),
-    re.compile(r"\b(?:Press|Publishing|Publications?|Publishers?|Ltd|Inc|Co\.|Company|University|Verlag|Uitgewers|Books|Editora|Edições|Review|Journal|Magazine)\b"),
-    re.compile(r"\b(?:op\.?\s?cit|Ibid|ibidem|Tamże|tamże|loc\.?\s?cit|vol\.|tom\.|s\.\s?\d|pp?\.\s?\d|k\.\s?\d|fol\.?\s?\d|rkps\.?\s?\d)", re.IGNORECASE),
-    re.compile(r"^\s*(?:\[\d{1,4}\]|\d{1,4}[.)]\s)"),
-    re.compile(r"(?:^|[\s,;(])(?:[A-Z]\.\s?){1,3}[A-Z][a-zà-ÿ'’-]+,"),
-    re.compile(r"https?://|www\.", re.IGNORECASE),
-    # v1.7.9: 'red.', 'wyd.', 'ed.', 'Co.,', zakresy lat '1893-1902', '1983-87'
-    re.compile(r"(?:^|[\s,(])(?:red|wyd|ed|eds|tłum|trans|oprac)\.(?=[\s,;)]|$)", re.IGNORECASE),
-    re.compile(r"\bCo\.(?=[\s,;)]|$)"),
-    re.compile(r"\b1[5-9]\d{2}\s*[-–]\s*(?:1[5-9]|20)?\d{2}\b"),
-]
-
-
-def _is_citation_text(txt: str) -> bool:
-    """v1.7.6 (T5): akapit bibliograficzny / przypis źródłowy — tytuły dzieł zostają w oryginale."""
-    t = (txt or "").strip()
-    if len(t) < 12:
-        return False
-    return sum(1 for r in _CITATION_SIGNAL_RES if r.search(t)) >= 2
-
-
-def _is_bibliography_block(plain: str) -> bool:
-    """T5: blok tekstu gęsto wypełniony odwołaniami bibliograficznymi (lata + wydawcy/op. cit./[n])."""
-    t = plain or ""
-    if len(t) < 120:
-        return False
-    years = len(_CITATION_SIGNAL_RES[0].findall(t))
-    pubs = len(_CITATION_SIGNAL_RES[1].findall(t)) + len(_CITATION_SIGNAL_RES[2].findall(t)) + len(re.findall(r"\[\d{1,4}\]", t))
-    return years >= max(3, len(t) // 400) and pubs >= 2
 
 
 def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "") -> tuple[bool, str]:
@@ -16022,11 +15142,7 @@ def _qg_continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
     return False
 
 
-_QG_ZW_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
-
-
-def _qg_vis_text(tag) -> str:
-    return _QG_ZW_RE.sub("", tag.get_text(" ", strip=True)).strip()
+# _QG_ZW_RE and _qg_vis_text imported from acx_core.shared.html_utils above.
 
 
 def _qg_check_sentence_continuity(soup: BeautifulSoup) -> tuple[int, int]:
@@ -16947,52 +16063,7 @@ def run_quality_gate_and_heal(
     }
 
 
-def load_progress(progress_file):
-    if os.path.exists(progress_file):
-        try:
-            with open(progress_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {"completed": {}, "failed": []}
-
-
-_PROGRESS_LOCK = threading.Lock()
-
-
-def save_progress(progress_file, progress):
-    with _PROGRESS_LOCK:
-        tmp_path = progress_file + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(progress, f, indent=2, ensure_ascii=False)
-        # v1.7.9c: Windows — plik postępu chwilowo zablokowany (antywirus, Analizator, synchronizacja dysku,
-        # podgląd w edytorze) → WinError 5 przerywał tłumaczenie Vivekanandy. Ponawiamy, potem zapis bezpośredni.
-        last_err = None
-        for attempt in range(8):
-            try:
-                os.replace(tmp_path, progress_file)
-                return
-            except PermissionError as e:
-                last_err = e
-                time.sleep(0.5 * (attempt + 1))
-        try:
-            with open(progress_file, "w", encoding="utf-8") as f:
-                json.dump(progress, f, indent=2, ensure_ascii=False)
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-            print(f"⚠️ Plik postępu był zablokowany przez inny program — zapisano bezpośrednio ({os.path.basename(progress_file)}).", flush=True)
-        except Exception:
-            print(f"⚠️ Nie udało się zapisać postępu (plik zablokowany: {last_err}) — kopia w {os.path.basename(tmp_path)}; tłumaczenie trwa dalej.", flush=True)
-
-
-def find_chunk_html(output_dir, chunk_prefix):
-    pattern = re.compile(rf"^{re.escape(chunk_prefix)}(?:[._]|$)")
-    for root, dirs, files in os.walk(output_dir):
-        for file in files:
-            if file.endswith(".html") and pattern.match(file) and "cover" not in file:
-                return os.path.join(root, file)
+# load_progress, _PROGRESS_LOCK, save_progress, find_chunk_html imported from acx_core.state above.
     return None
 
 
