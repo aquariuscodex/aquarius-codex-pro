@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 from acx_core.shared.html_utils import (
     _clean_toc_title,
+    _heading_match_score,
     _normalize_text,
     _strip_existing_toc_number,
     _strip_leading_chapter_num,
@@ -22,6 +23,12 @@ _TOC_HEADER_RE = re.compile(
 )
 _INDEX_TOC_ALIAS_RE = re.compile(
     r"^(?:indeks|index|indice|índice|indeks\s+treści|spis\s+rozdziałów)$",
+    flags=re.IGNORECASE,
+)
+_TOC_SPECIAL_TARGETS = ("cover-page", "glossary-appendix")
+_GLUED_TRAILING_TOC_HDR_RE = re.compile(
+    r"(\s+(?:table of contents|contents|spis treści|spis rozdziałów|inhalt|inhaltsverzeichnis|sommaire|"
+    r"table des matières|sumário|índice|indice|содержание|оглавление|obsah|cuprins|目录|目次|목차)\s*:?\s*)$",
     flags=re.IGNORECASE,
 )
 

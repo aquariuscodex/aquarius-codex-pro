@@ -1,0 +1,140 @@
+"""SMTP email notifications and crash excepthook installer."""
+from __future__ import annotations
+
+import mimetypes
+import os
+import smtplib
+import ssl
+import sys
+import traceback
+from email.message import EmailMessage
+
+def _send_via_smtp(smtp_server: str, sender_email: str, sender_password: str, msg: EmailMessage) -> tuple[bool, str]:
+    context = ssl.create_default_context()
+    try:
+        with smtplib.SMTP_SSL(smtp_server, 465, local_hostname="localhost", context=context, timeout=120) as server:
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+        return True, ""
+    except Exception as e_ssl:
+        print(f"[!] Port 465 (SSL) nie powiódł się ({e_ssl}). Próbuję port 587 (STARTTLS)...")
+
+    try:
+        with smtplib.SMTP(smtp_server, 587, local_hostname="localhost", timeout=120) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+        return True, ""
+    except Exception as e_tls:
+        return False, str(e_tls)
+
+
+def send_email_notification(subject: str, body: str, attachments: list[str] | None = None):
+    sender_email = os.environ.get("EMAIL_USER", "").strip()
+    sender_password = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
+
+    if not sender_email or not sender_password:
+        print("[!] Ostrzeżenie: Brak EMAIL_USER lub EMAIL_PASS w zmiennych środowiskowych. Pomijam wysyłkę e-mail.")
+        return
+
+    smtp_server = "smtp.gmail.com"
+    max_total_bytes = 18 * 1024 * 1024
+
+    attached_files = []
+    skipped_files = []
+    total_attached_bytes = 0
+    files_to_attach = []
+
+    if attachments:
+        for file_path in attachments:
+            if not file_path or not os.path.exists(file_path):
+                continue
+            file_size = os.path.getsize(file_path)
+            size_mb = file_size / (1024 * 1024)
+            file_name = os.path.basename(file_path)
+
+            if total_attached_bytes + file_size <= max_total_bytes:
+                files_to_attach.append((file_path, file_name, size_mb))
+                attached_files.append(f"{file_name} ({size_mb:.2f} MB)")
+                total_attached_bytes += file_size
+            else:
+                skipped_files.append(f"{file_name} ({size_mb:.2f} MB — przekracza limit załączników Gmaila)")
+
+    final_body = body
+    if attached_files:
+        final_body += "\n\n📎 Załączone pliki (kopia zapasowa):\n- " + "\n- ".join(attached_files)
+    if skipped_files:
+        final_body += "\n\n⚠️ Pominięte załączniki (zbyt duży rozmiar):\n- " + "\n- ".join(skipped_files)
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender_email
+    msg["To"] = sender_email
+    msg.set_content(final_body, subtype="plain", charset="utf-8")
+
+    for file_path, file_name, _ in files_to_attach:
+        mime_type, _ = mimetypes.guess_type(file_path)
+        if mime_type:
+            maintype, subtype = mime_type.split("/", 1)
+        elif file_name.lower().endswith(".epub"):
+            maintype, subtype = "application", "epub+zip"
+        else:
+            maintype, subtype = "application", "octet-stream"
+
+        try:
+            with open(file_path, "rb") as f:
+                msg.add_attachment(f.read(), maintype=maintype, subtype=subtype, filename=file_name)
+        except Exception as e:
+            print(f"[!] Nie udało się dodać załącznika {file_name}: {e}")
+
+    ok, err = _send_via_smtp(smtp_server, sender_email, sender_password, msg)
+    if ok:
+        if attached_files:
+            print(f"✅ Powiadomienie e-mail wysłane (załączniki: {len(attached_files)}).")
+        else:
+            print("✅ Powiadomienie e-mail wysłane.")
+        return
+
+    if files_to_attach:
+        print(f"[!] Wysyłka z załącznikami nie powiodła się ({err}). Próbuję wysłać samo powiadomienie tekstowe...")
+        msg_plain = EmailMessage()
+        msg_plain["Subject"] = subject
+        msg_plain["From"] = sender_email
+        msg_plain["To"] = sender_email
+        msg_plain.set_content(
+            body + "\n\n⚠️ Uwaga: Połączenie z załącznikami zostało zerwane (sprawdź VPN lub osłonę poczty w antywirusie). Pliki czekają lokalnie na dysku.",
+            subtype="plain",
+            charset="utf-8",
+        )
+        ok_plain, err_plain = _send_via_smtp(smtp_server, sender_email, sender_password, msg_plain)
+        if ok_plain:
+            print("✅ Powiadomienie e-mail wysłane (bez załączników).")
+            return
+        err = err_plain
+
+    print(f"[!] BŁĄD: Nie udało się wysłać e-maila. Powód: {err}")
+    print("    💡 Wskazówka: Jeśli używasz VPN (np. Surfshark) lub antywirusa z osłoną poczty, sprawdź czy nie blokuje portów 465/587.")
+
+
+def custom_excepthook(exc_type, exc_value, exc_traceback):
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_traceback)
+        return
+
+    error_message = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+    print(f"\n[!] KRYTYCZNY BŁĄD: {exc_type.__name__}")
+    print(error_message)
+
+    send_email_notification(
+        subject=f"❌ AWARIA skryptu: {exc_type.__name__}",
+        body=f"Skrypt tłumaczący zatrzymał się z powodu błędu.\n\nSzczegóły:\n{error_message}",
+    )
+    sys.__excepthook__(exc_type, exc_value, exc_traceback)
+
+
+
+def install_excepthook() -> None:
+    """Install global crash notification excepthook for CLI runs."""
+    sys.excepthook = custom_excepthook

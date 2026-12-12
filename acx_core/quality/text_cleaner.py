@@ -14,6 +14,10 @@ from acx_core.shared.html_utils import (
 )
 
 
+def _vis(tag) -> str:
+    return re.sub(r"\s+", " ", tag.get_text(" ", strip=True)).strip()
+
+
 def deduplicate_adjacent_paragraphs(chunk_sections: list[str]) -> tuple[list[str], int]:
     """Usuwa zdublowane bloki (1–12 sąsiednich akapitów i powtórzone nagłówki), zachowując pełniejszą i lepiej zakotwiczoną wersję."""
     soups: list[BeautifulSoup | None] = []

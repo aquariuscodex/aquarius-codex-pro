@@ -8,10 +8,13 @@ import re
 from bs4 import BeautifulSoup, Tag
 
 from acx_core.builders.toc_builder import (
+    _GLUED_TRAILING_TOC_HDR_RE,
     _INDEX_TOC_ALIAS_RE,
     _TOC_HEADER_RE,
+    _TOC_SPECIAL_TARGETS,
     _add_heading_class,
     _is_toc_entry_line,
+    _render_toc_nav_html,
     _upper_ratio,
 )
 from acx_core.quality.text_cleaner import _text_ends_sentence

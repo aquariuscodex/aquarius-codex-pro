@@ -24,9 +24,13 @@ _SPURIOUS_LATEX_QUOTE_RE = re.compile(
 )
 
 
-def clean_spurious_latex_quotes(html_str: str) -> str:
+def clean_spurious_latex_quotes(
+    html_str: str,
+    scientific_mode: bool = False,
+    fix_spurious_latex: bool = True,
+) -> str:
     """Czyści przypadkowe pseudowzory LaTeX wokół słów w cudzysłowach (np. $ja^{\\prime\\prime}$) w trybie nienaukowym."""
-    if SCIENTIFIC_MODE or not FIX_SPURIOUS_LATEX or not html_str or ("$" not in html_str and "\\prime" not in html_str):
+    if scientific_mode or not fix_spurious_latex or not html_str or ("$" not in html_str and "\\prime" not in html_str):
         return html_str
     from bs4 import NavigableString
 
