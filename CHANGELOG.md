@@ -2,6 +2,28 @@
 
 Lista zmian / Changelog. Pełna historia wersji w programie: `version/version_*.txt`.
 
+## v2.0.0 — Architektura modularna Core / GUI / Analyzer + poprawki jakościowe (2026-12-12)
+
+### 🇵🇱 Polski
+- **Architektura modularna (Strangler Fig):** rozbicie monolitów (`aquarius_translator.py` 20 059 → 27 linii, `gui_launcher.py` 8 305 → 46 linii, `gui_analiza_launcher.py` 4 544 → 30 linii, `analiza_backup.py` 4 293 → 18 linii) na czyste pakiety `acx_core/`, `acx_analyzer/` i `acx_gui/` z 100% wsteczną kompatybilnością (`.vbs`/`.bat`, `progress.json`, `lang/int_*.txt`).
+- **Zero duplikacji:** Tłumacz i Analizator korzystają ze wspólnej warstwy `acx_core/shared/` (HTML, LaTeX, detekcja 29 języków, glosariusz 4-kol., SQLite).
+- **Oddzielony frontend GUI:** HTML, CSS, JS oraz pliki tłumaczeń JSON wyciągnięte z Pythona do `acx_gui/ui/` i `acx_gui/i18n/`.
+- **Lekkie paczki PDF (fix 60–108 MB → 1–4 MB):** czyszczenie między-stronowych referencji `/Annots`/`/StructParents` + bezpieczna kompresja obiektów w `pypdf` z zachowaniem profili ICC (redukcja rozmiaru `backup/` nawet 10–30×).
+- **Ochrona ukośników LaTeX:** naprawa zjadania `\text`/`\times`/`\frac`/`\nu` w `re.sub` i parserze JSON.
+- **Globalny cache SHA-256 stron + inteligentny timeout Doclinga:** wyniki Doclinga zapisywane w `_cache/pages/<hash>_docling[_sci].json` (szybsze wznowienia i testy A/B), a pojedynczy timeout ciężkiej paczki przełącza na `pypdf` + Vision tylko tę paczkę zamiast globalnie wyłączać wzory dla całej książki.
+- **Poprawki składu i EPUB 3:** awaryjny TOC bez `Odpowiedź:`/`Rozwiązanie:` z zachowaniem kolejności części, sanityzacja tabel (`sanitize_tables_html`: zamiana zabłąkanych znaków CJK np. `米→m`, naprawa `colspan`/`rowspan`, puste wiersze), kompresja dużych grafik w EPUB 3, dokładniejsze kotwiczenie ilustracji po współrzędnej pionowej `y`.
+- **Nowe kontrole Analizatora:** wykrywanie całkowicie pustych stron w gotowym PDF, wykrywanie podpisów ilustracji oddalonych od `<figure>`, ochrona punktów list i jednostek SI przed fałszywymi alarmami dubli.
+- **Estymator czasu/kosztów & Faza 2b (beta):** szacunek liczby paczek, czasu lokalnego/chmurowego i kosztu po Audycie Vision (widoczny w logu i oknie „Profil książki”) oraz moduł `acx_core/builders/image_translate.py` z twardą bramką ≥ 85% pewnych etykiet na grafikę.
+- **Dystrybucja v2.0.0:** centralny `acx_core/version.py`, flagi Free/Pro w `acx_core/licensing.py`, wbudowana 3-stronicowa próbka „🚀 Szybki start” (`samples/quickstart_sample_3p.pdf`), zaktualizowany instalator Inno Setup oraz 92 automatyczne testy regresji `pytest`.
+
+### 🇬🇧 English
+- **Modular v2.0 architecture (Strangler Fig):** split all monolithic scripts into clean `acx_core/`, `acx_analyzer/`, and `acx_gui/` packages with thin CLI/GUI entrypoints (< 50 lines each) and 100% backward compatibility.
+- **Zero duplication & separated UI:** Translator and Backup Analyzer share `acx_core/shared/`; HTML/CSS/JS and JSON i18n tables moved out of Python into `acx_gui/ui/` and `acx_gui/i18n/`.
+- **Lightweight PDF chunks (60–108 MB → 1–4 MB) & LaTeX guard:** clean PDF slicing without cross-book reference bloat and full protection against eaten LaTeX backslashes (`\text`, `\times`, `\frac`, `\nu`).
+- **Per-page SHA-256 Docling cache & smart per-chunk timeout:** faster re-runs and A/B comparisons; a single heavy chunk falls back to `pypdf` + Vision without disabling formula recognition for the rest of the book.
+- **Typesetting, EPUB 3 & Analyzer upgrades:** cleaner fallback TOC (no `Answer:`/`Solution:`, preserves Part ordering), table CJK/span sanitization, EPUB 3 image compression, vertical `y`-ratio figure anchoring, PDF blank-page & detached-caption audits, list/SI duplicate guards.
+- **Book Profile estimator, Image Translate beta (≥ 85% gate) & Quick Start:** time/cost estimation after Vision Audit, `acx_core/builders/image_translate.py`, Free/Pro licensing flags, built-in 3-page Quick Start PDF sample, updated Windows Inno Setup manifest, and 92 automated `pytest` tests.
+
 ## v1.8.0 — poprawki po wydaniu / post-release fixes (2026-12-10)
 
 ### 🇵🇱 Polski

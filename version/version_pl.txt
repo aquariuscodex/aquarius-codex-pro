@@ -1,5 +1,14 @@
-Aquarius Codex Pro v1.8.0
+Aquarius Codex Pro v2.0.0
 ════════════════════════════════════════════════════════════
+
+v2.0.0
++ 🏗️ Nowa architektura modularna: rdzeń `acx_core/`, analizator `acx_analyzer/` i oddzielony interfejs `acx_gui/` (HTML/CSS/JS + JSON i18n) przy 100% kompatybilności wstecznej.
++ 📦 Lekkie wycinki PDF (60–108 MB → 1–4 MB) oraz pełna ochrona ukośników LaTeX (`\text`, `\times`, `\frac`, `\nu`).
++ ⚡ Globalny cache SHA-256 stron dla Doclinga (`_cache/pages/`) i inteligentny timeout per paczka (bez globalnego wyłączania wzorów dla całej książki).
++ 📐 Poprawki składu: awaryjny TOC bez „Odpowiedź:”/„Rozwiązanie:” i z kolejnością części, czyszczenie tabel (obce znaki CJK `米→m`, `colspan`/`rowspan`), kompresja grafik w EPUB 3 oraz kotwiczenie ilustracji po współrzędnej pionowej `y`.
++ 🔍 Nowe kontrole Analizatora: wykrywanie pustych stron PDF, podpisów oddalonych od ilustracji oraz ochrona punktów list i jednostek SI przed fałszywymi dublami.
++ ⏱️ Estymator czasu i kosztów w oknie „Profil książki”, moduł podmiany napisów na ilustracjach (beta, próg ≥ 85%) oraz przycisk „🚀 Szybki start” z wbudowaną 3-stronicową próbką PDF.
++ 🛡️ 92 automatyczne testy regresji (`pytest`) i zaktualizowany instalator Windows v2.0.0.
 
 v1.8.0
 + 🎚️ Profile EKO / STANDARD / PREMIUM, nowe presety Cerebras i DeepSeek, zapasowy klucz Google Cloud Translation (gdy darmowy Google zablokuje się błędem 429).

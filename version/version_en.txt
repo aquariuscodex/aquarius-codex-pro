@@ -1,18 +1,27 @@
-AQUARIUS CODEX PRO — VERSION 1.8.0
+AQUARIUS CODEX PRO — VERSION 2.0.0
 Hybrid AI Book Translator (PDF / EPUB → HTML + PDF + EPUB 3)
 ════════════════════════════════════════════════════════════
 
-KEY FEATURES (v1.8.0)
-• PDF & EPUB Input: native EPUB parser and PDF pipeline (Docling + Plan B + Markdown cache).
-• Outputs: PDF (bookmarks panel, cover, each chapter on a new page), EPUB 3 (one file per chapter, toc.ncx), and HTML with images & native SVG/MathML formulas.
-• 3 AI Modes with role assignment and filename prefixes (LO_, HY_, CL_, CO_, RE_): Local, Hybrid, and Cloud.
-• Parallel pipeline: draft translation + live 🎓 AI proofreading, Quality Gate, 4-column glossary with Hot-Reload.
-• Backup Analyzer with 0–100 quality score, PDF audit, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
+KEY FEATURES (v2.0.0)
+• Modular Core Architecture: separated `acx_core/`, `acx_analyzer/`, and `acx_gui/` (standalone HTML/CSS/JS & JSON i18n) with 100% backward compatibility.
+• PDF & EPUB Input: native EPUB parser, lightweight PDF slicing (1–4 MB chunks), per-page SHA-256 Docling cache, and smart per-chunk timeout fallback.
+• Outputs: PDF (bookmarks panel, cover, each chapter on a new page), EPUB 3 (compressed images, one file per chapter, toc.ncx), and HTML with y-anchored images & native SVG/MathML formulas.
+• 3 AI Modes with role assignment and filename prefixes (LO_, HY_, CL_, CO_, RE_): Local, Hybrid, and Cloud + Book Profile time/cost estimator.
+• Parallel pipeline: draft translation + live 🎓 AI proofreading, Quality Gate, 4-column glossary with Hot-Reload, Quick Start 3-page built-in sample.
+• Backup Analyzer with 0–100 quality score, PDF blank-page & detached-caption audits, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
 • 29 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
 
 CHANGELOG
 ════════════════════════════════════════════════════════════
-v1.8.0 (Current)
+v2.0.0 (Current)
++ 🏗️ Modular architecture (`acx_core/`, `acx_analyzer/`, `acx_gui/`) with zero duplication between Translator and Analyzer and separated HTML/CSS/JS UI assets.
++ 📦 Lightweight PDF chunk slicing (60–108 MB → 1–4 MB) and strict LaTeX backslash protection (`\text`, `\times`, `\frac`, `\nu`).
++ ⚡ Per-page SHA-256 Docling cache (`_cache/pages/`) and smart per-chunk timeout (heavy chunks fall back to `pypdf` + Vision without disabling formulas for the rest of the book).
++ 📐 Layout & EPUB 3 upgrades: cleaner fallback TOC (no Answer/Solution junk, preserves Part order), table CJK/span sanitization, EPUB 3 image compression, and vertical `y`-ratio figure anchoring.
++ 🔍 New Analyzer checks: PDF blank-page detection, detached figure-caption detection, and list/SI duplicate false-alarm protection.
++ ⏱️ Time/cost estimator in the Book Profile window, beta illustration label translation module (≥ 85% confidence gate), Quick Start 3-page sample button, Free/Pro licensing flags, and 92 automated `pytest` tests.
+
+v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).
 + 🌍 29 target languages (RTL, Thai, Vietnamese) and a multi-book queue.
 + 🧮 Scientific books: readable formulas, recovered sub/superscripts, vector figures with captions, Vision model for lost formulas.
