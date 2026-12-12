@@ -11,6 +11,7 @@ v2.0.0
 + 🛡️ 92 automatyczne testy regresji (`pytest`) i zaktualizowany instalator Windows v2.0.0.
 + 🖼️ Napisy na ilustracjach (beta) naprawione: odczyt sprawdzonym protokołem z weryfikacją ramek, tłumaczenie z glosariuszem, wymiana tylko pikseli liter (linie odnośników zostają), błędy odczytu nie blokują cache.
 + 🔤 Napisy na ilustracjach: nowy przycisk RapidOCR (lokalny OCR, dokładne ramki, 0 tokenów — model AI tylko tłumaczy) i przycisk AIOCR (odczyt modelem Vision); włączenie jednego wyłącza drugi.
++ 🔤 RapidOCR dokładniejszy: sklejone słowa, linie odnośników, pocięte wiersze, strzałki czytane jako znaki i wzory obsługiwane bezpiecznie; wzory z indeksami dolnymi (O₂), bez „łat” po wymazaniu.
 + 🖼️ Napisy na ilustracjach: zasada „wszystko albo nic” (ilustracja tłumaczona tylko w całości), dokładniejsza weryfikacja ramek, zdjęcia bez napisów nie przerywają etapu.
 
 v1.8.0

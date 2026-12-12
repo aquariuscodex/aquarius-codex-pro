@@ -28,7 +28,7 @@ import shutil
 import unicodedata
 from typing import Callable, Sequence
 
-CACHE_VERSION = "v4"  # v4: engine in the key (…|v4|ocr = RapidOCR, …|v4|ai = AIOCR); v3: box snapping + second look
+CACHE_VERSION = "v5"  # v5: OCR clean-up (CJK artefacts, leader dashes, row fragments), exact bg colour; v4: engine in the key (…|v4|ocr = RapidOCR, …|v4|ai = AIOCR); v3: box snapping + second look
 MIN_IMAGE_CONFIDENCE_RATIO = 1.0   # "all or nothing": every word label of an illustration must be replaceable
 MIN_LABEL_CONFIDENCE = 0.85        # kept for compatibility (verification similarity threshold below)
 MIN_BG_UNIFORM = 0.85              # share of the ring around a label that has the background colour
@@ -75,6 +75,9 @@ PROMPT_TRANSLATE = (
     "Translate the labels with the terms a specialist would use, keep them AS SHORT as the original "
     "(the translation must fit in the same place), keep the capitalisation style, keep chemical formulas, "
     "symbols and numbers unchanged, add no quotes or notes.\n"
+    "The labels were read by OCR: spaces between words may be missing (e.g. 'Molarmass' = 'Molar mass', "
+    "'Openend' = 'Open end') and 'l'/'I' may be confused ('lonic' = 'Ionic'). Translate the intended words "
+    "and ALWAYS write the translation with normal spaces between words.\n"
     "Answer with exactly one line per label in the form: number|translation\n{todo}"
 )
 
@@ -274,25 +277,50 @@ def _box_px(img_size: tuple[int, int], box_yx: list[int]) -> tuple[int, int, int
 
 
 # ------------------------------------------------------------------------------------- pixel analysis
-def _ring_stats(img, box: tuple[int, int, int, int], ring: int = 4):
+def _ring_stats(img, box: tuple[int, int, int, int], ring: int = 4, ignore_lines: bool = True):
     """Strip around the box → (dominant colour, share of pixels close to it)."""
     w, h = img.size
     l, t, r, b = box
     px: list[tuple[int, int, int]] = []
-    for sb in ((l - ring, t - ring, r + ring, t), (l - ring, b, r + ring, b + ring), (l - ring, t, l, b), (r, t, r + ring, b)):
+    runs_all: list[list] = []
+    for k, sb in enumerate(((l - ring, t - ring, r + ring, t), (l - ring, b, r + ring, b + ring), (l - ring, t, l, b), (r, t, r + ring, b))):
         sl, st, sr, sbm = max(0, sb[0]), max(0, sb[1]), min(w, sb[2]), min(h, sb[3])
         if sr - sl >= 1 and sbm - st >= 1:
             raw = img.crop((sl, st, sr, sbm)).tobytes()
-            px.extend(zip(raw[0::3], raw[1::3], raw[2::3]))
+            cp = list(zip(raw[0::3], raw[1::3], raw[2::3]))
+            px.extend(cp)
+            cw = sr - sl
+            # rows of the top/bottom strip, columns of the left/right strip = lines running along the label
+            runs_all.extend([cp[i * cw:(i + 1) * cw] for i in range(sbm - st)] if k < 2 else [cp[i::cw] for i in range(cw)])
     if not px:
         return None
+    if ignore_lines:
+        res0 = _ring_stats(img, box, ring, ignore_lines=False)
+        if res0 and res0[1] < MIN_BG_UNIFORM:
+            dom0 = res0[0]
+            keep: list = []
+            dropped = 0
+            for run in runs_all:
+                far = sum(1 for c in run if max(abs(c[0] - dom0[0]), abs(c[1] - dom0[1]), abs(c[2] - dom0[2])) > 22)
+                if len(run) >= 6 and far >= 0.85 * len(run):
+                    dropped += len(run)  # a straight line (arrow shaft, box border) along the label
+                else:
+                    keep.extend(run)
+            if keep and dropped <= 0.5 * len(px):
+                px = keep
     buckets: dict[tuple[int, int, int], int] = {}
     for c in px:
         k = (c[0] >> 4, c[1] >> 4, c[2] >> 4)
         buckets[k] = buckets.get(k, 0) + 1
     kb = max(buckets, key=buckets.get)
     near = [c for c in px if abs((c[0] >> 4) - kb[0]) <= 1 and abs((c[1] >> 4) - kb[1]) <= 1 and abs((c[2] >> 4) - kb[2]) <= 1]
-    dom = tuple(int(sum(c[i] for c in near) / len(near)) for i in range(3))
+    # the most frequent exact colour, not an average: an average (254 on a 255 page) leaves a visible
+    # letter-shaped "ghost" after erasing, amplified by JPEG compression of the PDF
+    cnt: dict[tuple[int, int, int], int] = {}
+    for c in near:
+        cnt[c] = cnt.get(c, 0) + 1
+    mode_c = max(cnt, key=cnt.get)
+    dom = mode_c if cnt[mode_c] >= 0.3 * len(near) else tuple(int(sum(c[i] for c in near) / len(near)) for i in range(3))
     close = sum(1 for c in px if max(abs(c[0] - dom[0]), abs(c[1] - dom[1]), abs(c[2] - dom[2])) <= 22) / len(px)
     return dom, close
 
@@ -407,8 +435,8 @@ def analyse_label(img, box_px, exact: bool = False) -> dict:
         return {"ok": False, "reason": "empty_box"}
     W, H = img.size
     best = None
-    for frac in (0.006, 0.012, 0.022, 0.04):
-        pad = max(3, int(min(W, H) * frac))
+    pads = ([2, 4] if exact else []) + [max(3, int(min(W, H) * frac)) for frac in (0.006, 0.012, 0.022, 0.04)]
+    for pad in pads:  # an OCR box is exact: first look at a narrow ring (a circle / frame close to the text)
         box = (max(0, l0 - pad), max(0, t0 - pad), min(W, r0 + pad), min(H, b0 + pad))
         stats = _ring_stats(img, box)
         if not stats:
@@ -575,6 +603,94 @@ def _split_lines(words: list[str], k: int) -> list[str] | None:
     return lines if len(lines) == k else None
 
 
+_SUB_CHARS = "₀₁₂₃₄₅₆₇₈₉"
+
+
+def _sub_font(f):
+    try:
+        return f.font_variant(size=max(5, int(f.size * 0.68)))
+    except Exception:
+        return f
+
+
+def _rich_runs(text: str) -> list[tuple[str, bool]]:
+    runs: list[tuple[str, bool]] = []
+    for ch in text:
+        sub = ch in _SUB_CHARS
+        c = str(_SUB_CHARS.index(ch)) if sub else ch
+        if runs and runs[-1][1] == sub:
+            runs[-1] = (runs[-1][0] + c, sub)
+        else:
+            runs.append((c, sub))
+    return runs
+
+
+def _rich_bbox(f, text: str):
+    """getbbox() for text with subscript digits (drawn by us with a smaller font, so the font needs no '₂')."""
+    if not any(ch in _SUB_CHARS for ch in text):
+        return f.getbbox(text)
+    fs = _sub_font(f)
+    x, x0, y0, x1, y1 = 0, None, None, None, None
+    dy = int(f.size * 0.40)
+    for run, sub in _rich_runs(text):
+        ff = fs if sub else f
+        bb = ff.getbbox(run)
+        off = dy if sub else 0
+        x0 = bb[0] + x if x0 is None else min(x0, bb[0] + x)
+        y0 = bb[1] + off if y0 is None else min(y0, bb[1] + off)
+        x1 = bb[2] + x if x1 is None else max(x1, bb[2] + x)
+        y1 = bb[3] + off if y1 is None else max(y1, bb[3] + off)
+        x += ff.getlength(run)
+    return (int(x0), int(y0), int(round(x1)), int(y1))
+
+
+def _fit_size_rich(path: str, text: str, target: int, axis: str) -> int:
+    lo, hi = 5, 200
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        bb = _rich_bbox(_font(path, mid), text)
+        if (bb[3] - bb[1] if axis == "h" else bb[2] - bb[0]) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def _rich_draw(d, xy, text: str, f, fill) -> None:
+    if not any(ch in _SUB_CHARS for ch in text):
+        d.text(xy, text, font=f, fill=fill)
+        return
+    fs = _sub_font(f)
+    x, y = xy
+    dy = int(f.size * 0.40)
+    for run, sub in _rich_runs(text):
+        ff = fs if sub else f
+        d.text((x, y + (dy if sub else 0)), run, font=ff, fill=fill)
+        x += ff.getlength(run)
+
+
+def _split_like(words: list[str], orig_lines: Sequence[str]) -> list[str] | None:
+    """Splits the translation into as many lines as the original, with line lengths in the same proportion
+    ('ethanol' / 'No conductivity' -> 'etanol' / 'Brak przewodnictwa', not 'etanol Brak' / 'przewodnictwa')."""
+    k = len(orig_lines)
+    if k <= 1 or len(words) < k:
+        return None
+    if k > 4 or len(words) > 14:
+        return _split_lines(words, k)
+    import itertools
+
+    ol = [max(1, len(x)) for x in orig_lines]
+    ot = sum(ol)
+    best, best_cost = None, None
+    for cuts in itertools.combinations(range(1, len(words)), k - 1):
+        parts = [" ".join(words[a:b]) for a, b in zip((0,) + cuts, cuts + (len(words),))]
+        tl = sum(len(x) for x in parts)
+        cost = sum(abs(len(x) / tl - o / ot) for x, o in zip(parts, ol)) + 0.3 * max(len(x) for x in parts) / tl
+        if best_cost is None or cost < best_cost:
+            best, best_cost = parts, cost
+    return best
+
+
 def render_label(img, orig, text: str, translation: str, an: dict, font_path: str, taken: list,
                  line_texts: Sequence[str] | None = None, check_box: bool = True) -> tuple[str, dict]:
     """Writes one translated label on img (orig = untouched reference). → (status, info)."""
@@ -600,8 +716,19 @@ def render_label(img, orig, text: str, translation: str, an: dict, font_path: st
             h_line = int(h / (n_orig + 0.25 * (n_orig - 1)))
     longest = max(orig_lines, key=len)
     size_h = _fit_size(font_path, longest, h_line, "h")
+    if n_orig > 1:
+        bands = _ink_bands(hmask)
+        if len(bands) == n_orig:  # each printed line measured against its own text (descenders differ)
+            size_h = min(_fit_size(font_path, ln, b1 - b0, "h") for ln, (b0, b1) in zip(orig_lines, bands))
+    elif subscript_formulas(longest) != longest:
+        # 'Mass of O2': the printed subscript hangs below the baseline -> measure with our own subscripts
+        size_h = _fit_size_rich(font_path, subscript_formulas(longest), h_line, "h")
     size_w = int(_fit_size(font_path, longest, r - l, "w") * 1.1)
     size0 = size_w if size_w < 0.75 * size_h else size_h
+    if not check_box:
+        # OCR text is exact: the printed width of the original line is a second, independent measure of the
+        # font size (the letter-height box also contains anti-aliased edge rows -> slightly too big letters)
+        size0 = min(size0, max(6, int(_fit_size_rich(font_path, subscript_formulas(longest), r - l, "w") * 1.04)))
     ref = Image.new("L", (max(8, r - l + 20), max(8, h_line + 20)), 0)
     fr = _font(font_path, size0)
     rb = fr.getbbox(longest)
@@ -614,37 +741,44 @@ def render_label(img, orig, text: str, translation: str, an: dict, font_path: st
     words = translation.split()
     one = [translation]
     two = _split_lines(words, 2)
-    same_n = _split_lines(words, n_orig) if n_orig > 2 else None
+    same_n = _split_like(words, orig_lines) if n_orig >= 2 else None
     order: list = []
     if n_orig >= 2:  # a label printed in N lines is first written in N lines, from the same top
         first = same_n or two
         if first:
             order += [(sc, first) for sc in (1.0, 0.92, 0.85, 0.78)]
     order += [(sc, one) for sc in (1.0, 0.92, 0.85, 0.78)]
-    if two:
-        order += [(sc, two) for sc in (1.0, 0.92, 0.85)]
+    if two:  # a one-line label written in two lines must not become twice as tall
+        order += [(sc, two) for sc in ((1.0, 0.92, 0.85) if n_orig >= 2 else (0.85, 0.78))]
+    more = _split_lines(words, n_orig + 1) if n_orig >= 2 else None
+    if more:  # e.g. a 3-line table header whose translation is longer
+        order += [(sc, more) for sc in (1.0, 0.92, 0.85)]
     order += [(0.70, one)] + ([(sc, two) for sc in (0.78, 0.70)] if two else [])
 
     chosen = None
     for scale, lines in order:
         size = max(6, int(size0 * scale))
         f = _font(fpath, size)
-        bbs = [f.getbbox(ln) for ln in lines]
+        bbs = [_rich_bbox(f, ln) for ln in lines]
         tw = max(bb[2] - bb[0] for bb in bbs)
         lh = max(bb[3] - bb[1] for bb in bbs)
         gap = max(1, int(lh * 0.25))
         step_c = pitch if (pitch and len(lines) == n_orig and pitch >= lh) else lh + gap
         th = lh + step_c * (len(lines) - 1)
-        top = int(round((t + b) / 2 - th / 2)) if len(lines) == 1 else t
+        # one-line original: centred on it (also when written in two lines); N-line original: same top
+        top = int(round((t + b) / 2 - th / 2)) if (len(lines) == 1 or n_orig == 1) else t
         for x0 in (l, r - tw, int(round((l + r) / 2 - tw / 2))):
             rect = (int(x0) - 1, top - 1, int(x0) + tw + 1, top + th + 1)
             if rect[0] < 0 or rect[1] < 0 or rect[2] > W or rect[3] > H or any(_overlaps(rect, o) for o in taken):
                 continue
             mx, my = max(3, int(0.3 * h)), max(2, int(0.3 * h))
             # the text itself must fit in the image; the safety margin around it is clipped at the image edge
-            # (a label touching the border was rejected as "skip_space" before)
+            # (a label touching the border was rejected as "skip_space" before). Inside the text rect only the
+            # own letters may be there; in the margin also what was already that close to the original label
+            # (an arrow 4 px above "Multiply by molar mass" does not block the translation)
             mrect = (max(0, rect[0] - mx), max(0, rect[1] - my), min(W, rect[2] + mx), min(H, rect[3] + my))
-            if _region_free(orig, mrect, bg, ebox):
+            near = (ebox[0] - mx, ebox[1] - my, ebox[2] + mx, ebox[3] + my)
+            if _region_free(orig, rect, bg, ebox) and _region_free(orig, mrect, bg, near):
                 chosen = (size, lines, int(x0), top, rect, f, bbs, lh, gap)
                 break
         if chosen:
@@ -657,11 +791,28 @@ def render_label(img, orig, text: str, translation: str, an: dict, font_path: st
     step = pitch if (pitch and len(lines) == n_orig and pitch >= lh) else lh + gap
     y = top
     for ln, bb in zip(lines, bbs):
-        d.text((x0 - bb[0], y - bb[1]), ln, font=f, fill=color)
+        _rich_draw(d, (x0 - bb[0], y - bb[1]), ln, f, color)
         y += step
     taken.append(rect)
     return "replaced", {"size": size, "size0": size0, "lines": len(lines), "bold": is_bold, "rect": list(rect),
                         "erase_box": list(ebox), "bg_close": an.get("bg_close")}
+
+
+_SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+_ELEMENTS = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr
+Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re
+Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr""".split())
+
+
+def subscript_formulas(text: str) -> str:
+    """'Masa O2' -> 'Masa O₂': digits inside a chemical formula token are printed as subscripts in figures."""
+    def fix(m):
+        tok = m.group(0)
+        if re.fullmatch(r"\d*(?:[A-Z][a-z]?\d*)+", tok) and re.search(r"[A-Za-z]\d", tok) \
+                and all(e in _ELEMENTS for e in re.findall(r"[A-Z][a-z]?", tok)):
+            return re.sub(r"(?<=[A-Za-z)])(\d+)", lambda d: d.group(1).translate(_SUB), tok)
+        return tok
+    return re.sub(r"[A-Za-z0-9]+", fix, text or "")
 
 
 def replace_image_labels_safe(
@@ -704,6 +855,10 @@ def replace_image_labels_safe(
             continue
         if _norm_txt(lb.translation) == _norm_txt(lb.text):
             lb.status = "same"
+            continue
+        lb.translation = subscript_formulas(lb.translation)
+        if re.search(r"\S{25,}", lb.translation or ""):
+            lb.status = "glued"  # words glued together (OCR without spaces copied by the translator)
             continue
         an = analyse_label(orig, lb.bbox, exact=lb.info.get("source") == "ocr")
         if not an.get("ok"):
@@ -829,6 +984,28 @@ def _read_crop(img, rect, eng, call_vision) -> str:
 def _similar(got: str, exp: str) -> tuple[float, float]:
     g, e = _strip_acc(_norm_txt(got)), _strip_acc(_norm_txt(exp))
     if not g or g == "none" or not e:
+        return 0.0, 0.0
+    sim = difflib.SequenceMatcher(None, g, e).ratio()
+    if (e in g or g in e) and min(len(g), len(e)) / max(1, max(len(g), len(e))) >= 0.85:
+        sim = max(sim, 0.9)
+    return sim, len(g) / max(1, len(e))
+
+
+_RE_CJK = re.compile(r"[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]")
+
+
+def _compact(s: str, drop_cjk: bool = True) -> str:
+    s = _strip_acc((s or "").lower())
+    if drop_cjk:
+        s = _RE_CJK.sub("", s)
+    return re.sub(r"[\W_]+", "", s)
+
+
+def _similar_compact(got: str, exp: str) -> tuple[float, float]:
+    """OCR read-back vs. written text, ignoring spaces, punctuation and accents (RapidOCR glues words and does
+    not know Polish letters: 'Masamolowa' == 'Masa molowa')."""
+    g, e = _compact(got, drop_cjk=not _RE_CJK.search(exp or "")), _compact(exp, drop_cjk=False)
+    if not g or not e:
         return 0.0, 0.0
     sim = difflib.SequenceMatcher(None, g, e).ratio()
     if (e in g or g in e) and min(len(g), len(e)) / max(1, max(len(g), len(e))) >= 0.85:
@@ -1034,6 +1211,112 @@ def _has_leader(img, box) -> bool:
     return False
 
 
+_DASHES = "-–—―_~=‐‑‒−"
+
+
+def _trim_line_ends(img, box, left: bool, right: bool):
+    """A leader line read by OCR as '-' at the start/end of the text: move the box edge past the straight
+    line (columns whose dark pixels are one thin run), so the line itself is not erased."""
+    l, t, r, b = box
+    h = max(4, b - t)
+    gray = img.convert("L").crop((l, t, r, b))
+    gw, gh = gray.size
+    px = gray.load()
+    thin = max(3, int(0.2 * h))
+
+    def line_like(x: int) -> bool:
+        ys = [y for y in range(gh) if px[x, y] < 140]
+        if not ys:
+            return True
+        return len(ys) <= thin and ys[-1] - ys[0] < thin + 1
+    nl, nr = 0, gw
+    if left:
+        x = 0
+        while x < gw and line_like(x):
+            x += 1
+        nl = max(0, x - 1)
+    if right:
+        x = gw - 1
+        while x > nl and line_like(x):
+            x -= 1
+        nr = min(gw, x + 2)
+    if nr - nl < 0.4 * gw:
+        return box
+    return (l + nl, t, l + nr, b)
+
+
+def _formula_like(text: str) -> bool:
+    """Formula / symbol / number line that must keep its original pixels and is never glued to a word label
+    ('C8H18', 'KCl' read as 'KCI', 'CH2', '1300', 'AM')."""
+    t = (text or "").strip()
+    if not t or no_translate_reason(t):
+        return True
+    c = t.replace(" ", "")
+    if len(c) <= 6 and sum(1 for ch in c if ch.islower()) <= 1 and any(ch.isupper() for ch in c) \
+            and re.fullmatch(r"[A-Za-z0-9()\[\]+\-−⁺⁻₀-₉⁰-⁹.,]+", c):
+        return True
+    return not re.search(r"[^\W\d_]{2,}", t)  # no word of 2+ letters at all
+
+
+def clean_ocr_lines(img, lines: list[dict]) -> tuple[list[dict], list[dict]]:
+    """→ (word lines, kept lines). Lines with CJK glyphs inside Latin text are OCR artefacts of arrows and bonds
+    ('个个', 'H一C三N：') and are dropped; dashes of leader lines are cut off the text and the box."""
+    words, kept = [], []
+    n_cjk = sum(len(_RE_CJK.findall(ln["text"])) for ln in lines)
+    n_lat = sum(len(re.findall(r"[A-Za-z]", ln["text"])) for ln in lines)
+    latin_figure = n_lat > n_cjk  # a figure of a Latin-script book: CJK glyphs there are arrows / bonds
+    for ln in lines:
+        t = ln["text"]
+        cjk = len(_RE_CJK.findall(t))
+        if cjk and (latin_figure or cjk < 0.5 * len(t.replace(" ", ""))):
+            continue  # artefact; its pixels stay untouched
+        s0 = t.lstrip(_DASHES + " ")
+        s1 = s0.rstrip(_DASHES + " ")
+        if not s1:
+            continue
+        if s0 != t or s1 != s0:
+            ln = dict(ln, text=s1, box=_trim_line_ends(img, ln["box"], s0 != t, s1 != s0))
+        (kept if _formula_like(ln["text"]) else words).append(ln)
+    return words, kept
+
+
+def merge_row_fragments(lines: list[dict]) -> list[dict]:
+    """RapidOCR sometimes cuts one printed line into two boxes ('…could be significan t' + 't(measured), …'),
+    which then overlap. Pieces on the same row that touch or overlap are joined; a letter read twice at the
+    seam is dropped."""
+    rest = sorted(lines, key=lambda d: (d["box"][0], d["box"][1]))
+    out: list[dict] = []
+    for ln in rest:
+        merged = False
+        for o in out:
+            a, b = o["box"], ln["box"]
+            ha, hb = a[3] - a[1], b[3] - b[1]
+            vo = min(a[3], b[3]) - max(a[1], b[1])
+            if vo < 0.6 * min(ha, hb) or max(ha, hb) > 1.4 * max(1, min(ha, hb)):
+                continue
+            gap = b[0] - a[2]
+            if gap > 0.45 * max(ha, hb) or b[0] < a[0]:
+                continue
+            ta, tb = o["text"], ln["text"]
+            if gap < 0:
+                cw = (a[2] - a[0]) / max(1, len(ta))
+                k = max(1, int(round(-gap / max(1.0, cw))))
+                for kk in range(min(k + 1, len(ta), len(tb)), 0, -1):
+                    if ta[-kk:].lower() == tb[:kk].lower():
+                        tb = tb[kk:]
+                        break
+                joined = ta + tb
+            else:
+                joined = ta + " " + tb
+            o.update(text=joined.strip(), box=(a[0], min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])),
+                     score=min(o["score"], ln["score"]), angle=max(abs(o["angle"]), abs(ln["angle"])))
+            merged = True
+            break
+        if not merged:
+            out.append(dict(ln))
+    return out
+
+
 def group_ocr_lines(img, lines: list[dict]) -> list[dict]:
     """Joins printed lines of ONE label ("Volume" / "of pure" / "substance A") into a phrase, so it is translated
     naturally. Lines are joined when they are directly under each other (gap ≤ 0.75 line height), of similar
@@ -1092,6 +1375,8 @@ def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]
     except Exception as err:
         return [], "rapidocr", f"error:{str(err)[:200]}"
     lines = [ln for ln in lines if ln["text"] and ln["score"] >= MIN_OCR_SCORE]
+    lines, _kept = clean_ocr_lines(img, lines)
+    lines = merge_row_fragments(lines)
     if not lines:
         return [], "rapidocr", "none"
     labels: list[LabelBox] = []
@@ -1105,7 +1390,9 @@ def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]
             continue
         lb = LabelBox(text=txt, translation="", bbox=(l, t, r, b), confidence=max(MIN_LABEL_CONFIDENCE, g["score"]))
         lb.info.update({"source": "ocr", "line_texts": g["line_texts"], "score": round(g["score"], 3)})
-        if g["angle"] > MAX_TILT_DEG and abs(g["angle"] - 180) > MAX_TILT_DEG:
+        # text running vertically (rotated axis title "Energy (kJ)"): one "line" much taller than wide
+        vertical = (b - t) / max(1, len(g["line_texts"])) > 1.5 * max(1, r - l) and len(txt.replace(" ", "")) >= 3
+        if vertical or (g["angle"] > MAX_TILT_DEG and abs(g["angle"] - 180) > MAX_TILT_DEG):
             lb.status = "tilted"
             lb.confidence = 0.0  # all-or-nothing: a tilted word label keeps the whole illustration original
         key = _norm_txt(txt) + f"@{l // 20},{t // 20}"
@@ -1115,6 +1402,11 @@ def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]
         labels.append(lb)
         if len(labels) >= MAX_LABELS_PER_IMAGE:
             break
+    for i in range(len(labels)):  # two labels sharing pixels cannot be rewritten safely -> keep the original
+        for j in range(i + 1, len(labels)):
+            if _overlaps(labels[i].bbox, labels[j].bbox):
+                for lb in (labels[i], labels[j]):
+                    lb.status, lb.confidence = "overlap", 0.0
     return labels, "rapidocr", ("ok" if labels else "none")
 
 
@@ -1248,7 +1540,7 @@ def translate_book_images_safe(
 ) -> dict:
     """Phase 2b runner over the illustrations referenced in chunk_sections.
     ocr_engine: 'rapidocr' (local OCR boxes, 0 tokens, model only translates) or 'aiocr' (Vision model reads).
-    Results are cached in progress['translated_images'] under '<file>|<lang>|v4|ocr|ai'; read errors are not cached."""
+    Results are cached in progress['translated_images'] under '<file>|<lang>|v5|ocr|ai'; read errors are not cached."""
     use_ocr = str(ocr_engine or "").lower() == "rapidocr"
     stats = {"checked": 0, "applied": 0, "kept_original": 0, "cached": 0, "no_text": 0, "errors": 0, "labels": 0,
              "mixed": 0}
@@ -1341,7 +1633,7 @@ def translate_book_images_safe(
         verify_fn = None
         if verify and use_ocr:
             def verify_fn(im, rect, translation):  # noqa: E306 — RapidOCR reads the written label back
-                sim, cov = _similar(_ocr_read_crop(im, rect, rapid_engine), translation)
+                sim, cov = _similar_compact(_ocr_read_crop(im, rect, rapid_engine), translation)
                 return sim >= 0.75 and cov >= 0.7
         elif verify:
             eng_v = next((e for e in v_chain if (e.get("model_id") or "") == model), None)
@@ -1355,7 +1647,7 @@ def translate_book_images_safe(
             shutil.copy2(cur_path, orig_path)
         res = replace_image_labels_safe(orig_path, cur_path, word_labels, target_lang=lang, min_confidence=min_confidence,
                                         min_ready_ratio=min_ready_ratio, verify_fn=verify_fn)
-        left = [lb.text for lb in word_labels if lb.status != "replaced"]
+        left = [lb.text for lb in word_labels if lb.status not in ("replaced", "same")]
         entry = {"status": "applied" if res.get("applied") else "kept_original", "engine": model,
                  "replaced": res.get("replaced", 0), "total": len(word_labels),
                  "labels": [{"text": lb.text, "translation": lb.translation, "status": lb.status,
