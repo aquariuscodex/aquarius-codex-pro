@@ -53,6 +53,22 @@ if _ACX_ROOT not in sys.path:
     sys.path.insert(0, _ACX_ROOT)
 
 from acx_core.config import AuditReport, BookProfile, ChunkArtifact, EngineSpec, Preset, RunConfig  # noqa: E402
+from acx_core.logger import (  # noqa: E402
+    TeeLogger as _CoreTeeLogger,
+    cleanup_old_logs,
+    emit_progress,
+    mask_secrets,
+)
+from acx_core.paths import (  # noqa: E402
+    APP_DIR,
+    BACKUP_DIR,
+    CACHE_DIR,
+    GLOSSARY_DIR,
+    LOGS_DIR,
+    PDF_OUT_DIR,
+    compute_page_sha256,
+    page_cache_path,
+)
 from acx_core.state import (  # noqa: E402
     _PROGRESS_LOCK,
     compute_file_fingerprint,
@@ -64,6 +80,9 @@ from acx_core.state import (  # noqa: E402
 from acx_core.shared.latex import (  # noqa: E402
     _ARRAY_BLOCK_RE,
     _BR,
+    _DISPLAY_MATH_RE,
+    _INLINE_DOLLAR_RE,
+    _INLINE_PAREN_RE,
     _JSON_LATEX_ESC_RE,
     _LATEX_CTRL_FIX,
     _LATEX_CTRL_RES,
@@ -82,8 +101,11 @@ from acx_core.shared.latex import (  # noqa: E402
     _SUB,
     _SUP,
     _escape_latex_in_json_text,
+    _is_valid_inline_math,
     _ltx_script,
     _ltx_wrap,
+    _protect_latex_tokens,
+    _restore_latex_tokens,
     count_raw_latex,
     display_math_arrays_to_tables,
     latex_to_readable_html,
@@ -91,6 +113,113 @@ from acx_core.shared.latex import (  # noqa: E402
     merge_split_display_math,
     repair_latex_control_chars,
     strip_numeric_dollar_math,
+)
+from acx_core.llm.prompts import (  # noqa: E402
+    DEFAULT_PROMPT_TEMPLATE,
+    DEFAULT_RULES_TEMPLATE,
+    SCIENTIFIC_DRAFT_PROMPT,
+    SCIENTIFIC_GLOSSARY_NOTE,
+    format_rules_prompt,
+)
+from acx_core.llm.router import (  # noqa: E402
+    _COOLDOWN_LOCK,
+    _DEAD_API_KEYS,
+    _DEAD_KEY_HASHES,
+    _DEAD_MODELS,
+    _ENGINE_EWMA_SEC,
+    _ENGINE_IN_FLIGHT,
+    _ENGINE_TIMEOUT_STREAK,
+    _MODEL_COOLDOWN_FILE,
+    _MODEL_COOLDOWN_UNTIL,
+    _MODEL_REJECT_STREAK,
+    _QUOTA_STATE_FILE,
+    _clear_model_cooldown_state,
+    _eng_sig,
+    _has_valid_api_key,
+    _is_engine_cooling,
+    _is_google_translate_engine,
+    _key_hash,
+    _load_model_cooldown_state,
+    _load_quota_state,
+    _mark_model_cooldown,
+    _mark_model_dead,
+    _mark_provider_dead,
+    _order_draft_chain_by_cooldown,
+    _order_engines_by_health,
+    _remember_quota_exhausted,
+    _save_model_cooldown_state,
+    _supervisor_acquire,
+    _supervisor_record_success,
+    _supervisor_record_timeout,
+    _supervisor_release,
+    is_fatal_auth_or_billing_error,
+    is_hard_quota_exhausted,
+    is_model_not_found_error,
+    is_rate_limit_error,
+    wait_for_rate_limit,
+)
+from acx_core.llm.client import (  # noqa: E402
+    _ORIG_URLOPEN,
+    _RPM_KEY_LOCKS,
+    _RPM_LAST_TS,
+    _RPM_META_LOCK,
+    _SafeResponse,
+    _StreamLoopAborted,
+    _acquire_rpm_slot,
+    _apply_llm_controls,
+    _detect_tail_ngram_loop,
+    _extract_choice_text,
+    _is_transient_conn_error,
+    _parse_chat_json_body,
+    _read_sse_chat_response,
+    configure_client,
+    safe_chat_completion,
+    safe_urlopen,
+)
+from acx_core.llm.google_client import (  # noqa: E402
+    _GCT_ALLOW,
+    _GCT_KEY,
+    _GCT_LIMIT,
+    _GCT_LOCK,
+    _GCT_PROBE_EVERY_S,
+    _GCT_STATE,
+    _GCT_URL,
+    _GCT_USAGE_FILE,
+    _GT_429_DELAYS,
+    _GT_COOLDOWN_FILE,
+    _GT_COOLDOWN_STEPS,
+    _GT_FIRST_WAITS,
+    _GT_GENTLE_GAP_S,
+    _GT_GET_BATCH,
+    _GT_LONG_WAITS,
+    _GT_MIN_SPLIT,
+    _GT_POST_BATCH,
+    _GT_POST_OK,
+    _GT_STATE,
+    _GT_STATE_LOCK,
+    _GT_URL,
+    _GTRateLimited,
+    _gct_fallback,
+    _gct_month,
+    _gct_save_usage,
+    _gct_translate,
+    _google_translate_segment,
+    _gt_cooldown_remaining,
+    _gt_current_waits,
+    _gt_load_cooldown,
+    _gt_on_blocked,
+    _gt_on_rate_limited,
+    _gt_on_success,
+    _gt_pace,
+    _gt_parse,
+    _gt_request_get,
+    _gt_request_post,
+    _gt_save_cooldown,
+    _gt_split_half,
+    configure_google_client,
+    gct_available,
+    gct_load_usage,
+    translate_text_google_free as _core_translate_text_google_free,
 )
 from acx_core.shared.html_utils import (  # noqa: E402
     _ZW_CHARS_RE as _QG_ZW_RE,
@@ -233,6 +362,13 @@ if RUN_PROFILE == "eco":
     QUALITY_GATE_MAX_PASSES = min(QUALITY_GATE_MAX_PASSES, 1)
 elif RUN_PROFILE == "premium":
     QUALITY_GATE_MAX_PASSES = max(QUALITY_GATE_MAX_PASSES, 2)
+configure_client(
+    use_streaming=USE_STREAMING,
+    cloud_idle_timeout=CLOUD_STREAM_IDLE_TIMEOUT,
+    ai_temperature=AI_TEMPERATURE,
+    disable_reasoning=DISABLE_REASONING,
+)
+configure_google_client(run_profile=RUN_PROFILE, scientific_mode=SCIENTIFIC_MODE)
 # v1.7.9w: Tylko lokalny + szkic przez Google Translate (model lokalny robi korektę)
 LOCAL_GT_DRAFT = os.environ.get("AQUARIUS_LOCAL_GT_DRAFT", "0").strip() == "1"
 # v1.8.1: „Vision 0.5” — szybki wzrokowy audyt książki przed tłumaczeniem (ok. 20 stron, kilka wywołań Vision);
@@ -278,95 +414,9 @@ BOOK_HEADING_BOLD = os.environ.get("AQUARIUS_HEADING_BOLD", "1").strip() != "0"
 BOOK_HEADING_UNDERLINE = os.environ.get("AQUARIUS_HEADING_UNDERLINE", "0").strip() == "1"
 
 
-def _apply_llm_controls(payload: dict, api_url: str, model_id: str, apply_temperature: bool = True) -> dict:
-    """Ustawia kreatywność (temperature) oraz wyłącza ukryte myślenie (Reasoning) dla obsługiwanych silników."""
-    if apply_temperature:
-        payload["temperature"] = AI_TEMPERATURE
-    if DISABLE_REASONING:
-        u_low = (api_url or "").lower()
-        m_low = (model_id or "").lower()
-        if "api.z.ai" in u_low or "bigmodel.cn" in u_low:
-            payload["thinking"] = {"type": "disabled"}
-        elif u_low.startswith("http://") and any(
-            k in m_low for k in ("gemma-4", "qwen3", "gpt-oss", "thinking", "reasoner", "-r1", "qwq")
-        ):
-            payload["reasoning_effort"] = "none"
-        elif "generativelanguage.googleapis.com" in u_low and any(
-            k in m_low for k in ("flash", "lite", "gemini-2.5", "gemini-3")
-        ):
-            payload["reasoning_effort"] = "none"
-        elif "openrouter.ai" in u_low and any(
-            k in m_low for k in ("gemini", "flash", "qwen3", "thinking", "reasoner", "-r1", "qwq")
-        ):
-            payload["reasoning"] = {"effort": "none", "exclude": True}
-        elif "api.groq.com" in u_low and "gpt-oss" in m_low:
-            payload["reasoning_effort"] = "low"
-    return payload
-
-SCIENTIFIC_DRAFT_PROMPT = (
-    "SCIENTIFIC / TECHNICAL DOCUMENT MODE (Mathematics, Physics, Chemistry, Engineering): "
-    "Preserve ALL mathematical formulas, equations, chemical formulas, reaction arrows, Greek letters, "
-    "variable symbols, subscripts/superscripts, and SI units EXACTLY as in the source. "
-    "Keep LaTeX math delimiters ($...$, $$...$$, \\(...\\), \\[...\\]) and LaTeX commands intact — "
-    "NEVER translate LaTeX commands, variable names, chemical symbols, or units; translate only prose and words inside \\text{...}. "
-    "Use precise academic terminology."
-)
-
-SCIENTIFIC_GLOSSARY_NOTE = (
-    "This is a scientific/technical text (mathematics, physics, chemistry, engineering). "
-    "Prioritize domain terms, laws, theorems, physical phenomena, and chemical compound names; "
-    "SKIP pure equations, single-letter variables, chemical symbols (e.g. H2O, NaCl), and SI units.\n"
-)
-
+# _apply_llm_controls, SCIENTIFIC_DRAFT_PROMPT, SCIENTIFIC_GLOSSARY_NOTE,
+# _is_valid_inline_math, _protect_latex_tokens, _restore_latex_tokens imported from acx_core above.
 _MATH_SVG_COUNTER = 0
-_DISPLAY_MATH_RE = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", flags=re.DOTALL)
-_INLINE_PAREN_RE = re.compile(r"\\\((.+?)\\\)", flags=re.DOTALL)
-_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^\n$]{1,320}?)(?<=\S)\$(?!\$)(?!\d)")
-
-
-def _is_valid_inline_math(expr: str) -> bool:
-    s = (expr or "").strip()
-    if not s or len(s) > 320:
-        return False
-    if re.fullmatch(r"\d+(?:[.,\s]\d+)*", s):
-        return False
-    if re.search(r"[\\^_=+\-*/<>|{}()\[\]≤≥≠≈∞∑∫∂√±×÷·→←⇌α-ωΑ-Ω]", s):
-        return True
-    if len(s) <= 4 and re.fullmatch(r"[A-Za-z][A-Za-z0-9']*", s):
-        return True
-    return False
-
-
-def _protect_latex_tokens(text: str, include_inline_dollar: bool = True) -> tuple[str, dict[str, str]]:
-    """Zamienia wyrażenia LaTeX na bezpieczne tokeny przed Google Translate lub parserem Markdown."""
-    if not text:
-        return text, {}
-    math_map: dict[str, str] = {}
-
-    def _store(val: str, is_block: bool) -> str:
-        prefix = "ACXMATHBLK" if is_block else "ACXMATHINL"
-        tok = f"{prefix}{len(math_map):04d}END"
-        math_map[tok] = val
-        return f"\n\n{tok}\n\n" if is_block else tok
-
-    out = _DISPLAY_MATH_RE.sub(lambda m: _store(m.group(0), True), text)
-    out = _INLINE_PAREN_RE.sub(lambda m: _store(m.group(0), False), out)
-    if include_inline_dollar:
-        def _sub_inline(m):
-            if _is_valid_inline_math(m.group(1)):
-                return _store(m.group(0), False)
-            return m.group(0)
-        out = _INLINE_DOLLAR_RE.sub(_sub_inline, out)
-    return out, math_map
-
-
-def _restore_latex_tokens(text: str, math_map: dict[str, str]) -> str:
-    if not math_map or not text:
-        return text
-    out = text
-    for tok, orig in math_map.items():
-        out = re.sub(re.escape(tok), lambda _, v=orig: v, out, flags=re.IGNORECASE)
-    return out
 
 
 def _markdown_to_html(md_text: str) -> str:
@@ -1588,950 +1638,21 @@ def _localize_live_log_text(text: str, lang: str | None = None) -> str:
     return "".join(out_lines)
 
 
-class TeeLogger:
+class TeeLogger(_CoreTeeLogger):
+    """Thin subclass wiring live i18n log localization on top of acx_core.logger.TeeLogger."""
+
     def __init__(self, log_path: str, original_stream):
-        self.terminal = original_stream
-        self.log_file = open(log_path, "a", encoding="utf-8", buffering=1)
-        self._lock = threading.Lock()
-        self._tls = threading.local()
-        # v1.8.1: okno programu dostaje log przez kolejkę — gdy nie odbiera (uśpione/zamknięte okno),
-        # tłumaczenie i plik logu idą dalej zamiast stanąć na zapisie do potoku
-        self._term_q: queue.Queue = queue.Queue()
-        self._term_dead = False
-        self._term_thread = threading.Thread(target=self._term_writer, daemon=True)
-        self._term_thread.start()
-        try:
-            import atexit
-            atexit.register(self._drain_quick)
-        except Exception:
-            pass
-
-    def _drain_quick(self):
-        _t_end = time.time() + 3
-        while self._term_q.unfinished_tasks and time.time() < _t_end and not self._term_dead:
-            time.sleep(0.05)
-
-    def _term_writer(self):
-        while True:
-            item = self._term_q.get()
-            if item is None:
-                self._term_q.task_done()
-                break
-            if not self._term_dead:
-                try:
-                    self.terminal.write(item)
-                    self.terminal.flush()
-                except Exception:
-                    self._term_dead = True  # okno programu zamknięte — dalej tylko plik logu
-            self._term_q.task_done()
-
-    def _emit_locked(self, text: str):
-        if not text:
-            return
-        if _UI_LOG_LANG != "pl":
-            text = _localize_live_log_text(text, _UI_LOG_LANG)
-        if not self.log_file.closed:
-            self.log_file.write(text)
-            self.log_file.flush()
-        self._term_q.put(text)
-
-    def write(self, message):
-        if not message:
-            return
-        buf = getattr(self._tls, "buf", "") + message
-        if "\n" in buf:
-            idx = buf.rfind("\n") + 1
-            to_emit, self._tls.buf = buf[:idx], buf[idx:]
-            with self._lock:
-                self._emit_locked(to_emit)
-        else:
-            self._tls.buf = buf
-
-    def flush(self):
-        rem = getattr(self._tls, "buf", "")
-        if rem:
-            self._tls.buf = ""
-            with self._lock:
-                self._emit_locked(rem)
-        with self._lock:
-            if not self.log_file.closed:
-                self.log_file.flush()
-
-    def close(self):
-        self.flush()
-        # poczekaj chwilę, aż okno programu odbierze resztę logu (bez blokowania na zawsze)
-        _t_end = time.time() + 5
-        while self._term_q.unfinished_tasks and time.time() < _t_end and not self._term_dead:
-            time.sleep(0.05)
-        with self._lock:
-            try:
-                if not self.log_file.closed:
-                    self.log_file.flush()
-                    self.log_file.close()
-            except Exception:
-                pass
-
-
-def emit_progress(percent: int, stage: str = ""):
-    pct = max(0, min(100, int(percent)))
-    print(f"@@PROGRESS:{pct}|{stage}@@", flush=True)
-
-
-def cleanup_old_logs(logs_dir: str, retention_days: int = 7, keep_min: int = 5) -> int:
-    if not retention_days or retention_days <= 0 or not os.path.isdir(logs_dir):
-        return 0
-    cutoff = time.time() - (retention_days * 86400)
-    files = []
-    for name in os.listdir(logs_dir):
-        full_path = os.path.join(logs_dir, name)
-        if os.path.isfile(full_path) and name.lower().endswith((".txt", ".log")):
-            try:
-                files.append((os.path.getmtime(full_path), full_path))
-            except OSError:
-                pass
-    files.sort(key=lambda x: x[0], reverse=True)
-    removed = 0
-    for _, path in [item for item in files[keep_min:] if item[0] < cutoff]:
-        try:
-            os.remove(path)
-            removed += 1
-        except OSError:
-            pass
-    return removed
-
-
-_DEAD_API_KEYS: set[tuple[str, str]] = set()
-_DEAD_MODELS: set[tuple[str, str]] = set()
-
-
-def _mark_provider_dead(api_url: str, api_key: str, reason: str = "HTTP 401/402/403"):
-    u = (api_url or "").strip().rstrip("/").lower()
-    k = (api_key or "").strip()
-    if not u or "translate.googleapis.com" in u:
-        return
-    if (u, k) not in _DEAD_API_KEYS:
-        _DEAD_API_KEYS.add((u, k))
-        print(f"🚫 Dostawca ({u}) wyłączony na resztę sesji ({reason}) — pomijam w kolejnych krokach.", flush=True)
-
-
-# v1.7.9b: wyczerpany limit dzienny/miesięczny pamiętamy MIĘDZY książkami w kolejce (każda książka to osobny
-# proces) — wcześniej każda książka traciła zapytanie na Groq z HTTP 429 (TPD). Klucz API zapisujemy tylko jako skrót.
-_QUOTA_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "provider_quota_state.json")
-_DEAD_KEY_HASHES: set[tuple[str, str]] = set()
-
-
-def _key_hash(api_key: str) -> str:
-    return hashlib.sha256((api_key or "").strip().encode("utf-8")).hexdigest()[:16]
-
-
-def _remember_quota_exhausted(api_url: str, api_key: str, err_body: str) -> None:
-    u = (api_url or "").strip().rstrip("/").lower()
-    if not u or u.startswith("http://"):
-        return
-    wait_s = 0
-    m_w = re.search(r"try again in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:([\d.]+)s)?", str(err_body or ""), flags=re.IGNORECASE)
-    if m_w and any(m_w.groups()):
-        wait_s = int(m_w.group(1) or 0) * 3600 + int(m_w.group(2) or 0) * 60 + int(float(m_w.group(3) or 0))
-    low = str(err_body or "").lower()
-    floor_s = 6 * 3600 if ("month" in low or "trial" in low) else 3600
-    until = time.time() + max(wait_s, floor_s)
-    try:
-        os.makedirs(os.path.dirname(_QUOTA_STATE_FILE), exist_ok=True)
-        try:
-            with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
-                st = json.load(f)
-            if not isinstance(st, dict):
-                st = {}
-        except Exception:
-            st = {}
-        now = time.time()
-        st = {k: v for k, v in st.items() if isinstance(v, (int, float)) and v > now}
-        st[f"{u}|{_key_hash(api_key)}"] = until
-        with open(_QUOTA_STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(st, f, indent=1)
-    except Exception:
-        pass
-
-
-def _load_quota_state() -> None:
-    try:
-        with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
-            st = json.load(f)
-    except Exception:
-        return
-    now = time.time()
-    for k, until in (st or {}).items():
-        if not isinstance(until, (int, float)) or until <= now or "|" not in k:
-            continue
-        u, kh = k.rsplit("|", 1)
-        if (u, kh) not in _DEAD_KEY_HASHES:
-            _DEAD_KEY_HASHES.add((u, kh))
-            print(
-                f"⏭️ Dostawca ({u}) pominięty — limit dzienny/miesięczny wyczerpany przy poprzedniej książce "
-                f"(ponowna próba po {datetime.fromtimestamp(until).strftime('%H:%M')}).",
-                flush=True,
-            )
-
-
-def _mark_model_dead(api_url: str, model_id: str, reason: str = "HTTP 404 model_not_found"):
-    u = (api_url or "").strip().rstrip("/").lower()
-    m = (model_id or "").strip().lower()
-    if not u or not m or "translate.googleapis.com" in u:
-        return
-    if (u, m) not in _DEAD_MODELS:
-        _DEAD_MODELS.add((u, m))
-        print(f"🚫 Model '{model_id}' ({u}) wyłączony na resztę sesji ({reason}) — pomijam w kolejnych krokach.", flush=True)
-
-_COOLDOWN_LOCK = threading.Lock()
-_MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
-_MODEL_REJECT_STREAK: dict[tuple[str, str], int] = {}
-_ENGINE_IN_FLIGHT: dict[tuple[str, str], int] = {}
-_ENGINE_EWMA_SEC: dict[tuple[str, str], float] = {}
-_ENGINE_TIMEOUT_STREAK: dict[tuple[str, str], int] = {}
-_MODEL_COOLDOWN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "model_cooldown_state.json")
-
-
-def _eng_sig(api_url: str, model_id: str) -> tuple[str, str]:
-    return (
-        (api_url or "").strip().rstrip("/").lower(),
-        (model_id or "").strip().lower(),
-    )
-
-
-def _save_model_cooldown_state(sig: tuple[str, str], cooldown_sec: int, streak: int, reason: str) -> None:
-    if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
-        return
-    try:
-        os.makedirs(os.path.dirname(_MODEL_COOLDOWN_FILE), exist_ok=True)
-        try:
-            with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-                st = json.load(fh)
-            if not isinstance(st, dict):
-                st = {}
-        except Exception:
-            st = {}
-        now = time.time()
-        st = {
-            k: v for k, v in st.items()
-            if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now
-        }
-        st[f"{sig[0]}|{sig[1]}"] = {
-            "until_ts": now + max(60, int(cooldown_sec)),
-            "streak": int(streak),
-            "reason": str(reason or "timeout")[:120],
-        }
-        with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
-            json.dump(st, fh, indent=1, ensure_ascii=False)
-    except Exception:
-        pass
-
-
-def _clear_model_cooldown_state(sig: tuple[str, str]) -> None:
-    if not sig[0] or not sig[1] or sig[0].startswith("http://"):
-        return
-    key = f"{sig[0]}|{sig[1]}"
-    try:
-        if not os.path.isfile(_MODEL_COOLDOWN_FILE):
-            return
-        with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-            st = json.load(fh)
-        if not isinstance(st, dict) or key not in st:
-            return
-        st.pop(key, None)
-        now = time.time()
-        st = {
-            k: v for k, v in st.items()
-            if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now
-        }
-        with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
-            json.dump(st, fh, indent=1, ensure_ascii=False)
-    except Exception:
-        pass
-
-
-def _load_model_cooldown_state() -> None:
-    try:
-        with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-            st = json.load(fh)
-    except Exception:
-        return
-    if not isinstance(st, dict):
-        return
-    now_wall = time.time()
-    now_mono = time.monotonic()
-    for k, info in st.items():
-        if not isinstance(info, dict) or "|" not in k:
-            continue
-        until_ts = float(info.get("until_ts", 0) or 0)
-        rem = until_ts - now_wall
-        if rem <= 5:
-            continue
-        u, m = k.split("|", 1)
-        sig = (u, m)
-        streak = max(1, int(info.get("streak", 1) or 1))
-        reason = str(info.get("reason") or "timeout")
-        with _COOLDOWN_LOCK:
-            _MODEL_COOLDOWN_UNTIL[sig] = max(_MODEL_COOLDOWN_UNTIL.get(sig, 0.0), now_mono + rem)
-            _ENGINE_TIMEOUT_STREAK[sig] = max(_ENGINE_TIMEOUT_STREAK.get(sig, 0), streak)
-        if streak >= 3:
-            _DEAD_MODELS.add(sig)
-        mins = max(1, int(round(rem / 60.0)))
-        print(
-            f"🧊 Nadzorca (pamięć kolejki): model '{m}' nadal w cooldownie przez ~{mins} min "
-            f"({reason}; ponowna próba po {datetime.fromtimestamp(until_ts).strftime('%H:%M')}).",
-            flush=True,
+        super().__init__(
+            log_path,
+            original_stream,
+            localize_fn=(lambda t: _localize_live_log_text(t, _UI_LOG_LANG) if _UI_LOG_LANG != "pl" else t),
+            mask_api_keys=True,
         )
 
 
-def _mark_model_cooldown(api_url: str, model_id: str, cooldown_sec: int = 300, reason: str = "timeout"):
-    sig = _eng_sig(api_url, model_id)
-    if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
-        return
-    with _COOLDOWN_LOCK:
-        _MODEL_COOLDOWN_UNTIL[sig] = time.monotonic() + cooldown_sec
-        cur_streak = max(1, _ENGINE_TIMEOUT_STREAK.get(sig, 1))
-    _save_model_cooldown_state(sig, cooldown_sec, cur_streak, reason)
-    mins = max(1, cooldown_sec // 60)
-    print(
-        f"🧊 Nadzorca: '{model_id}' w cooldownie na {mins} min ({reason}) — wolny silnik przejmuje zadanie.",
-        flush=True,
-    )
-
-
-def _is_engine_cooling(api_url: str, model_id: str) -> float:
-    """Zwraca pozostały czas cooldownu Nadzorcy (s) albo 0.0, jeśli silnik jest sprawny."""
-    sig = _eng_sig(api_url, model_id)
-    with _COOLDOWN_LOCK:
-        until = _MODEL_COOLDOWN_UNTIL.get(sig, 0.0)
-    rem = until - time.monotonic()
-    return rem if rem > 0 else 0.0
-
-
-def _order_draft_chain_by_cooldown(chain: list[dict]) -> list[dict]:
-    """Zachowuje kolejność priorytetów w łańcuchu Draft/EPUB, ale odsuwa silniki w cooldownie Nadzorcy na koniec."""
-    ready: list[dict] = []
-    cooling: list[tuple[float, dict]] = []
-    for eng in chain:
-        if _is_google_translate_engine(eng):
-            ready.append(eng)
-            continue
-        rem = _is_engine_cooling(eng.get("api_url", ""), eng.get("model_id", ""))
-        if rem > 0:
-            cooling.append((rem, eng))
-        else:
-            ready.append(eng)
-    cooling.sort(key=lambda x: x[0])
-    return ready + [e for _, e in cooling]
-
-
-def _supervisor_record_timeout(api_url: str, model_id: str, reason: str = "timeout 90s"):
-    """Eskaluje cooldown: 1. timeout -> 5/15 min, 2. z rzędu -> 15/45 min, 3. z rzędu -> wyłączenie z sesji (60 min)."""
-    sig = _eng_sig(api_url, model_id)
-    if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
-        return
-    with _COOLDOWN_LOCK:
-        streak = _ENGINE_TIMEOUT_STREAK.get(sig, 0) + 1
-        _ENGINE_TIMEOUT_STREAK[sig] = streak
-    low_r = (reason or "").lower()
-    is_heavy = any(k in low_r for k in ("glosariusz", "tytuł", "docutranslate"))
-    if streak >= 3:
-        _save_model_cooldown_state(sig, 3600, streak, f"3x z rzędu {reason}")
-        _mark_model_dead(api_url, model_id, f"3x z rzędu {reason}")
-    elif streak == 2:
-        _mark_model_cooldown(api_url, model_id, cooldown_sec=(2700 if is_heavy else 900), reason=f"2x z rzędu {reason}")
-    else:
-        _mark_model_cooldown(api_url, model_id, cooldown_sec=(900 if is_heavy else 300), reason=reason)
-
-
-def _supervisor_acquire(api_url: str, model_id: str):
-    sig = _eng_sig(api_url, model_id)
-    with _COOLDOWN_LOCK:
-        _ENGINE_IN_FLIGHT[sig] = _ENGINE_IN_FLIGHT.get(sig, 0) + 1
-
-
-def _supervisor_release(api_url: str, model_id: str):
-    sig = _eng_sig(api_url, model_id)
-    with _COOLDOWN_LOCK:
-        cur = _ENGINE_IN_FLIGHT.get(sig, 0)
-        _ENGINE_IN_FLIGHT[sig] = max(0, cur - 1)
-
-
-def _supervisor_record_success(api_url: str, model_id: str, elapsed_sec: float):
-    sig = _eng_sig(api_url, model_id)
-    with _COOLDOWN_LOCK:
-        was_recovering = _ENGINE_TIMEOUT_STREAK.get(sig, 0) > 0 or _MODEL_COOLDOWN_UNTIL.get(sig, 0.0) > 0.0
-        _ENGINE_TIMEOUT_STREAK[sig] = 0
-        _MODEL_REJECT_STREAK[sig] = 0
-        _MODEL_COOLDOWN_UNTIL.pop(sig, None)
-        prev = _ENGINE_EWMA_SEC.get(sig)
-        _ENGINE_EWMA_SEC[sig] = elapsed_sec if prev is None else (0.35 * elapsed_sec + 0.65 * prev)
-    if was_recovering:
-        _clear_model_cooldown_state(sig)
-        print(f"🟢 Nadzorca: model '{model_id}' wrócił do pełnej sprawności ({elapsed_sec:.1f} s).", flush=True)
-
-
-def _order_engines_by_health(chain: list[dict]) -> list[dict]:
-    """Nadzorca: eliminuje martwe, preferuje WOLNE (in_flight=0) i NAJSZYBSZE (EWMA), a wracające z cooldownu testuje pojedynczo."""
-    healthy: list[tuple[tuple, dict]] = []
-    cooling: list[tuple[float, dict]] = []
-    now = time.monotonic()
-
-    with _COOLDOWN_LOCK:
-        for idx, eng in enumerate(chain):
-            u = eng.get("api_url", "")
-            k = eng.get("api_key", "")
-            m = eng.get("model_id", "")
-            if _is_google_translate_engine(eng) or not _has_valid_api_key(u, k, m):
-                continue
-            sig = _eng_sig(u, m)
-            until = _MODEL_COOLDOWN_UNTIL.get(sig, 0.0)
-            in_fl = _ENGINE_IN_FLIGHT.get(sig, 0)
-            streak = _ENGINE_TIMEOUT_STREAK.get(sig, 0)
-            default_lat = 40.0 if sig[0].startswith("http://") else 22.0
-            ewma = _ENGINE_EWMA_SEC.get(sig, default_lat)
-
-            if until > now:
-                cooling.append((until, eng))
-            elif streak > 0 and in_fl > 0:
-                # Model wraca po cooldownie i jeden wątek już go sprawdza — inne wątki go omijają
-                cooling.append((now + 1.0, eng))
-            else:
-                # Priorytet: 1) wolny vs zajęty, 2) bez wcześniejszych timeoutów, 3) najmniej aktywnych, 4) najszybszy czas
-                score = (1 if in_fl > 0 else 0, 1 if streak > 0 else 0, in_fl, ewma, idx)
-                healthy.append((score, eng))
-
-    healthy.sort(key=lambda x: x[0])
-    cooling.sort(key=lambda x: x[0])
-    return [e for _, e in healthy] + [e for _, e in cooling]
-
-def is_fatal_auth_or_billing_error(err_text: str) -> bool:
-    low = str(err_text).lower()
-    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
-        return False
-    if re.search(r"(?:http(?:\s+error)?|status(?:\s+error)?|raw_status_code)[^\d]{0,16}(?:401|402|403)\b", low):
-        return True
-    markers = (
-        "payment required",
-        "billing_no_api_budget",
-        "need a subscription to access this api",
-        "invalid_api_key",
-        "incorrect api key",
-        "insufficient_quota",
-        "account_deactivated",
-    )
-    return any(m in low for m in markers)
-
-
-def is_model_not_found_error(err_text: str) -> bool:
-    low = str(err_text).lower()
-    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
-        return False
-    if re.search(r"(?:http(?:\s+error)?|status(?:\s+error)?|raw_status_code)[^\d]{0,16}404\b", low):
-        return True
-    markers = (
-        "model_not_found",
-        "does not exist or you do not have access",
-        "model not found",
-        "unknown model",
-        "decommissioned",
-    )
-    return any(m in low for m in markers)
-
-def is_hard_quota_exhausted(err_text: str) -> bool:
-    """Rozpoznaje twardy limit miesięczny/dzienny (nie chwilowy RPM) — takiego dostawcę odcinamy od razu."""
-    low = str(err_text or "").lower()
-    markers = (
-        "calls / month",
-        "calls/month",
-        "monthly limit",
-        "trial key",
-        "daily limit",
-        "requests per day",
-        "tokens per day",
-        "exceeded your current quota",
-        "insufficient_quota",
-        "credit balance is too low",
-        "exhausted",
-    )
-    return any(m in low for m in markers)
-
-def is_rate_limit_error(err_text: str) -> bool:
-    low = str(err_text).lower()
-    if any(ign in low for ign in ("loading weights", "converted to markdown", "token usage", "it/s")):
-        return False
-    if re.search(r"(?<!\.)\b(?:429|503)\b(?!\.)", low):
-        return True
-    markers = (
-        "service unavailable",
-        "overloaded",
-        "too many requests",
-        "rate limit",
-        "rate_limit",
-        "resource_exhausted",
-        "quota exceeded",
-        "tokens per minute",
-        "requests per minute",
-    )
-    return any(m in low for m in markers)
-
-
-def wait_for_rate_limit(attempt: int, retry_after=None, context: str = "API", delays: list[int] | None = None):
-    default_delays = delays or [20, 40, 60]
-    if retry_after is not None:
-        try:
-            delay = min(max(int(float(retry_after)) + 2, 5), 90)
-        except Exception:
-            delay = default_delays[min(attempt - 1, len(default_delays) - 1)]
-    else:
-        delay = default_delays[min(attempt - 1, len(default_delays) - 1)]
-
-    reason_txt = (
-        "Serwer API chwilowo przeciążony (HTTP 503)"
-        if "503" in str(context)
-        else "Limit zapytań API (HTTP 429)"
-    )
-    print(
-        f"⏳ [{context}] {reason_txt}. Bezpiecznik aktywny — czekam {delay} s (próba {attempt})...",
-        flush=True,
-    )
-    for _ in range(delay):
-        time.sleep(1)
-
-
-_ORIG_URLOPEN = urllib.request.urlopen
-
-
-class _SafeResponse:
-    def __init__(self, raw_bytes: bytes):
-        self._raw = raw_bytes
-
-    def read(self):
-        return self._raw
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-_RPM_META_LOCK = threading.Lock()
-_RPM_KEY_LOCKS: dict[tuple[str, str], threading.Lock] = {}
-_RPM_LAST_TS: dict[tuple[str, str], float] = {}
-
-
-def _acquire_rpm_slot(req, min_gap_cloud: float = 1.6):
-    """Pilnuje minimalnego odstępu między równoległymi zapytaniami na ten sam klucz API (chroni przed HTTP 429)."""
-    if not isinstance(req, urllib.request.Request):
-        return
-    full_u = (req.full_url or "").strip()
-    low_u = full_u.lower()
-    if low_u.startswith("http://") or "translate.googleapis.com" in low_u:
-        return
-    parsed = urllib.parse.urlparse(full_u)
-    host = (parsed.netloc or "").lower()
-    auth = (req.get_header("Authorization") or req.headers.get("Authorization") or "").strip()
-    slot_key = (host, auth)
-
-    with _RPM_META_LOCK:
-        lk = _RPM_KEY_LOCKS.get(slot_key)
-        if lk is None:
-            lk = threading.Lock()
-            _RPM_KEY_LOCKS[slot_key] = lk
-
-    with lk:
-        now = time.monotonic()
-        last = _RPM_LAST_TS.get(slot_key, 0.0)
-        wait_s = min_gap_cloud - (now - last)
-        if wait_s > 0:
-            time.sleep(wait_s)
-        _RPM_LAST_TS[slot_key] = time.monotonic()    
-
-def _is_transient_conn_error(exc: Exception, is_local: bool = False) -> bool:
-    if isinstance(exc, (http.client.RemoteDisconnected, http.client.IncompleteRead, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError)):
-        return True
-    if isinstance(exc, ssl.SSLError):
-        return True
-    if isinstance(exc, urllib.error.URLError):
-        low = str(exc).lower()
-        if is_local and ("refused" in low or "10061" in low):
-            return False
-        if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
-            return False
-        return True
-    return False
-
-
-def _extract_choice_text(choice: dict, prefer_delta: bool = False) -> str:
-    if not isinstance(choice, dict):
-        return ""
-    containers = (choice.get("delta"), choice.get("message")) if prefer_delta else (choice.get("message"), choice.get("delta"))
-    for box in containers:
-        if not isinstance(box, dict):
-            continue
-        content = box.get("content")
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            parts = []
-            for part in content:
-                if isinstance(part, str):
-                    parts.append(part)
-                elif isinstance(part, dict) and part.get("type") in (None, "text", "output_text"):
-                    t_val = part.get("text")
-                    if isinstance(t_val, str):
-                        parts.append(t_val)
-            if parts:
-                return "".join(parts)
-    txt = choice.get("text")
-    return txt if isinstance(txt, str) else ""
-
-
-def _parse_chat_json_body(raw_bytes: bytes) -> str:
-    data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
-    if isinstance(data, dict) and data.get("error"):
-        err_obj = data["error"]
-        err_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else str(err_obj)
-        raise RuntimeError(f"API error: {err_msg}")
-    choices = data.get("choices") if isinstance(data, dict) else None
-    if isinstance(choices, list) and choices:
-        if choices[0].get("finish_reason") == "length":
-            print("  ⚠️ Ostrzeżenie: odpowiedź modelu osiągnęła limit tokenów (finish_reason=length).", flush=True)
-        return _extract_choice_text(choices[0], prefer_delta=False)
-    return ""
-
-
-class _StreamLoopAborted(RuntimeError):
-    """Przerwano strumień SSE w locie z powodu zapętlenia lub przekroczenia limitu długości."""
-
-
-def _detect_tail_ngram_loop(buf_tail: str) -> bool:
-    """Szybki detektor zapętlenia na ogonie strumienia SSE (n-gramy 80 zn., >=4× pod rząd dowolnego okresu lub >=6× w oknie 2000 zn.)."""
-    norm = re.sub(r"\s+", " ", buf_tail[-2400:]).strip()
-    n = len(norm)
-    if n < 320:
-        return False
-    window = norm[-2000:]
-    win = 80
-    if len(window) < win * 4:
-        return False
-    checked: set[str] = set()
-    for pos in range(0, len(window) - win + 1, 25):
-        gram = window[pos:pos + win]
-        if gram in checked:
-            continue
-        checked.add(gram)
-        cnt = window.count(gram)
-        if cnt >= 6:
-            return True
-        if cnt >= 4:
-            # Sprawdź, czy co najmniej 4 wystąpienia występują bezpośrednio po sobie (okres 80–300 zn.)
-            positions: list[int] = []
-            start = 0
-            while True:
-                idx_f = window.find(gram, start)
-                if idx_f == -1:
-                    break
-                positions.append(idx_f)
-                start = idx_f + win
-            consec = 1
-            for k in range(1, len(positions)):
-                if positions[k] - positions[k - 1] <= 300:
-                    consec += 1
-                    if consec >= 4:
-                        return True
-                else:
-                    consec = 1
-    return False
-
-
-def _read_sse_chat_response(
-    resp,
-    total_deadline: float,
-    source_chars: int = 0,
-    max_char_mult: float = 0.0,
-) -> str:
-    """Odbiera odpowiedź SSE (stream=True) linia po linii z kill-switchem na zapętlenia; obsługuje też zwykły JSON."""
-    ctype = (resp.headers.get("Content-Type") or "").lower()
-    if "application/json" in ctype and "text/event-stream" not in ctype:
-        return _parse_chat_json_body(resp.read())
-
-    chunks: list[str] = []
-    non_sse_lines: list[bytes] = []
-    saw_sse = "text/event-stream" in ctype
-    finish_reason = ""
-    hard_char_limit = max(4000, int(source_chars * max_char_mult)) if (source_chars > 0 and max_char_mult > 0) else 0
-    total_chars = 0
-    last_loop_check_chars = 0
-    t_stream_start = time.monotonic()
-
-    while True:
-        if time.monotonic() > total_deadline:
-            raise TimeoutError("timed out (przekroczony łączny limit czasu strumienia SSE)")
-        raw_line = resp.readline()
-        if not raw_line:
-            break
-        line = raw_line.decode("utf-8", errors="replace").strip()
-        if not line:
-            continue
-        # Komentarze keep-alive SSE (np. ': OPENROUTER PROCESSING') utrzymują połączenie przy życiu
-        if line.startswith(":"):
-            saw_sse = True
-            continue
-        if line.startswith("event:"):
-            saw_sse = True
-            continue
-        if line.startswith("data:"):
-            saw_sse = True
-            data_str = line[5:].strip()
-            if not data_str:
-                continue
-            if data_str == "[DONE]":
-                break
-            try:
-                evt = json.loads(data_str)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(evt, dict) and evt.get("error"):
-                err_obj = evt["error"]
-                err_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else str(err_obj)
-                raise RuntimeError(f"SSE stream error: {err_msg}")
-            choices = evt.get("choices") if isinstance(evt, dict) else None
-            if isinstance(choices, list) and choices:
-                ch0 = choices[0]
-                piece = _extract_choice_text(ch0, prefer_delta=True)
-                if piece:
-                    chunks.append(piece)
-                    total_chars += len(piece)
-                    if hard_char_limit and total_chars > hard_char_limit:
-                        elapsed_s = time.monotonic() - t_stream_start
-                        try:
-                            resp.close()
-                        except Exception:
-                            pass
-                        print(
-                            f"  🛑 Przerwano strumień SSE w locie: przekroczony limit ×{max_char_mult:.1f} "
-                            f"({total_chars} / {hard_char_limit} zn.) po {elapsed_s:.0f} s",
-                            flush=True,
-                        )
-                        raise _StreamLoopAborted(f"SSE limit ×{max_char_mult:.1f} ({total_chars} zn.)")
-                    if source_chars > 0 and total_chars >= 1200 and (total_chars - last_loop_check_chars) >= 500:
-                        last_loop_check_chars = total_chars
-                        tail_buf = "".join(chunks[-120:])
-                        if _detect_tail_ngram_loop(tail_buf):
-                            elapsed_s = time.monotonic() - t_stream_start
-                            try:
-                                resp.close()
-                            except Exception:
-                                pass
-                            print(
-                                f"  🛑 Przerwano strumień SSE w locie: wykryto zapętlenie ({total_chars} zn.) po {elapsed_s:.0f} s",
-                                flush=True,
-                            )
-                            raise _StreamLoopAborted(f"SSE zapętlenie po {elapsed_s:.0f} s ({total_chars} zn.)")
-                fr = ch0.get("finish_reason")
-                if fr:
-                    finish_reason = str(fr)
-        elif not saw_sse:
-            non_sse_lines.append(raw_line)
-            if line.startswith("{"):
-                rest = resp.read()
-                return _parse_chat_json_body(b"".join(non_sse_lines) + rest)
-
-    if non_sse_lines and not saw_sse:
-        return _parse_chat_json_body(b"".join(non_sse_lines))
-
-    if finish_reason == "length":
-        print("  ⚠️ Ostrzeżenie (SSE): odpowiedź modelu osiągnęła limit tokenów (finish_reason=length).", flush=True)
-    return "".join(chunks)
-
-
-def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: list[int] | None = None):
-    if isinstance(req, urllib.request.Request) and not req.has_header("User-agent"):
-        req.add_header(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        )
-    is_local = isinstance(req, urllib.request.Request) and (req.full_url or "").lower().startswith("http://")
-    conn_delays = [3, 7, 15]
-    for attempt in range(1, max_retries + 1):
-        try:
-            _acquire_rpm_slot(req)
-            with _ORIG_URLOPEN(req, timeout=timeout) as resp:
-                return _SafeResponse(resp.read())
-        except urllib.error.HTTPError as e:
-            err_body = ""
-            try:
-                err_body = e.read().decode("utf-8", errors="ignore")
-            except Exception:
-                pass
-            # v1.7.9b: strona błędu HTML (np. Google 400) → tylko jej tytuł, zamiast kilku linii kodu HTML w logu
-            if err_body.lstrip().lower().startswith(("<!doctype", "<html")):
-                _t = re.search(r"<title>(.*?)</title>", err_body, flags=re.IGNORECASE | re.DOTALL)
-                err_body = re.sub(r"\s+", " ", _t.group(1)).strip() if _t else "HTML error page"
-            if e.code == 429 and is_hard_quota_exhausted(err_body):
-                auth_hdr = req.get_header("Authorization") or req.headers.get("Authorization") or ""
-                tok_key = auth_hdr.replace("Bearer ", "").strip()
-                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
-                _mark_provider_dead(base_u, tok_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
-                _remember_quota_exhausted(base_u, tok_key, err_body)
-                raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
-            if e.code in (429, 502, 503, 504) and attempt < max_retries:
-                retry_hdr = e.headers.get("Retry-After") if e.headers else None
-                wait_for_rate_limit(attempt, retry_after=retry_hdr, context=f"HTTP {e.code}", delays=retry_delays)
-                continue
-            if e.code in (401, 402, 403):
-                auth_hdr = req.get_header("Authorization") or req.headers.get("Authorization") or ""
-                tok_key = auth_hdr.replace("Bearer ", "").strip()
-                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
-                _mark_provider_dead(base_u, tok_key, f"HTTP {e.code}")
-            elif e.code == 404:
-                base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
-                req_model = ""
-                try:
-                    if req.data:
-                        req_model = str(json.loads(req.data.decode("utf-8")).get("model") or "")
-                except Exception:
-                    pass
-                if req_model:
-                    _mark_model_dead(base_u, req_model, "HTTP 404 model_not_found")
-            raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
-        except Exception as e:
-            if _is_transient_conn_error(e, is_local=is_local) and attempt < max_retries:
-                wait_s = conn_delays[min(attempt - 1, len(conn_delays) - 1)]
-                print(f"  ↻ Chwilowe zerwanie połączenia ({type(e).__name__}) — ponawiam za {wait_s} s (próba {attempt}/{max_retries})...", flush=True)
-                time.sleep(wait_s)
-                continue
-            raise
-
-
-def safe_chat_completion(
-    api_url: str,
-    api_key: str,
-    payload: dict,
-    idle_timeout: int | None = None,
-    total_timeout: int | None = None,
-    max_retries: int = 2,
-    retry_delays: list[int] | None = None,
-    use_stream: bool | None = None,
-    apply_controls: bool = True,
-    apply_temperature: bool = False,
-    source_chars: int = 0,
-    max_char_mult: float = 0.0,
-) -> str:
-    """
-    Wysyła zapytanie /chat/completions z obsługą streamingu SSE (stream=True),
-    odpornością na zrywane połączenia (RemoteDisconnected/IncompleteRead),
-    automatycznym fallbackiem przy HTTP 400 (nieobsługiwany parametr reasoning/stream)
-    oraz bezpiecznym limitem ciszy na gnieździe + łącznym limitem czasu.
-    """
-    url = api_url.rstrip("/") + "/chat/completions"
-    is_local = api_url.lower().startswith("http://")
-    stream_on = USE_STREAMING if use_stream is None else bool(use_stream)
-    sock_timeout = idle_timeout if idle_timeout is not None else (300 if is_local else CLOUD_STREAM_IDLE_TIMEOUT)
-    hard_total = total_timeout if total_timeout is not None else (900 if is_local else max(240, sock_timeout * 4))
-
-    req_payload = dict(payload)
-    if apply_controls:
-        req_payload = _apply_llm_controls(
-            req_payload,
-            api_url,
-            str(req_payload.get("model") or ""),
-            apply_temperature=apply_temperature,
-        )
-
-    conn_delays = [3, 8, 15]
-    fallback_stripped = False
-    attempt = 1
-
-    while attempt <= max_retries:
-        cur_payload = dict(req_payload)
-        if stream_on:
-            cur_payload["stream"] = True
-        else:
-            cur_payload.pop("stream", None)
-
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        }
-        if stream_on:
-            headers["Accept"] = "text/event-stream, application/json"
-
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(cur_payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            _acquire_rpm_slot(req)
-            deadline = time.monotonic() + hard_total
-            with _ORIG_URLOPEN(req, timeout=sock_timeout) as resp:
-                if stream_on:
-                    return _read_sse_chat_response(
-                        resp,
-                        total_deadline=deadline,
-                        source_chars=source_chars,
-                        max_char_mult=max_char_mult,
-                    )
-                return _parse_chat_json_body(resp.read())
-        except urllib.error.HTTPError as e:
-            err_body = ""
-            try:
-                err_body = e.read().decode("utf-8", errors="ignore")
-            except Exception:
-                pass
-            low_body = err_body.lower()
-
-            # Automatyczny fallback przy HTTP 400 (np. model nie obsługuje reasoning_effort / thinking / stream)
-            if e.code == 400 and not fallback_stripped:
-                changed = False
-                for bad_key in ("reasoning_effort", "reasoning", "thinking"):
-                    if bad_key in req_payload and (bad_key in low_body or "unknown" in low_body or "unsupported" in low_body or "invalid" in low_body):
-                        req_payload.pop(bad_key, None)
-                        changed = True
-                if stream_on and ("stream" in low_body or not changed):
-                    stream_on = False
-                    changed = True
-                if changed:
-                    fallback_stripped = True
-                    print(f"  ↻ Serwer zwrócił HTTP 400 dla parametrów rozszerzonych/SSE — ponawiam bez nich...", flush=True)
-                    continue
-
-            if e.code == 429 and is_hard_quota_exhausted(err_body):
-                _mark_provider_dead(api_url, api_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
-                raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
-            if e.code in (429, 502, 503, 504) and attempt < max_retries:
-                retry_hdr = e.headers.get("Retry-After") if e.headers else None
-                wait_for_rate_limit(attempt, retry_after=retry_hdr, context=f"HTTP {e.code}", delays=retry_delays)
-                attempt += 1
-                continue
-            if e.code in (401, 402, 403):
-                _mark_provider_dead(api_url, api_key, f"HTTP {e.code}")
-            elif e.code == 404:
-                req_model = str(req_payload.get("model") or "")
-                if req_model:
-                    _mark_model_dead(api_url, req_model, "HTTP 404 model_not_found")
-            raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
-        except _StreamLoopAborted:
-            raise
-        except Exception as e:
-            low_err = str(e).lower()
-            if is_hard_quota_exhausted(low_err):
-                _mark_provider_dead(api_url, api_key, "wyczerpany limit w strumieniu SSE")
-                raise
-            if is_rate_limit_error(low_err) and attempt < max_retries:
-                wait_for_rate_limit(attempt, context="SSE 429/503", delays=retry_delays)
-                attempt += 1
-                continue
-            if _is_transient_conn_error(e, is_local=is_local) and attempt < max_retries:
-                wait_s = conn_delays[min(attempt - 1, len(conn_delays) - 1)]
-                print(f"  ↻ Zerwane połączenie w trakcie odpowiedzi ({type(e).__name__}) — odrzucam niepełny fragment i ponawiam za {wait_s} s (próba {attempt}/{max_retries})...", flush=True)
-                time.sleep(wait_s)
-                attempt += 1
-                continue
-            raise
-    return ""
+# emit_progress, cleanup_old_logs imported from acx_core.logger;
+# router/supervisor/error classifiers imported from acx_core.llm.router;
+# safe_urlopen/safe_chat_completion/SSE client imported from acx_core.llm.client.
 
 
 def print_progress_status(done: int, total: int, pr_done: int | None = None, log_line: bool = True):
@@ -2644,91 +1765,13 @@ def run_logged_subprocess(cmd: list[str], timeout: int = 1800, max_md_chunks: in
 
 
 # ============================================================
-# SILNIK GOOGLE TRANSLATE (BEZ KLUCZA API — DLA SŁABSZEGO SPRZĘTU)
+# SILNIK GOOGLE TRANSLATE + DOCLING STATE
+# (Google Translate & Cloud Translation imported from acx_core.llm.google_client above.)
 # ============================================================
-def _is_google_translate_engine(eng: dict) -> bool:
-    m = (eng.get("model_id") or "").strip().lower()
-    u = (eng.get("api_url") or "").strip().lower()
-    return m in ("google-translate", "google_translate", "gtranslate") or "translate.googleapis.com" in u
+def translate_text_google_free(text: str, target_lang: str) -> str:
+    return _core_translate_text_google_free(text, target_lang, scientific_mode=SCIENTIFIC_MODE)
 
 
-# v1.7.9b: Google Translate (gtx) — zapytania POST (tekst w treści, nie w adresie) pozwalają wysyłać
-# większe porcje (mniej zapytań). Gdy POST nie działa, wracamy do GET z mniejszymi porcjami.
-# HTTP 400 = za długi/nieprzyjęty fragment → dzielimy go na pół i próbujemy dalej W GOOGLE
-# (wcześniej cała paczka szła do wolnego modelu lokalnego: ~10 min zamiast ~20 s).
-_GT_URL = "https://translate.googleapis.com/translate_a/single"
-_GT_POST_OK: bool | None = None          # None = jeszcze nie sprawdzono
-_GT_POST_BATCH = 4500
-_GT_GET_BATCH = 1800
-_GT_MIN_SPLIT = 160
-_GT_STATE_LOCK = threading.Lock()
-
-
-def _gt_parse(raw_bytes: bytes) -> str:
-    raw = json.loads(raw_bytes.decode("utf-8"))
-    if isinstance(raw, list) and raw and isinstance(raw[0], list):
-        return "".join(part[0] for part in raw[0] if isinstance(part, list) and part and part[0])
-    return ""
-
-
-# v1.7.9b: strategia przy blokadzie Google Translate (HTTP 429) — darmowy translator wykorzystujemy maksymalnie,
-# a płatne modele w chmurze NIE robią szkicu z powodu chwilowej blokady:
-#  1) pierwsza blokada → „tryb łagodny” (≥3 s między zapytaniami do końca książki) + czekanie 20 s i 60 s,
-#  2) dalej zablokowany → każda kolejna paczka wysyła tylko JEDNO próbne zapytanie (bez czekania);
-#     nie przejdzie → paczkę robi model lokalny (bez tokenów), przejdzie → wracamy do Google,
-#  3) gdy lokalny model też zawiedzie → długie czekanie na Google (60/120/180 s), dopiero potem chmura.
-_GT_STATE = {
-    "gentle": False,
-    "blocked": False,
-    "force_long_wait": False,
-    "last_ts": 0.0,
-    "cooldown_until": 0.0,
-    "streak_429": 0,
-    "skip_log_count": 0,
-}
-_GT_COOLDOWN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "gt_cooldown_state.json")
-_GT_COOLDOWN_STEPS = (900, 1800, 3600)  # 15 min → 30 min → max 60 min
-
-
-def _gt_load_cooldown() -> None:
-    """Wczytuje globalny cooldown darmowego Google Translate współdzielony między książkami w kolejce."""
-    try:
-        with open(_GT_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-            d = json.load(fh) or {}
-        until = float(d.get("cooldown_until", 0.0) or 0.0)
-        streak = int(d.get("streak_429", 0) or 0)
-        if until > time.time():
-            with _GT_STATE_LOCK:
-                _GT_STATE["cooldown_until"] = until
-                _GT_STATE["streak_429"] = max(1, streak)
-                _GT_STATE["blocked"] = True
-                _GT_STATE["gentle"] = True
-    except Exception:
-        pass
-
-
-def _gt_save_cooldown() -> None:
-    try:
-        os.makedirs(os.path.dirname(_GT_COOLDOWN_FILE), exist_ok=True)
-        with open(_GT_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "cooldown_until": _GT_STATE["cooldown_until"],
-                    "streak_429": _GT_STATE["streak_429"],
-                },
-                fh,
-            )
-    except Exception:
-        pass
-
-
-def _gt_cooldown_remaining() -> float:
-    with _GT_STATE_LOCK:
-        rem = _GT_STATE["cooldown_until"] - time.time()
-    return rem if rem > 0 else 0.0
-
-
-_gt_load_cooldown()
 # v1.7.9c: stan Doclinga w obrębie książki (przekroczenia czasu → najpierw bez wzorów, potem bez Doclinga)
 _DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False}
 _DOCLING_LOCK = threading.Lock()
@@ -2765,416 +1808,6 @@ def _docling_state_save(chunk_pdf_path: str) -> None:
             json.dump({"formula_off": _DOCLING_STATE["formula_off"], "off": _DOCLING_STATE["off"]}, fh)
     except Exception:
         pass
-_GT_GENTLE_GAP_S = 3.0
-_GT_FIRST_WAITS = [20, 60]
-_GT_LONG_WAITS = [120, 240, 360] if RUN_PROFILE == "eco" else [60, 120, 180]
-
-
-def _gt_current_waits() -> list[int]:
-    if _GT_STATE["force_long_wait"]:
-        return list(_GT_LONG_WAITS)
-    if _GT_STATE["blocked"]:
-        return []  # tylko jedno próbne zapytanie
-    return list(_GT_FIRST_WAITS)
-
-
-def _gt_pace() -> None:
-    with _GT_STATE_LOCK:
-        gap = _GT_GENTLE_GAP_S if _GT_STATE["gentle"] else 0.0
-        wait = _GT_STATE["last_ts"] + gap - time.time()
-        _GT_STATE["last_ts"] = max(time.time(), _GT_STATE["last_ts"] + gap)
-    if wait > 0:
-        time.sleep(wait)
-
-
-def _gt_on_rate_limited() -> None:
-    with _GT_STATE_LOCK:
-        if not _GT_STATE["gentle"]:
-            _GT_STATE["gentle"] = True
-            print(f"🐢 Google Translate: limit zapytań — przechodzę w tryb łagodny (≥{_GT_GENTLE_GAP_S:.0f} s między zapytaniami).", flush=True)
-
-
-def _gt_on_blocked() -> None:
-    with _GT_STATE_LOCK:
-        _GT_STATE["blocked"] = True
-        _GT_STATE["streak_429"] = int(_GT_STATE.get("streak_429", 0)) + 1
-        streak = _GT_STATE["streak_429"]
-        cd_sec = _GT_COOLDOWN_STEPS[min(streak - 1, len(_GT_COOLDOWN_STEPS) - 1)]
-        _GT_STATE["cooldown_until"] = time.time() + cd_sec
-        _GT_STATE["skip_log_count"] = 0
-    _gt_save_cooldown()
-    mins = max(1, cd_sec // 60)
-    if gct_available():
-        print(f"🚫 Google Translate zablokowany (HTTP 429, seria #{streak}) — cooldown {mins} min; szkic przejmuje Google Cloud Translation (Twój klucz).", flush=True)
-    else:
-        print(f"🚫 Google Translate zablokowany (HTTP 429, seria #{streak}) — globalny cooldown {mins} min (bez marnowania prób na kolejne paczki/książki); szkic przejmuje kolejny silnik.", flush=True)
-
-
-def _gt_on_success() -> None:
-    with _GT_STATE_LOCK:
-        was = _GT_STATE["blocked"] or _GT_STATE["streak_429"] > 0 or _GT_STATE["cooldown_until"] > 0
-        _GT_STATE["blocked"] = False
-        _GT_STATE["streak_429"] = 0
-        _GT_STATE["cooldown_until"] = 0.0
-        _GT_STATE["skip_log_count"] = 0
-    if was:
-        _gt_save_cooldown()
-        print("✅ Google Translate znowu odpowiada — reset cooldownu i powrót do darmowego szkicu.", flush=True)
-
-
-def _gt_request_get(text: str, target_lang: str) -> str:
-    params = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": target_lang, "dt": "t", "q": text})
-    req = urllib.request.Request(f"{_GT_URL}?{params}", headers={"User-Agent": "Mozilla/5.0"})
-    waits = _gt_current_waits()
-    _gt_pace()
-    with safe_urlopen(req, timeout=30, max_retries=len(waits) + 1, retry_delays=waits or [1]) as resp:
-        return _gt_parse(resp.read())
-
-
-class _GTRateLimited(Exception):
-    """Google Translate odpowiedział HTTP 429 (chwilowa blokada)."""
-
-
-_GT_429_DELAYS = [5, 15, 45]
-
-
-# ---------------------------------------------------------------------------
-# v1.7.9c: Google Cloud Translation (oficjalne API, klucz użytkownika) — REZERWA przy blokadzie darmowego GT.
-# Kolejność szkicu: darmowy Google Translate → (429) Cloud Translation z kluczem → model lokalny → chmura.
-# Licznik miesięczny w logs/gcloud_translate_usage.json pilnuje progu (domyślnie 480 000 zn. < 500 000 darmowych),
-# a po jego przekroczeniu klucz jest wyłączany do końca miesiąca — bez opłat.
-# ---------------------------------------------------------------------------
-_GCT_URL = "https://translation.googleapis.com/language/translate/v2"
-_GCT_KEY = os.environ.get("AQUARIUS_GCT_API_KEY", "").strip()
-try:
-    _GCT_LIMIT = max(0, int(float(os.environ.get("AQUARIUS_GCT_MONTH_LIMIT", "480000") or 480000)))
-except (TypeError, ValueError):
-    _GCT_LIMIT = 480000
-_GCT_STATE = {"disabled": "", "announced": False, "next_probe_ts": 0.0, "last_report": 0}
-# v1.7.9w: profil może zabronić rezerwy (Tylko lokalny: EKO — nigdy, STANDARD — tylko za zgodą użytkownika)
-_GCT_ALLOW = os.environ.get("AQUARIUS_GCT_ALLOW", "1").strip() != "0"
-if _GCT_KEY and not _GCT_ALLOW:
-    _GCT_STATE["disabled"] = "profile"
-_GCT_LOCK = threading.Lock()
-_GCT_PROBE_EVERY_S = 300
-_GCT_USAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "gcloud_translate_usage.json")
-
-
-def _gct_month() -> str:
-    return datetime.now().strftime("%Y-%m")
-
-
-def gct_load_usage() -> dict:
-    try:
-        with open(_GCT_USAGE_FILE, "r", encoding="utf-8") as fh:
-            d = json.load(fh) or {}
-    except Exception:
-        d = {}
-    if d.get("month") != _gct_month():
-        d = {"month": _gct_month(), "chars": 0, "requests": 0}
-    return d
-
-
-def _gct_save_usage(d: dict) -> None:
-    try:
-        os.makedirs(os.path.dirname(_GCT_USAGE_FILE), exist_ok=True)
-        tmp = _GCT_USAGE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(d, fh, ensure_ascii=False, indent=2)
-        try:
-            os.replace(tmp, _GCT_USAGE_FILE)
-        except PermissionError:
-            with open(_GCT_USAGE_FILE, "w", encoding="utf-8") as fh:
-                json.dump(d, fh, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-
-
-def gct_available() -> bool:
-    return bool(_GCT_KEY) and not _GCT_STATE["disabled"]
-
-
-def _gct_translate(text: str, target_lang: str) -> str | None:
-    """Tłumaczenie przez Cloud Translation (v2 Basic). None = niedostępne (brak klucza, limit, błąd)."""
-    if not gct_available() or not text or not text.strip():
-        return None
-    n_chars = len(text)
-    with _GCT_LOCK:
-        usage = gct_load_usage()
-        if _GCT_LIMIT and usage.get("chars", 0) + n_chars > _GCT_LIMIT:
-            if not _GCT_STATE["disabled"]:
-                print(
-                    f"💳 Google Cloud Translation: miesięczny próg programu osiągnięty ({usage.get('chars', 0):,} / {_GCT_LIMIT:,} zn.) "
-                    "— wyłączam klucz do końca miesiąca (bez opłat).".replace(",", " "),
-                    flush=True,
-                )
-            _GCT_STATE["disabled"] = "limit"
-            return None
-        usage["chars"] = int(usage.get("chars", 0)) + n_chars  # Google liczy znaki wysłane — liczymy przed wysłaniem
-        usage["requests"] = int(usage.get("requests", 0)) + 1
-        _gct_save_usage(usage)
-        used = usage["chars"]
-    body = json.dumps({"q": [text], "target": target_lang, "format": "text"}).encode("utf-8")
-    req = urllib.request.Request(
-        f"{_GCT_URL}?key={urllib.parse.quote(_GCT_KEY)}", data=body, method="POST",
-        headers={"Content-Type": "application/json; charset=utf-8"},
-    )
-    try:
-        with _ORIG_URLOPEN(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        out = html_lib.unescape(((data.get("data") or {}).get("translations") or [{}])[0].get("translatedText", ""))
-        if not out:
-            return None
-    except urllib.error.HTTPError as e:
-        try:
-            msg = (json.loads(e.read().decode("utf-8", "replace")).get("error") or {}).get("message", "")
-        except Exception:
-            msg = ""
-        msg_l = msg.lower()
-        if e.code in (400, 401, 403):
-            if "daily limit" in msg_l or "quota" in msg_l or "limit exceeded" in msg_l:
-                why = "dzienny limit ustawiony w Google Cloud (Daily Limit) — wracam jutro"
-            elif "api key not valid" in msg_l or "invalid" in msg_l or e.code == 401:
-                why = "klucz nieprawidłowy"
-            elif "billing" in msg_l:
-                why = "brak aktywnych płatności w projekcie Google Cloud"
-            elif "disabled" in msg_l or "not been used" in msg_l:
-                why = "usługa Cloud Translation API nie jest włączona w projekcie"
-            elif "blocked" in msg_l or "restrict" in msg_l:
-                why = "klucz ma ograniczenia, które blokują Cloud Translation API"
-            else:
-                why = f"HTTP {e.code}: {msg[:120]}"
-            with _GCT_LOCK:
-                if not _GCT_STATE["disabled"]:
-                    print(f"⚠️ Google Cloud Translation wyłączony do końca sesji — {why}.", flush=True)
-                _GCT_STATE["disabled"] = "error"
-        else:
-            print(f"   ⚠️ Google Cloud Translation: chwilowy błąd HTTP {e.code} — ta porcja idzie zwykłą ścieżką.", flush=True)
-        return None
-    except Exception as e:
-        print(f"   ⚠️ Google Cloud Translation: {type(e).__name__} — ta porcja idzie zwykłą ścieżką.", flush=True)
-        return None
-    with _GCT_LOCK:
-        if not _GCT_STATE["announced"]:
-            _GCT_STATE["announced"] = True
-            _GCT_STATE["last_report"] = used
-            print(
-                f"☁️ Darmowy Google Translate zablokowany → szkic przez Google Cloud Translation (Twój klucz) | "
-                f"zużycie w tym miesiącu: {used:,} / {_GCT_LIMIT:,} zn.".replace(",", " "),
-                flush=True,
-            )
-        elif used - _GCT_STATE["last_report"] >= 50000:
-            _GCT_STATE["last_report"] = used
-            print(f"   ☁️ Google Cloud Translation: zużyto {used:,} / {_GCT_LIMIT:,} zn. w tym miesiącu.".replace(",", " "), flush=True)
-    return out
-
-
-def _gct_fallback(text: str, target_lang: str) -> str | None:
-    """Wywoływane, gdy darmowy GT odmówił (429): tłumaczy przez Cloud Translation i odkłada próbę powrotu o 5 min."""
-    if not gct_available():
-        return None
-    out = _gct_translate(text, target_lang)
-    if out is not None:
-        _GCT_STATE["next_probe_ts"] = time.time() + _GCT_PROBE_EVERY_S
-    return out
-
-
-def _gt_request_post(text: str, target_lang: str) -> str | None:
-    """Zwraca tłumaczenie albo None, gdy POST jest nieobsługiwany / chwilowo zablokowany (wtedy GET)."""
-    global _GT_POST_OK
-    params = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": target_lang, "dt": "t"})
-    body = urllib.parse.urlencode({"q": text}).encode("utf-8")
-    req = urllib.request.Request(
-        f"{_GT_URL}?{params}", data=body, method="POST",
-        headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/x-www-form-urlencoded;charset=utf-8"},
-    )
-    try:
-        with _ORIG_URLOPEN(req, timeout=30) as resp:
-            out = _gt_parse(resp.read())
-        if out:
-            with _GT_STATE_LOCK:
-                if _GT_POST_OK is None:
-                    print("  ⚡ Google Translate: tryb POST (większe porcje, mniej zapytań).", flush=True)
-                _GT_POST_OK = True
-            return out
-    except urllib.error.HTTPError as e:
-        if e.code == 429:
-            if _GT_POST_OK:
-                raise _GTRateLimited()  # v1.7.9b: czekamy na Google, ale NIE dzielimy tekstu (więcej zapytań = dłuższa blokada)
-            return None
-        if e.code == 400 and _GT_POST_OK:
-            raise  # POST działał — 400 dotyczy tego fragmentu (podzielimy go)
-    except Exception:
-        return None
-    with _GT_STATE_LOCK:
-        if _GT_POST_OK is not False:
-            print("  ℹ️ Google Translate: POST niedostępny — używam GET (mniejsze porcje).", flush=True)
-        _GT_POST_OK = False
-    return None
-
-
-def _gt_split_half(text: str) -> tuple[str, str]:
-    """Dzieli tekst możliwie blisko połowy: akapit → linia → koniec zdania → spacja."""
-    mid = len(text) // 2
-    for pat in (r"\n\n", r"\n", r"(?<=[.!?…»”\"])\s+", r"[;:,]\s+", r"\s+"):
-        cands = [m.end() for m in re.finditer(pat, text)]
-        cands = [c for c in cands if 0 < c < len(text)]
-        if cands:
-            cut = min(cands, key=lambda c: abs(c - mid))
-            return text[:cut], text[cut:]
-    return text[:mid], text[mid:]
-
-
-def _google_translate_segment(text: str, target_lang: str, _depth: int = 0) -> str:
-    if not text or not text.strip():
-        return text
-    # v1.7.10: globalny wykładniczy cooldown darmowego GT (15 → 30 → 60 min) współdzielony między książkami
-    _cd_rem = _gt_cooldown_remaining()
-    if _cd_rem > 0 and not _GT_STATE["force_long_wait"]:
-        if gct_available():
-            out_c = _gct_translate(text, target_lang)
-            if out_c is not None:
-                return out_c
-        with _GT_STATE_LOCK:
-            _GT_STATE["skip_log_count"] += 1
-            _sc = _GT_STATE["skip_log_count"]
-        if _sc == 1 or _sc % 10 == 0:
-            print(
-                f"⏭️ Google Translate w cooldownie jeszcze {max(1, int(_cd_rem // 60) + 1)} min "
-                "— pomijam zapytanie, przechodzę do kolejnego silnika.",
-                flush=True,
-            )
-        raise urllib.error.HTTPError(_GT_URL, 429, "Google Translate cooldown active", None, None)
-    # v1.7.9c: darmowy GT zablokowany, a jest klucz Cloud Translation → nie męczymy GT co porcję (próba co 5 min)
-    if _GT_STATE["blocked"] and gct_available() and time.time() < _GCT_STATE["next_probe_ts"]:
-        out_c = _gct_translate(text, target_lang)
-        if out_c is not None:
-            return out_c
-    try:
-        if _GT_POST_OK is not False:
-            out = None
-            waits = _gt_current_waits()
-            for attempt in range(len(waits) + 1):
-                try:
-                    _gt_pace()
-                    out = _gt_request_post(text, target_lang)
-                    break
-                except _GTRateLimited:
-                    _gt_on_rate_limited()
-                    if attempt >= len(waits):
-                        _gt_on_blocked()
-                        out_c = _gct_fallback(text, target_lang)
-                        if out_c is not None:
-                            return out_c
-                        # krótki komunikat bez długiego adresu zapytania (v1.7.9b)
-                        raise urllib.error.HTTPError(_GT_URL, 429, "Too Many Requests (Google Translate)", None, None)
-                    wait_s = waits[attempt]
-                    print(f"⏳ Google Translate: limit zapytań (HTTP 429) — czekam {wait_s} s (próba {attempt + 1})...", flush=True)
-                    time.sleep(wait_s)
-            if out:
-                _gt_on_success()
-                return out
-        if len(text) > _GT_GET_BATCH and _depth < 8:
-            raise urllib.error.HTTPError(_GT_URL, 400, "segment too long for GET", None, None)
-        try:
-            out_get = _gt_request_get(text, target_lang)
-        except urllib.error.HTTPError as e_get:
-            if e_get.code == 429:
-                _gt_on_rate_limited()
-                _gt_on_blocked()
-                out_c = _gct_fallback(text, target_lang)
-                if out_c is not None:
-                    return out_c
-                raise urllib.error.HTTPError(_GT_URL, 429, "Too Many Requests (Google Translate)", None, None)
-            raise
-        _gt_on_success()
-        return out_get
-    except urllib.error.HTTPError as e:
-        if e.code != 400 or len(text) < _GT_MIN_SPLIT * 2 or _depth >= 8:
-            raise
-        a, b = _gt_split_half(text)
-        ws = a[len(a.rstrip()):] + b[: len(b) - len(b.lstrip())]
-        ta = _google_translate_segment(a.rstrip(), target_lang, _depth + 1)
-        time.sleep(0.3)
-        tb = _google_translate_segment(b.strip(), target_lang, _depth + 1)
-        sep = "\n\n" if "\n\n" in ws else ("\n" if "\n" in ws else " ")
-        return f"{ta}{sep}{tb}"
-
-
-def translate_text_google_free(text: str, target_lang: str) -> str:
-    """Tłumaczy dłuższy tekst/Markdown przez Google Translate z ochroną znaczników [[IMG:...]]."""
-    if not text or not text.strip():
-        return ""
-
-    img_tokens: dict[str, str] = {}
-
-    def _protect_img(m):
-        tok = f"ACXIMG{len(img_tokens):04d}END"
-        img_tokens[tok] = m.group(0)
-        return f"\n{tok}\n"
-
-    protected = re.sub(r"\[\[IMG:[^\]]+\]\]", _protect_img, text)
-
-    # v1.7.9: linie z samymi liczbami rzymskimi / numerami (np. 'CL', 'CLI', 'XCII XCIII') NIE idą do Google —
-    # GT tłumaczył 'CLI' jako 'interfejs wiersza polecenia', a 'CL' jako 'kl'.
-    def _protect_roman(m):
-        tok = f"ACXIMG{len(img_tokens):04d}END"
-        img_tokens[tok] = m.group(0).strip()
-        return tok
-
-    protected = re.sub(
-        r"(?m)^[ \t]*(?:(?:[IVXLCDM]{1,9}|\d{1,4})[.)]?[ \t]*){1,80}$",
-        lambda m: _protect_roman(m) if m.group(0).strip() else m.group(0),
-        protected,
-    )
-    protected, math_tokens = _protect_latex_tokens(protected, include_inline_dollar=SCIENTIFIC_MODE)
-
-    paragraphs = protected.split("\n\n")
-    batch_limit = _GT_GET_BATCH if _GT_POST_OK is False else _GT_POST_BATCH
-    batches: list[str] = []
-    cur: list[str] = []
-    cur_len = 0
-    for p in paragraphs:
-        if cur and cur_len + len(p) > batch_limit:
-            batches.append("\n\n".join(cur))
-            cur = []
-            cur_len = 0
-        cur.append(p)
-        cur_len += len(p) + 2
-    if cur:
-        batches.append("\n\n".join(cur))
-
-    translated_batches: list[str] = []
-    for idx, batch in enumerate(batches):
-        if idx > 0:
-            time.sleep(0.6)
-        if _GT_POST_OK is False and len(batch) > _GT_GET_BATCH:
-            # POST okazał się niedostępny w trakcie — porcja jest za duża na GET: dzielimy ją akapitami
-            parts, acc = [], ""
-            for para in batch.split("\n\n"):
-                if acc and len(acc) + len(para) + 2 > _GT_GET_BATCH:
-                    parts.append(acc)
-                    acc = para
-                else:
-                    acc = f"{acc}\n\n{para}" if acc else para
-            if acc:
-                parts.append(acc)
-            outs = []
-            for j, part in enumerate(parts):
-                if j:
-                    time.sleep(0.6)
-                tr_p = _google_translate_segment(part, target_lang)
-                outs.append(tr_p if tr_p else part)
-            translated_batches.append("\n\n".join(outs))
-            continue
-        tr = _google_translate_segment(batch, target_lang)
-        translated_batches.append(tr if tr else batch)
-
-    merged = "\n\n".join(translated_batches)
-    merged = _restore_latex_tokens(merged, math_tokens)
-    for tok, orig_tag in img_tokens.items():
-        merged = re.sub(re.escape(tok), lambda _, v=orig_tag: v, merged, flags=re.IGNORECASE)
-    return merged.strip()
 
 
 # ============================================================
@@ -3183,39 +1816,7 @@ def translate_text_google_free(text: str, target_lang: str) -> str:
 # ============================================================
 _GUARDIAN_OFFLINE = False
 
-DEFAULT_RULES_TEMPLATE = """# AQUARIUS CODEX PRO — REGUŁY TŁUMACZENIA I KOREKTY (rules.txt)
-# Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą kolejną paczką!
-# Wpisuj konkretne zasady dla całej serii/tematyki (jedna zasada w linii).
-# Linie zaczynające się od # są komentarzem i nie są wysyłane do AI.
-#
-# Przykłady:
-# - Nie tłumacz nazw technik i pojęć źródłowych, jeśli są utrwalone w literaturze (np. Tan Sau, Wu Sau, Chi, Prana, Ojas).
-# - Zawsze tłumacz "samadhi" jako "głębokie skupienie", nie używaj słowa "ekstaza".
-# - Ojas tłumacz jako "ojas (energia witalna)" przy pierwszym wystąpieniu, a dalej jako "ojas".
-# - Zwracaj się do czytelnika w naturalnej formie "ty" (bez sztucznego "Pan/Pani").
-"""
-
-DEFAULT_PROMPT_TEMPLATE = """# AQUARIUS CODEX PRO — SZABLON PROMPTU NAUCZYCIELA AI (prompt_template.txt)
-# Plik jest przeładowywany NA ŻYWO (Hot-Reload) przed każdą kolejną paczką!
-# Dostępne zmienne (zostaną automatycznie podmienione):
-#   {TARGET_LANG}       — język docelowy (np. Polish)
-#   {TASK_BLOCK}        — domyślny blok zadań korekty dwujęzycznej / jednojęzycznej
-#   {RULES}             — aktywne reguły z pliku rules.txt
-#   {GLOSSARY}          — dopasowane pojęcia z 4-kolumnowego glosariusza
-#   {HUMAN_CORRECTIONS} — priorytetowe poprawki z kolumny 3 (Korekta człowieka)
-#   {SCIENTIFIC_RULES}  — dodatkowe reguły dla trybu naukowego (LaTeX/chemia)
-#   {DYNAMIC_GLOSSARY}  — instrukcja zwrotna dla nowych pojęć (<GLOSSARY_UPDATES>)
-# Linie zaczynające się od # są komentarzem.
-
-You are an experienced bilingual literary editor and native {TARGET_LANG} language teacher.
-{TASK_BLOCK}
-STRICT RULES:
-1. Preserve ALL HTML tags (<h1>, <h2>, <h3>, <p>, <table>, <img>, <ul>, <li>, <!-- image -->, etc.) and their attributes intact.
-2. Do NOT omit, summarize, merge, or add any sentences. Keep the exact scope of <DRAFT_HTML> — if <SOURCE_TEXT> contains extra surrounding sentences before or after <DRAFT_HTML>, IGNORE them and NEVER translate or append them.
-3. Do NOT convert numbers, dates, currencies, or units of measurement unless explicitly instructed in CUSTOM BOOK RULES below.
-4. Preserve brand names, proper nouns, and terminology consistently throughout the excerpt.
-5. Return ONLY the corrected HTML fragment for <DRAFT_HTML>, with NO <DRAFT_HTML> wrapper tags, NO explanations, and NO markdown code fences.
-{RULES}{GLOSSARY}{HUMAN_CORRECTIONS}{SCIENTIFIC_RULES}{DYNAMIC_GLOSSARY}"""
+# DEFAULT_RULES_TEMPLATE, DEFAULT_PROMPT_TEMPLATE imported from acx_core.llm.prompts above.
 
 
 # Core glossary functions (_parse_glossary_txt_line, load/save_glossary_*,
@@ -3448,12 +2049,7 @@ class TerminologyHotReloader:
 # TerminologyVersionStore imported from acx_core.shared.sqlite_store above.
 
 
-def format_rules_prompt(rules_text: str) -> str:
-    clean = (rules_text or "").strip()
-    if not clean:
-        return ""
-    compact = "; ".join(ln.strip().lstrip("-•* ") for ln in clean.splitlines() if ln.strip())
-    return f"MANDATORY STYLE & TERMINOLOGY RULES (follow strictly): {compact}"
+# format_rules_prompt imported from acx_core.llm.prompts above.
 
 
 def find_local_guardian_engine(
@@ -4042,21 +2638,7 @@ def detect_doctranslate_temp_flag(doctranslate_exe: str) -> str | None:
         pass
     return None
 
-def _has_valid_api_key(api_url: str, api_key: str, model_id: str = "") -> bool:
-    u = (api_url or "").strip().rstrip("/").lower()
-    k = (api_key or "").strip()
-    m = (model_id or "").strip().lower()
-    if not u:
-        return False
-    if (u, k) in _DEAD_API_KEYS:
-        return False
-    if _DEAD_KEY_HASHES and (u, _key_hash(k)) in _DEAD_KEY_HASHES:
-        return False
-    if m and (u, m) in _DEAD_MODELS:
-        return False
-    if u.startswith("http://") or "translate.googleapis.com" in u:
-        return True
-    return bool(k and k.lower() not in ("local", "none", "changeme"))
+# _has_valid_api_key imported from acx_core.llm.router above.
 
 
 def _call_llm_extract_terms(

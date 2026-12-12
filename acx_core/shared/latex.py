@@ -381,3 +381,53 @@ _FORMULA_START_RE = re.compile(
 def _is_formula_para(txt: str) -> bool:
     t = (txt or "").strip()
     return bool(_FORMULA_START_RE.match(t)) or ("=" in t[:30] and len(re.findall(r"[^\W\d_]{4,}", t[:40])) <= 2)
+
+
+_DISPLAY_MATH_RE = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", flags=re.DOTALL)
+_INLINE_PAREN_RE = re.compile(r"\\\((.+?)\\\)", flags=re.DOTALL)
+_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^\n$]{1,320}?)(?<=\S)\$(?!\$)(?!\d)")
+
+
+def _is_valid_inline_math(expr: str) -> bool:
+    s = (expr or "").strip()
+    if not s or len(s) > 320:
+        return False
+    if re.fullmatch(r"\d+(?:[.,\s]\d+)*", s):
+        return False
+    if re.search(r"[\\^_=+\-*/<>|{}()\[\]≤≥≠≈∞∑∫∂√±×÷·→←⇌α-ωΑ-Ω]", s):
+        return True
+    if len(s) <= 4 and re.fullmatch(r"[A-Za-z][A-Za-z0-9']*", s):
+        return True
+    return False
+
+
+def _protect_latex_tokens(text: str, include_inline_dollar: bool = True) -> tuple[str, dict[str, str]]:
+    """Replaces LaTeX expressions with safe placeholder tokens before Google Translate or Markdown."""
+    if not text:
+        return text, {}
+    math_map: dict[str, str] = {}
+
+    def _store(val: str, is_block: bool) -> str:
+        prefix = "ACXMATHBLK" if is_block else "ACXMATHINL"
+        tok = f"{prefix}{len(math_map):04d}END"
+        math_map[tok] = val
+        return f"\n\n{tok}\n\n" if is_block else tok
+
+    out = _DISPLAY_MATH_RE.sub(lambda m: _store(m.group(0), True), text)
+    out = _INLINE_PAREN_RE.sub(lambda m: _store(m.group(0), False), out)
+    if include_inline_dollar:
+        def _sub_inline(m):
+            if _is_valid_inline_math(m.group(1)):
+                return _store(m.group(0), False)
+            return m.group(0)
+        out = _INLINE_DOLLAR_RE.sub(_sub_inline, out)
+    return out, math_map
+
+
+def _restore_latex_tokens(text: str, math_map: dict[str, str]) -> str:
+    if not math_map or not text:
+        return text
+    out = text
+    for tok, orig in math_map.items():
+        out = re.sub(re.escape(tok), lambda _, v=orig: v, out, flags=re.IGNORECASE)
+    return out
