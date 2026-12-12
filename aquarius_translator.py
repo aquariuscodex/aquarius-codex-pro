@@ -306,6 +306,87 @@ from acx_core.extractors.docling_reader import (  # noqa: E402
     _docling_state_save,
     load_docling_pics as _core_load_docling_pics,
 )
+from acx_core.shared.html_utils import (  # noqa: E402
+    _NORM_KEEP_RE,
+    _ORDINAL_MAP,
+    _are_distinct_numbered_or_titled_items,
+    _extract_ordinal_num,
+    _heading_match_score,
+    _normalize_text,
+    _strip_existing_toc_number,
+    _strip_leading_chapter_num,
+    _strip_running_header_digits,
+)
+from acx_core.quality.response_guard import (  # noqa: E402
+    _ACX_WM_INLINE_RE,
+    _SPURIOUS_LATEX_QUOTE_RE,
+    _extract_json_outputs_robust,
+    _passes_language_guard,
+    _salvage_json_output,
+    _unwrap_llm_json_response,
+    clean_spurious_latex_quotes as _core_clean_spurious_latex_quotes,
+    has_repetition_loop,
+    strip_aquarius_artifacts_html,
+)
+from acx_core.quality.text_cleaner import (  # noqa: E402
+    _ENUM_PREFIX_RE,
+    _FOOTNOTE_HINT_RE,
+    _LIST_MARK_RE,
+    _MONTH_YEAR_WORDS,
+    _NOTE_NUM_RE,
+    _RH_AFTER_RE,
+    _RH_BEFORE_RE,
+    _RH_PHRASE,
+    _RH_STOP,
+    _RH_UP,
+    _SENT_END_CHARS,
+    _SENT_END_RE,
+    _SRC_COPYRIGHT_FOOTER_RE,
+    _WALL_SPLIT_RE,
+    _ZW_ANY_RE,
+    _drop_leading_chars,
+    _is_copyright_footer_line,
+    _is_footnote_block,
+    _rh_ok_phrase,
+    _sent_similar,
+    _sentence_spans,
+    _strip_trailing_page_numbers,
+    _text_ends_sentence,
+    _text_starts_lowercase,
+    _unwrap_single_item_quote_lists,
+    _word_swaps,
+    dedupe_boundary_sentences,
+    deduplicate_adjacent_paragraphs,
+    fix_literal_newlines,
+    split_prose_walls,
+    strip_inline_running_headers,
+    strip_repeating_copyright_footers_md,
+)
+from acx_core.quality.quality_gate import (  # noqa: E402
+    _QG_ADDR_CODE_RE,
+    _QG_ADDR_COUNTRY_RE,
+    _QG_ADDR_TITLE_RE,
+    _QG_ARTIFACT_HTML_RE,
+    _QG_CAMEL_WHITELIST,
+    _QG_GLUED_CAMEL_RE,
+    _QG_NAME_JOIN_RE,
+    _QG_PT_UNIQUE_MARKERS,
+    _QG_UNTRANSLATED_LABELS_RE,
+    _qg_audit_single_chunk,
+    _qg_check_block_lang,
+    _qg_check_language_by_paragraphs,
+    _qg_check_sentence_continuity,
+    _qg_check_toc_missing,
+    _qg_continues_into_formula,
+    _qg_detect_duplicate_blocks,
+    _qg_extract_chapter_num,
+    _qg_is_name_cell,
+    _qg_looks_like_address_list,
+    _qg_name_list_tables,
+    _qg_severity_score,
+    _qg_title_in_source,
+    _qg_try_instant_dedupe_file,
+)
 from acx_core.shared.lang_detect import (  # noqa: E402
     _CITATION_SIGNAL_RES,
     _CONT_END_EXT_RE,
@@ -609,217 +690,12 @@ def render_latex_math_in_html(html_str: str) -> tuple[str, int]:
 
     return str(soup), rendered_count
 
-_SPURIOUS_LATEX_QUOTE_RE = re.compile(
-    r"\$\s*[-–—]?\s*([^$\n\\]{1,50}?)\s*\^\s*(?:\{\s*(?:\\prime\s*){1,2}\s*\}|\\prime|\{\s*['\"″”m]\s*\}|'{1,2})\s*\$"
-)
-
-
 def clean_spurious_latex_quotes(html_str: str) -> str:
-    """Czyści przypadkowe pseudowzory LaTeX wokół słów w cudzysłowach (np. $ja^{\\prime\\prime}$) w trybie nienaukowym."""
-    if SCIENTIFIC_MODE or not FIX_SPURIOUS_LATEX or not html_str or ("$" not in html_str and "\\prime" not in html_str):
-        return html_str
-    from bs4 import NavigableString
+    return _core_clean_spurious_latex_quotes(
+        html_str, scientific_mode=SCIENTIFIC_MODE, fix_spurious_latex=FIX_SPURIOUS_LATEX
+    )
 
-    soup = BeautifulSoup(html_str, "html.parser")
-    skip_parents = {"script", "style", "pre", "code", "svg", "math"}
-    changed = False
-
-    for node in list(soup.find_all(string=True)):
-        if not isinstance(node, NavigableString):
-            continue
-        if any((p.name or "").lower() in skip_parents for p in node.parents):
-            continue
-        raw = str(node)
-        if "$" not in raw and "\\prime" not in raw:
-            continue
-        _latex_accents = {
-            (r"\hat", "E"): "Ê", (r"\hat", "e"): "ê", (r"\hat", "A"): "Â", (r"\hat", "a"): "â",
-            (r"\hat", "O"): "Ô", (r"\hat", "o"): "ô", (r"\acute", "a"): "á", (r"\acute", "e"): "é",
-            (r"\acute", "i"): "í", (r"\acute", "o"): "ó", (r"\acute", "u"): "ú",
-            (r"\acute", "A"): "Á", (r"\acute", "E"): "É", (r"\tilde", "a"): "ã", (r"\tilde", "o"): "õ",
-        }
-        fixed = re.sub(
-            r"\$\s*(\\hat|\\acute|\\tilde)\s*\{\s*([A-Za-z])\s*\}\s*\$",
-            lambda m: _latex_accents.get((m.group(1), m.group(2)), m.group(2)),
-            raw,
-        )
-        fixed = _SPURIOUS_LATEX_QUOTE_RE.sub(lambda m: f'„{m.group(1).strip()}”', fixed)
-        fixed = re.sub(r"\^\{\s*(?:\\prime\s*){1,2}\s*\}", "”", fixed)
-        if fixed != raw:
-            node.replace_with(fixed)
-            changed = True
-
-    return str(soup) if changed else html_str
-
-
-def _are_distinct_numbered_or_titled_items(raw_a: str, raw_b: str) -> bool:
-    """Chroni różne kolejne punkty/ćwiczenia (np. '16. Pozycja A. ...' vs '18. Pozycja B. ...') przed uznaniem za dubel."""
-    ra = (raw_a or "").strip()
-    rb = (raw_b or "").strip()
-    if not ra or not rb:
-        return False
-    ma = re.match(r"^\s*(\d{1,3})\s*[\.\)\-–—:]\s+", ra)
-    mb = re.match(r"^\s*(\d{1,3})\s*[\.\)\-–—:]\s+", rb)
-    if ma and mb and ma.group(1) != mb.group(1):
-        return True
-    ra_no_num = re.sub(r"^\s*\d{1,3}\s*[\.\)\-–—:]\s*", "", ra)
-    rb_no_num = re.sub(r"^\s*\d{1,3}\s*[\.\)\-–—:]\s*", "", rb)
-    ha_m = re.match(r"^([^.!?。！？:\n]{6,70})[.!?。！？:]\s+", ra_no_num)
-    hb_m = re.match(r"^([^.!?。！？:\n]{6,70})[.!?。！？:]\s+", rb_no_num)
-    if ha_m and hb_m:
-        ha = _normalize_text(ha_m.group(1))
-        hb = _normalize_text(hb_m.group(1))
-        if len(ha) >= 6 and len(hb) >= 6 and ha != hb and difflib.SequenceMatcher(None, ha, hb).ratio() < 0.88:
-            return True
-    return False
-
-
-def deduplicate_adjacent_paragraphs(chunk_sections: list[str]) -> tuple[list[str], int]:
-    """Usuwa zdublowane bloki (1–12 sąsiednich akapitów i powtórzone nagłówki), zachowując pełniejszą i lepiej zakotwiczoną wersję."""
-    soups: list[BeautifulSoup | None] = []
-    # (sec_idx, tag, norm, stems, raw_len, ends_clean, starts_clean, has_anchor, is_heading, raw_txt)
-    items: list[tuple[int, object, str, set[str], int, bool, bool, bool, bool, str]] = []
-
-    for sec_idx, sec in enumerate(chunk_sections):
-        if 'class="colophon-box' in sec or 'id="glossary-appendix"' in sec:
-            soups.append(None)
-            continue
-        sp = BeautifulSoup(sec, "html.parser")
-        soups.append(sp)
-        for tag in sp.find_all(["h1", "h2", "h3", "h4", "p"]):
-            if "index-entry" in (tag.get("class") or []) or tag.find(["img", "svg", "math"]):
-                continue
-            raw_txt = tag.get_text(" ", strip=True)
-            norm = _normalize_text(raw_txt)
-            is_h = tag.name in ("h1", "h2", "h3", "h4") or (
-                len(raw_txt) <= 85 and bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw_txt))
-            )
-            if len(norm) < (4 if is_h else 32):
-                continue
-            stems = {w[:5] for w in norm.split() if len(w) >= 4}
-            ends_clean = bool(re.search(r'[.!?…"”»\)\]]\s*$', raw_txt)) and not raw_txt.endswith(("...", "…"))
-            starts_clean = not bool(re.match(r"^[a-ząćęłńóśźż]{2,}", raw_txt))
-            has_anchor = str(tag.get("id") or "").startswith("toc-anchor-")
-            items.append((sec_idx, tag, norm, stems, len(raw_txt), ends_clean, starts_clean, has_anchor, is_h, raw_txt))
-
-    n = len(items)
-    if n < 2:
-        return chunk_sections, 0
-
-    def _sim_single(a_idx: int, b_idx: int) -> tuple[float, float]:
-        na, sa = items[a_idx][2], items[a_idx][3]
-        nb, sb = items[b_idx][2], items[b_idx][3]
-        if items[a_idx][8] or items[b_idx][8]:
-            sc = _heading_match_score(na, nb, nb)
-            return sc, sc
-        if _are_distinct_numbered_or_titled_items(items[a_idx][9], items[b_idx][9]):
-            return 0.0, 0.0
-        if min(len(na), len(nb)) / max(1, max(len(na), len(nb))) < 0.45:
-            return 0.0, 0.0
-        jacc = (len(sa & sb) / max(1, len(sa | sb))) if (sa and sb) else 0.0
-        if jacc < 0.24:
-            return jacc, 0.0
-        ratio = difflib.SequenceMatcher(None, na[:600], nb[:600]).ratio()
-        return jacc, ratio
-
-    def _block_score(indices: list[int]) -> tuple[int, int, int, int]:
-        anchors = sum(1 for x in indices if items[x][7])
-        clean_starts = sum(1 for x in indices if items[x][6])
-        clean_ends = sum(1 for x in indices if items[x][5])
-        total_len = sum(items[x][4] for x in indices)
-        return (anchors, clean_starts, clean_ends, total_len)
-
-    to_remove: set[int] = set()
-    dirty_secs: set[int] = set()
-
-    def _mark_drop(indices: list[int]):
-        for idx_d in indices:
-            to_remove.add(idx_d)
-            dirty_secs.add(items[idx_d][0])
-
-    i = 0
-    while i < n - 1:
-        if i in to_remove:
-            i += 1
-            continue
-
-        # 1. Szukanie powtórzonych bloków wieloakapitowych (rozmiar 2..12)
-        matched_multi = False
-        for k in range(2, min(13, (n - i) // 2 + 1)):
-            j = i + k
-            if j >= n or j in to_remove:
-                continue
-            jacc_first, ratio_first = _sim_single(i, j)
-            if jacc_first < 0.28 and ratio_first < 0.48:
-                continue
-
-            idxs_a = [x for x in range(i, j) if x not in to_remove]
-            norm_a = " ".join(items[x][2] for x in idxs_a)
-            if len(norm_a) < 150:
-                continue
-            stems_a = set().union(*(items[x][3] for x in idxs_a))
-
-            best_b: list[int] | None = None
-            best_m_score = 0.0
-            for m_len in (k, max(2, k - 1), min(n - j, k + 1)):
-                if j + m_len > n:
-                    continue
-                idxs_b = [x for x in range(j, j + m_len) if x not in to_remove]
-                if len(idxs_b) < 2:
-                    continue
-                norm_b = " ".join(items[x][2] for x in idxs_b)
-                if len(norm_b) < 150:
-                    continue
-                if min(len(norm_a), len(norm_b)) / max(1, max(len(norm_a), len(norm_b))) < 0.58:
-                    continue
-                stems_b = set().union(*(items[x][3] for x in idxs_b))
-                jacc_blk = len(stems_a & stems_b) / max(1, len(stems_a | stems_b))
-                if jacc_blk < 0.36:
-                    continue
-                seq_blk = difflib.SequenceMatcher(None, norm_a[:1200], norm_b[:1200]).ratio()
-                if (jacc_blk >= 0.42 and seq_blk >= 0.46) or seq_blk >= 0.60:
-                    comb = 0.5 * jacc_blk + 0.5 * seq_blk
-                    if comb > best_m_score:
-                        best_m_score = comb
-                        best_b = idxs_b
-
-            if best_b is not None:
-                drop_blk = idxs_a if _block_score(best_b) >= _block_score(idxs_a) else best_b
-                _mark_drop(drop_blk)
-                i = best_b[-1] + 1
-                matched_multi = True
-                break
-
-        if matched_multi:
-            continue
-
-        # 2. Pojedynczy sąsiadujący dubel (akapit >= 80 zn. lub zdublowany nagłówek)
-        if (i + 1) not in to_remove:
-            jacc_1, ratio_1 = _sim_single(i, i + 1)
-            both_short_hdr = (items[i][8] or items[i + 1][8]) and max(items[i][4], items[i + 1][4]) <= 120
-            is_single_dup = (
-                (both_short_hdr and ratio_1 >= 0.80)
-                or (min(len(items[i][2]), len(items[i + 1][2])) >= 80 and (ratio_1 >= 0.64 or (jacc_1 >= 0.48 and ratio_1 >= 0.52)))
-            )
-            if is_single_dup:
-                drop_one = [i] if _block_score([i + 1]) >= _block_score([i]) else [i + 1]
-                _mark_drop(drop_one)
-                i += 2
-                continue
-
-        i += 1
-
-    if not to_remove:
-        return chunk_sections, 0
-
-    for idx_d in to_remove:
-        items[idx_d][1].decompose()
-
-    out_sections = [
-        (str(soups[s_i]) if (s_i in dirty_secs and soups[s_i] is not None) else sec)
-        for s_i, sec in enumerate(chunk_sections)
-    ]
-    return out_sections, len(to_remove)
+# _are_distinct_numbered_or_titled_items, deduplicate_adjacent_paragraphs imported from acx_core above.
 
 # ============================================================
 # KONFIGURACJA JĘZYKÓW (POSORTOWANE ALFABETYCZNIE PO ANGIELSKU)
@@ -3030,10 +2906,7 @@ _INDEX_TOC_ALIAS_RE = re.compile(
 )
 
 
-def _strip_running_header_digits(line: str) -> str:
-    s = re.sub(r"^\s*\d{1,4}\s*[-–—|]?\s*", "", (line or "").strip())
-    s = re.sub(r"\s*[-–—|]?\s*\d{1,4}\s*$", "", s).strip()
-    return s
+# _strip_running_header_digits imported from acx_core.shared.html_utils above.
 
 
 def _rh_fuzzy_in(rem_norm: str, running_headers: set[str] | None) -> bool:
@@ -3976,52 +3849,7 @@ def inject_scene_breaks(html_str: str, break_ratios: list[float]) -> str:
     return _core_inject_scene_breaks(html_str, break_ratios, preserve_scene_breaks=PRESERVE_SCENE_BREAKS)
 
 
-def has_repetition_loop(
-    html_path: str,
-    source_text: str = "",
-    is_google_translate: bool = False,
-) -> tuple[bool, str]:
-    try:
-        with open(html_path, "r", encoding="utf-8", errors="ignore") as f:
-            text = BeautifulSoup(f.read(), "html.parser").get_text(" ", strip=True)
-    except Exception:
-        return False, ""
-
-    cleaned_for_loop = re.sub(r"[._\-=*~•·]{3,}", " ", text)
-
-    if re.search(r"([a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ\u0400-\u04FF\u4e00-\u9fff]{2,12})\1{4,}", cleaned_for_loop):
-        return True, "zacięcie na powtarzającym się fragmencie wyrazu"
-
-    # Google Translate tłumaczy segment po segmencie i nie wpada w halucynacyjne pętle zdań LLM
-    if is_google_translate:
-        return False, ""
-
-    sentences = [s.strip() for s in re.split(r"[.!?。！？]\s*", cleaned_for_loop) if len(s.strip()) > 30]
-    counts = Counter(sentences)
-    if counts:
-        top_cnt = counts.most_common(1)[0][1]
-        if top_cnt >= 3:
-            # Jeśli powtarzające się zdania występują już w samym oryginale (np. indeks tomów/rozdziałów),
-            # podnieś próg proporcjonalnie do powtórzeń w źródle, żeby nie odrzucać poprawnego tłumaczenia.
-            min_required = 3
-            if source_text:
-                src_clean = re.sub(r"[._\-=*~•·]{3,}", " ", re.sub(r"\s+", " ", source_text))
-                src_sents = [s.strip() for s in re.split(r"[.!?。！？]\s*", src_clean) if len(s.strip()) > 30]
-                src_counts = Counter(src_sents)
-                if src_counts:
-                    src_top = src_counts.most_common(1)[0][1]
-                    if src_top >= 2:
-                        min_required = max(min_required, src_top + 2)
-                # Spisy/linki wielotomowe (np. Project Gutenberg) mają wiele krótkich identycznych fraz rozdzielonych \n
-                src_lines = [ln.strip() for ln in source_text.splitlines() if len(ln.strip()) > 20]
-                if src_lines:
-                    src_ln_top = Counter(src_lines).most_common(1)[0][1]
-                    if src_ln_top >= 3:
-                        min_required = max(min_required, src_ln_top + 2)
-            if top_cnt >= min_required:
-                return True, "zapętlenie tego samego zdania/akapitu"
-
-    return False, ""
+# has_repetition_loop imported from acx_core.quality.response_guard above.
 
 
 _COPYRIGHT_LINE_RE = re.compile(
@@ -4152,67 +3980,7 @@ def _strip_inline_running_headers_from_soup(soup: BeautifulSoup, header_refs: li
         fixed = re.sub(r"[\x00\uf6d9]+", "", fixed)
         if fixed != raw:
             node.replace_with(re.sub(r" {2,}", " ", fixed))
-_ACX_WM_INLINE_RE = re.compile(
-    r"(?:^|\n|\s)\s*(?:jogin\w*\s+)?AQUARIUS\s+CODEX\s+PRO(?:\s+H[YI][GB]R[I1]D[\sA-Z]{0,30}TRANSLATOR)?\b",
-    flags=re.IGNORECASE,
-)
-
-
-def strip_aquarius_artifacts_html(html_str: str) -> str:
-    """Usuwa z paczek ślady poprzedniego eksportu Aquarius Codex Pro (stary kolofon, OCR znaku wodnego)."""
-    if not html_str:
-        return html_str
-    low_all = html_str.lower()
-    if not any(k in low_all for k in ("aquarius", "jogin", "colophon-box", "non-commercial source-available")):
-        return html_str
-
-    from bs4 import NavigableString
-
-    soup = BeautifulSoup(html_str, "html.parser")
-    changed = False
-
-    for aside in list(soup.find_all("aside", class_="colophon-box")):
-        aside.decompose()
-        changed = True
-
-    for tag in list(soup.find_all(["p", "div", "h1", "h2", "h3", "h4", "li"])):
-        if tag.parent is None or tag.find("img"):
-            continue
-        txt = re.sub(r"\s+", " ", tag.get_text(" ", strip=True)).strip()
-        if not txt:
-            continue
-        low = txt.lower()
-        is_colophon = (
-            "non-commercial source-available license" in low
-            or "contact@aquariuscodex.com" in low
-            or "dev.jogin87@gmail.com" in low
-            or ("aquariuscodex.com" in low and "ko-fi.com/jogin87" in low)
-            or ("aquarius codex pro" in low and "hybrid" in low and "translator" in low)
-        )
-        is_wm_line = (
-            len(txt) <= 130
-            and (
-                re.fullmatch(r"jogin\w*", low)
-                or ("aquarius" in low and ("codex" in low or "translator" in low))
-                or ("codex pro" in low and "translator" in low)
-            )
-        )
-        if is_colophon or is_wm_line:
-            tag.decompose()
-            changed = True
-
-    for node in list(soup.find_all(string=True)):
-        if not isinstance(node, NavigableString):
-            continue
-        raw = str(node)
-        if "aquarius" not in raw.lower():
-            continue
-        fixed = _ACX_WM_INLINE_RE.sub(" ", raw)
-        if fixed != raw:
-            node.replace_with(fixed)
-            changed = True
-
-    return str(soup) if changed else html_str
+# _ACX_WM_INLINE_RE, strip_aquarius_artifacts_html imported from acx_core.quality.response_guard above.
 
 
 def _normalize_dialogue_lists_html(html_str: str) -> str:
@@ -4269,108 +4037,7 @@ def _normalize_dialogue_lists_file(html_path: str) -> bool:
 # _JSON_LATEX_ESC_RE and _escape_latex_in_json_text imported from acx_core.shared.latex above.
 
 
-def _extract_json_outputs_robust(block: str) -> list[str]:
-    """
-    Pancerny ekstraktor pól "output" z wycieków JSON DocuTranslate.
-    Obsługuje poprawne tablice/obiekty JSON ORAZ uszkodzony JSON z niezescapowanymi cudzysłowami
-    wewnątrz treści (np. "output": "On powiedział "cześć"") i surowymi nowymi liniami — bez utraty ani znaku.
-    """
-    if not block or '"output"' not in block:
-        return []
-
-    def _unescape_val(raw_s: str) -> str:
-        safe_s = _escape_latex_in_json_text(raw_s)
-        try:
-            return json.loads(f'"{safe_s}"')
-        except Exception:
-            s = safe_s.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
-            s = s.replace('\\"', '"').replace("\\\\", "\\")
-            return s
-
-    out_items: list[str] = []
-    safe_block = _escape_latex_in_json_text(block)
-    safe_block = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', safe_block)
-
-    # 1. Próba sekwencyjnego raw_decode na blokach JSON [...] i {...}
-    pos = 0
-    all_decoded_ok = True
-    while pos < len(safe_block):
-        m_next = re.search(r'\[\s*\{|\{\s*"(?:id|output|input|index|text)"', safe_block[pos:])
-        if not m_next:
-            break
-        st = pos + m_next.start()
-        try:
-            obj, end_rel = json.JSONDecoder().raw_decode(safe_block[st:])
-            items_seq = obj if isinstance(obj, list) else ([obj] if isinstance(obj, dict) else [])
-            for item in items_seq:
-                if isinstance(item, dict) and "output" in item:
-                    out_items.append(str(item["output"]))
-            pos = st + max(1, end_rel)
-        except Exception:
-            all_decoded_ok = False
-            break
-
-    # 2. Jeśli któryś blok był uszkodzony (np. niezescapowany cudzysłów w środku), użyj boundary-aware parsera
-    if not all_decoded_ok or not out_items:
-        boundary_matches = re.findall(
-            r'"output"\s*:\s*"(.*?)"(?=\s*(?:,\s*"(?:id|input|text|index|chunk|key|source|original)"\s*:|\}\s*(?:,|\]|\s*$)|$))',
-            safe_block,
-            flags=re.DOTALL,
-        )
-        recovered = [_unescape_val(m) for m in boundary_matches if m is not None]
-        if not recovered:
-            strict_matches = re.findall(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', safe_block, flags=re.DOTALL)
-            recovered = [_unescape_val(m) for m in strict_matches]
-        if sum(len(x) for x in recovered) > sum(len(x) for x in out_items):
-            out_items = recovered
-
-    return out_items
-
-
-def _salvage_json_output(text: str) -> str:
-    """v1.8.1: Gemma owija odpowiedź w [{"id":…, "output": "…"}], czasem uciętą limitem tokenów.
-    Najpierw pełne rozpakowanie; jeśli JSON jest ucięty — wartości wszystkich pól "output" (ostatnia do końca tekstu)."""
-    if not text or '"output"' not in text:
-        return text
-    truncated = not text.rstrip().endswith(("}", "]"))
-    out = _unwrap_llm_json_response(text)
-    if '"output"' not in out and not truncated:
-        return out
-    vals = []
-    for m in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)(?:"|$)', text, flags=re.S):
-        v = _escape_latex_in_json_text(m.group(1))
-        try:
-            v = json.loads('"' + v.rstrip("\\") + '"')
-        except Exception:
-            v = v.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
-        if v.strip():
-            vals.append(v.strip())
-    return "\n\n".join(vals) if vals else text
-
-
-def _unwrap_llm_json_response(text: str) -> str:
-    """Rozpakowuje odpowiedź LLM, jeśli model mimo zakazu owinął tekst/HTML w JSON typu {"output": "..."} lub [{"output": "..."}]."""
-    if not text or '"output"' not in text:
-        return text
-    s = text.strip()
-    if s.startswith("{") or s.startswith("["):
-        try:
-            parsed = json.loads(_escape_latex_in_json_text(s))
-            if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
-                return parsed["output"].strip()
-            if isinstance(parsed, list):
-                parts = [str(it["output"]) for it in parsed if isinstance(it, dict) and isinstance(it.get("output"), str)]
-                if parts:
-                    return "\n\n".join(parts).strip()
-        except Exception:
-            pass
-    parts = _extract_json_outputs_robust(s)
-    if parts:
-        # Podmień tylko jeśli odpowiedź jest faktycznie zdominowana przez opakowanie JSON
-        non_json_prefix = re.split(r'\[\s*\{|\{\s*"(?:id|output)', s, maxsplit=1)[0].strip()
-        if len(non_json_prefix) < 40:
-            return "\n\n".join(parts).strip()
-    return text
+# _extract_json_outputs_robust, _salvage_json_output, _unwrap_llm_json_response imported from acx_core.quality.response_guard above.
 
 
 def _replace_image_placeholders_with_slots(soup: BeautifulSoup) -> None:
@@ -4435,82 +4102,7 @@ def _replace_image_placeholders_with_slots(soup: BeautifulSoup) -> None:
 # ============================================================
 # v1.7.5: CIĄGŁOŚĆ ZDAŃ NA GRANICY STRON (P1/P2) — źródło Markdown i HTML paczki
 # ============================================================
-_SENT_END_CHARS = (
-    '.', '!', '?', '…', ':', ';', '"', '”', '»', ')', ']', "'", '’', '“',
-    '。', '！', '？', '．', '」', '』', '》', '】', '）', '״', '।', '॥', '؟', '؛', '۔', 'ฯ', 'ๆ',
-)
-_SRC_COPYRIGHT_FOOTER_RE = re.compile(
-    r"^\W*(?:copyright|prawa\s+autorskie|©|\(c\)).{0,90}?\b(?:1[89]|20)\d{2}\b[\W\d]{0,8}$",
-    flags=re.IGNORECASE,
-)
-_MD_IMAGE_BLOCK_RE = re.compile(r"^\s*(?:<!--\s*image\s*-->|\[\[IMG:[^\]]+\]\]|ACXIMG\d+END)\s*$", flags=re.IGNORECASE)
-_MD_NON_TEXT_START_RE = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d{1,3}[\.\)]\s|\||>|```|\$\$|<)")
-
-
-def _text_ends_sentence(txt: str) -> bool:
-    t = (txt or "").rstrip()
-    return (not t) or t.endswith(_SENT_END_CHARS)
-
-
-def _text_starts_lowercase(txt: str) -> bool:
-    t = (txt or "").lstrip(" \t​ „\"'«(—–-")
-    return bool(t) and t[0].isalpha() and t[0].islower()
-
-
-def _is_copyright_footer_line(line: str) -> bool:
-    t = (line or "").strip()
-    return 0 < len(t) <= 120 and bool(_SRC_COPYRIGHT_FOOTER_RE.match(t))
-
-
-def strip_repeating_copyright_footers_md(md_text: str, running_headers: set[str] | None = None) -> tuple[str, int]:
-    """
-    P2: usuwa ze źródła stopki stron typu 'Copyright Scott Baker 2000' (żywa pagina BEZ myślnika i numeru strony).
-    Bezpiecznik: linia znika tylko, gdy powtarza się w paczce ≥ 2 razy albo jest znaną żywą paginą —
-    jednorazowa nota copyright na stronie redakcyjnej zostaje.
-    """
-    if not md_text:
-        return md_text, 0
-    rh = running_headers or set()
-    lines = md_text.splitlines()
-    counts: dict[str, int] = {}
-    for ln in lines:
-        st = re.sub(r"^#+\s*", "", ln).strip()
-        if _is_copyright_footer_line(st):
-            key = _normalize_text(_strip_running_header_digits(st))
-            counts[key] = counts.get(key, 0) + 1
-    if not counts:
-        return md_text, 0
-    removed = 0
-    kept: list[str] = []
-    for ln in lines:
-        st = re.sub(r"^#+\s*", "", ln).strip()
-        if _is_copyright_footer_line(st):
-            key = _normalize_text(_strip_running_header_digits(st))
-            if counts.get(key, 0) >= 2 or key in rh:
-                removed += 1
-                continue
-        kept.append(ln)
-    return "\n".join(kept), removed
-
-
-_FOOTNOTE_HINT_RE = re.compile(
-    r"\b(?:Vide|Veja|Ver|See|Cf\.?|Patrz|Zob\.?|Nota|Note|Notatka|N\.\s?[TAEd]\.?|autor\w*|author|Ibid\.?|ibidem|op\.\s?cit)\b",
-    flags=re.IGNORECASE,
-)
-
-
-def _is_footnote_block(txt: str) -> bool:
-    """v1.7.6: przypis z dołu strony (np. '1 Vide „MISSIONÁRIOS DA LUZ” — Nota do Autor espiritual.') lub sam numer przypisu."""
-    t = re.sub(r"</?sup>", "", (txt or "")).strip()
-    if not t:
-        return False
-    if re.fullmatch(r"\[?\d{1,3}\]?", t):
-        return True
-    if len(t) > 320:
-        return False
-    starts_num = bool(re.match(r"^\s*(?:\[\d{1,3}\]|\d{1,3})\s*\S", t))
-    starts_hint = bool(re.match(r"^\s*(?:Vide|Veja|See|Cf\.?|Patrz|Zob\.?)\b", t, flags=re.IGNORECASE))
-    return (starts_num or starts_hint) and bool(_FOOTNOTE_HINT_RE.search(t))
+# _SENT_END_CHARS, _SRC_COPYRIGHT_FOOTER_RE, strip_repeating_copyright_footers_md, _is_footnote_block imported from acx_core.quality.text_cleaner above.
 
 
 def _is_dialog_list_item_md(b: str) -> bool:
@@ -4777,70 +4369,7 @@ def fix_toc_title_term_misspellings(toc_translated: list[list], glossary: dict[s
 # =========================================================================
 # v1.7.9: porządkowanie akapitów paczki (listy-cytaty, numery stron PDF, rozdzielony cudzysłów)
 # =========================================================================
-_ENUM_PREFIX_RE = re.compile(r"^\s*(?:\(\s*[0-9a-zA-Z]{1,4}\s*\)|[0-9a-zA-Z]{1,3}[.)])\s")
-_MONTH_YEAR_WORDS = {
-    "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "wrzesnia",
-    "października", "pazdziernika", "listopada", "grudnia", "styczeń", "luty", "marzec", "kwiecień", "maj",
-    "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień",
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-    "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
-    "rok", "roku", "r", "year", "anno", "ad", "a.d", "n.e", "p.n.e", "str", "s", "p", "pp", "page", "strona", "nr", "no",
-}
-
-
-def _unwrap_single_item_quote_lists(root) -> int:
-    """Jednoelementowa lista <ul><li> z długim tekstem bez wyliczenia (a), (1), 1., a) → zwykły akapit.
-    Docling robi tak z wciętych cytatów (Gita, Upaniszady); prawdziwe listy zostają bez zmian."""
-    if root is None:
-        return 0
-    n = 0
-    for ul in list(root.find_all("ul")):
-        if ul.parent is None:
-            continue
-        lis = ul.find_all("li", recursive=False)
-        if len(lis) != 1 or ul.find(["a", "img", "table", "ul", "ol", "h1", "h2", "h3", "h4"]):
-            continue
-        txt_li = lis[0].get_text(" ", strip=True)
-        if len(txt_li) < 60 or _ENUM_PREFIX_RE.match(txt_li):
-            continue
-        p_new = BeautifulSoup("", "html.parser").new_tag("p")
-        for c in list(lis[0].contents):
-            p_new.append(c.extract())
-        ul.replace_with(p_new)
-        n += 1
-    return n
-
-
-def _strip_trailing_page_numbers(root, page_range: tuple[int, int]) -> int:
-    """Numer strony PDF doklejony na końcu akapitu ('…cicha. 2099', '…dzieci, 1445', '…Pumpkin 2039').
-    Usuwa liczbę TYLKO, gdy mieści się w zakresie stron tej paczki (±5) i nie stoi po miesiącu / 'rok(u)'."""
-    if root is None or not page_range or page_range[0] <= 0:
-        return 0
-    lo, hi = page_range[0] - 5, page_range[1] + 5
-    n = 0
-    for tag in root.find_all(["p", "li", "blockquote"]):
-        if tag.find(["p", "li"]):
-            continue
-        strings = [s for s in tag.find_all(string=True) if s.strip()]
-        if not strings:
-            continue
-        last = strings[-1]
-        m = re.search(r"(^|[\s,.;:!?)\]”\"»])(\d{1,4})\s*$", str(last))
-        if not m:
-            continue
-        num = int(m.group(2))
-        if not (lo <= num <= hi):
-            continue
-        before = tag.get_text(" ", strip=True)[: -len(m.group(2))].rstrip()
-        if len(before) < 15:
-            continue  # sam numer / krótka etykieta — nie ruszamy
-        prev_word = re.sub(r"[^\wąćęłńóśźż.]", "", (before.split() or [""])[-1].lower()).rstrip(".")
-        if prev_word in _MONTH_YEAR_WORDS or prev_word.isdigit():
-            continue
-        new_txt = str(last)[: m.start(2)].rstrip()
-        last.replace_with(new_txt)
-        n += 1
-    return n
+# _unwrap_single_item_quote_lists, _strip_trailing_page_numbers imported from acx_core.quality.text_cleaner above.
 
 
 def _fix_dangling_open_quotes(root) -> int:
@@ -5524,20 +5053,7 @@ def generate_ai_image_captions_for_sections(
 
 
 # v1.8.1: znaki łączone (samogłoski dewanagari/tajskie, harakat) są częścią słowa — „\w” ich nie obejmuje
-_NORM_KEEP_RE = re.compile(
-    "[^\\w\\s\u0300-\u036f\u0483-\u0489\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed"
-    "\u0900-\u0963\u0966-\u0dff\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u3099\u309a]")
-
-
-def _normalize_text(text: str) -> str:
-    cleaned = _NORM_KEEP_RE.sub(" ", text.lower())
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    cleaned = re.sub(
-        r"(?<!\w)(?:[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]\s+){2,}[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?!\w)",
-        lambda m: m.group(0).replace(" ", ""),
-        cleaned,
-    )
-    return cleaned
+# _NORM_KEEP_RE, _normalize_text imported from acx_core.shared.html_utils above.
 
 
 _TEXT_TOC_PAGES: set[int] = set()
@@ -6196,62 +5712,7 @@ def extract_and_translate_toc(
     return toc_translated
 
 
-def _strip_leading_chapter_num(norm_text: str) -> str:
-    return re.sub(r"^(?:\d+|[ivxlcdm]{1,5})\s+", "", norm_text).strip()
-
-
-_ORDINAL_MAP = {
-    "pierwsza": 1, "pierwszy": 1, "pierwsze": 1, "first": 1, "1st": 1,
-    "druga": 2, "drugi": 2, "drugie": 2, "second": 2, "2nd": 2,
-    "trzecia": 3, "trzeci": 3, "trzecie": 3, "third": 3, "3rd": 3,
-    "czwarta": 4, "czwarty": 4, "czwarte": 4, "fourth": 4, "4th": 4,
-    "piąta": 5, "piąty": 5, "piąte": 5, "fifth": 5, "5th": 5,
-    "szósta": 6, "szósty": 6, "szóste": 6, "sixth": 6, "6th": 6,
-    "siódma": 7, "siódmy": 7, "siódme": 7, "seventh": 7, "7th": 7,
-    "ósma": 8, "ósmy": 8, "ósme": 8, "eighth": 8, "8th": 8,
-    "dziewiąta": 9, "dziewiąty": 9, "dziewiąte": 9, "ninth": 9, "9th": 9,
-    "dziesiąta": 10, "dziesiąty": 10, "dziesiąte": 10, "tenth": 10, "10th": 10,
-}
-
-
-def _extract_ordinal_num(norm_text: str) -> int | None:
-    for w in (norm_text or "").split():
-        if w in _ORDINAL_MAP:
-            return _ORDINAL_MAP[w]
-    return None
-
-
-def _heading_match_score(cand_norm: str, norm_tr: str, norm_orig: str) -> float:
-    cand_ord = _extract_ordinal_num(cand_norm)
-    ref_ords = {o for o in (_extract_ordinal_num(norm_tr), _extract_ordinal_num(norm_orig)) if o is not None}
-    if cand_ord is not None and ref_ords and cand_ord not in ref_ords:
-        return 0.0
-
-    cand_stripped = _strip_leading_chapter_num(cand_norm)
-    tr_stripped = _strip_leading_chapter_num(norm_tr)
-    orig_stripped = _strip_leading_chapter_num(norm_orig)
-    best = 0.0
-    for c in (cand_norm, cand_stripped):
-        if not c:
-            continue
-        c_words = set(c.split())
-        for ref in (norm_tr, tr_stripped, norm_orig, orig_stripped):
-            if not ref:
-                continue
-            ratio = difflib.SequenceMatcher(None, ref, c).ratio()
-            if (
-                (ref in c or c in ref)
-                and min(len(ref), len(c)) >= 4
-                and (min(len(ref), len(c)) / max(1, max(len(ref), len(c)))) >= 0.65
-            ):
-                ratio = max(ratio, 0.85)
-            # Skrócony tytuł TOC (np. 'Yin i Yang') w dłuższym nagłówku ('Korzystanie z relacji Yin i Yang')
-            ref_kw = [w for w in ref.split() if len(w) >= 3]
-            if len(ref_kw) >= 2 and all(w in c_words for w in ref_kw) and len(c) <= max(65, len(ref) * 4):
-                ratio = max(ratio, 0.80)
-            if ratio > best:
-                best = ratio
-    return best
+# _strip_leading_chapter_num, _ORDINAL_MAP, _extract_ordinal_num, _heading_match_score imported from acx_core.shared.html_utils above.
 
 
 _FRONT_MATTER_RE = re.compile(
@@ -6266,11 +5727,7 @@ _FRONT_MATTER_RE = re.compile(
 )
 
 
-def _strip_existing_toc_number(title: str) -> str:
-    """Usuwa wyłącznie numerację z separatorem ('4. ', '2.1. ', '1) '), chroniąc liczby będące częścią tytułu ('12 PROGRESYWNYCH...')."""
-    s = (title or "").strip()
-    s = re.sub(r"^\s*\d+(?:\.\d+)*\s*[\.\)\-–—:]\s+", "", s)
-    return s.strip()
+# _strip_existing_toc_number imported from acx_core.shared.html_utils above.
 
 
 def _capitalize_toc_title(title: str) -> str:
@@ -7156,72 +6613,7 @@ def relocate_stacked_toc_headings(chunk_sections: list[str], toc_translated: lis
 # latex_to_unicode, latex_to_readable_html) imported from acx_core.shared.latex above.
 
 
-# v1.7.9zl: żywe paginy z numerem strony w środku akapitu („…kosztowi KRZYWIZNA KRZYWYCH 117 1 tony węgla”)
-_RH_UP = "A-ZĄĆĘŁŃÓŚŹŻÀ-ÖØ-ÞА-ЯЁ"
-_RH_PHRASE = rf"[{_RH_UP}][{_RH_UP}0-9 ,.:;'’\-–]{{3,70}}[{_RH_UP}]"
-_RH_AFTER_RE = re.compile(rf"(?<![\w{_RH_UP}])({_RH_PHRASE})\s+(\d{{1,4}})(?![\d.,]\d)")
-_RH_BEFORE_RE = re.compile(rf"(?<![\w.,])(\d{{1,4}})\s+({_RH_PHRASE})(?![\w])")
-_RH_STOP = re.compile(r"^(?:ROZDZIA|CHAPTER|CZĘŚ|PART|TOM\b|VOLUME|ĆWICZEN|EXERCIS|ZADANI|STR|RYS|FIG|TABEL|TABLE|ODPOWIEDZ|ANSWER|SEKCJ|SECTION|LEKCJ|LESSON|KSIĘG|BOOK|ARTYKU|PARAGRAF|§)", re.I)
-
-
-def _rh_ok_phrase(ph: str) -> bool:
-    ph = re.sub(r"\s+", " ", ph).strip(" ,.:;-–")
-    words = [w for w in ph.split() if re.search(r"[^\W\d_]", w)]
-    if len(words) < 2 or len(ph) < 8 or _RH_STOP.match(ph):
-        return False
-    return not re.search(r"[a-ząćęłńóśźżа-яё]", ph)
-
-
-def strip_inline_running_headers(sections: list[str]) -> tuple[list[str], int]:
-    """v1.7.9zl: usuwa żywe paginy („TYTUŁ ROZDZIAŁU 117” / „118 TYTUŁ KSIĄŻKI”), które trafiły w środek akapitów.
-    Paginą jest fraza WIELKIMI LITERAMI występująca w treści z ≥2 różnymi numerami stron. Nagłówki h1–h6 bez zmian."""
-    seen: dict[str, set[str]] = {}
-    for sec in sections:
-        txt = re.sub(r"(?is)<h[1-6]\b.*?</h[1-6]>", " ", sec)
-        txt = re.sub(r"<[^>]+>", " ", txt)
-        for m in _RH_AFTER_RE.finditer(txt):
-            ph = re.sub(r"\s+", " ", m.group(1)).strip(" ,.:;-–")
-            if _rh_ok_phrase(ph):
-                seen.setdefault(ph, set()).add(m.group(2))
-        for m in _RH_BEFORE_RE.finditer(txt):
-            ph = re.sub(r"\s+", " ", m.group(2)).strip(" ,.:;-–")
-            if _rh_ok_phrase(ph):
-                seen.setdefault(ph, set()).add(m.group(1))
-    # v1.7.9zn: pagina przetłumaczona małymi literami na początku akapitu („znajdowanie pól przez całkowanie 207 Czasami…”)
-    _rx_lead = re.compile(r"<p\b[^>]*>\s*([a-ząćęłńóśźż][a-ząćęłńóśźż ,\-–]{5,70}?)\s+(\d{1,4})\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ])")
-    for sec in sections:
-        for m in _rx_lead.finditer(sec):
-            ph = re.sub(r"\s+", " ", m.group(1)).strip(" ,-–")
-            if len(ph.split()) >= 2:
-                seen.setdefault(ph.upper(), set()).add(m.group(2))
-    heads = sorted((ph for ph, nums in seen.items() if len(nums) >= 2), key=len, reverse=True)
-    if not heads:
-        return sections, 0
-    alt = "|".join(re.escape(h).replace(r"\ ", r"\s+") for h in heads)
-    rx_after = re.compile(rf"(?<![\w])(?:{alt})\s+\d{{1,4}}(?![\d.,]\d)(?=\s|$|[^\w])", flags=re.IGNORECASE)
-    rx_before = re.compile(rf"(?<![\w.,])\d{{1,4}}\s+(?:{alt})(?![\w])")
-    n = 0
-    out: list[str] = []
-    for sec in sections:
-        parts = re.split(r"(<[^>]+>)", sec)
-        in_head = 0
-        for i, seg in enumerate(parts):
-            if seg.startswith("<"):
-                if re.match(r"<h[1-6]\b", seg, flags=re.I):
-                    in_head += 1
-                elif re.match(r"</h[1-6]\s*>", seg, flags=re.I):
-                    in_head = max(0, in_head - 1)
-                continue
-            if in_head or not seg.strip():
-                continue
-            new, k1 = rx_after.subn(" ", seg)
-            new, k2 = rx_before.subn(" ", new)
-            if k1 or k2:
-                n += k1 + k2
-                new = re.sub(r"[ \t]{2,}", " ", new)
-                parts[i] = new
-        out.append("".join(parts))
-    return out, n
+# strip_inline_running_headers imported from acx_core.quality.text_cleaner above.
 
 
 # v1.7.9zo: „ściana tekstu” — model zwraca linie rozdzielone pojedynczym \n wewnątrz jednego <p>
@@ -7932,129 +7324,7 @@ def rejoin_sentences_split_by_figures(chunk_sections: list[str]) -> tuple[list[s
     return out, fixed
 
 
-_WALL_SPLIT_RE = re.compile(r"([.!?…:][\"”»’)\]​‌‍⁠﻿]*)(\s+)(?=[„\"«(]?[A-ZĄĆĘŁŃÓŚŹŻÀ-ÖØ-ÞА-ЯЁ0-9])")
-_NOTE_NUM_RE = re.compile(r"(?:^|(?<=[.!?)\]”\"»​‌‍⁠﻿]))\s*(\d{1,3})\s+(?=\S)")
-
-
-def split_prose_walls(chunk_sections: list[str], max_len: int = 2200) -> tuple[list[str], int]:
-    """v1.8.1: akapit-kolos (> max_len znaków) dzielony na akapity:
-    • lista przypisów sklejona w jeden akapit („153 6 Die Wasserwirtschaft… 7 Schauberger nie wierzył…”) — po
-      kolejnych numerach przypisów (≥ 4 z rzędu), numer strony przed pierwszym przypisem znika;
-    • zwykła proza — na granicach zdań co ~600–1100 znaków, najchętniej przed cytatem („…”) i po dwukropku.
-    Dzielony jest wyłącznie tekst bezpośrednio w akapicie — znaczniki (kursywa, linki, przypisy) zostają w całości."""
-    from bs4 import NavigableString, Comment
-    n_new = 0
-    out: list[str] = []
-    for sec in chunk_sections:
-        if len(sec) < max_len:
-            out.append(sec)
-            continue
-        soup = BeautifulSoup(sec, "html.parser")
-        changed = False
-        for p in list(soup.find_all("p")):
-            if p.find_parent(("li", "blockquote", "table", "nav", "pre")) is not None:
-                continue
-            if len(_vis(p)) <= max_len:
-                continue
-            # pozycje w bezpośrednich tekstach akapitu: (indeks dziecka, offset, pozycja globalna)
-            kids = list(p.contents)
-            g = 0
-            notes: list[tuple[int, int, int, int]] = []   # (num, kid, off, gpos)
-            sents: list[tuple[int, int, int, bool]] = []  # (kid, off, gpos, preferowany)
-            for k_i, ch in enumerate(kids):
-                if isinstance(ch, NavigableString) and not isinstance(ch, Comment):
-                    t = str(ch)
-                    for m in _NOTE_NUM_RE.finditer(t):
-                        notes.append((int(m.group(1)), k_i, m.start(1), g + m.start(1)))
-                    for m in _WALL_SPLIT_RE.finditer(t):
-                        nxt_c = t[m.end():m.end() + 1]
-                        pref = m.group(1).startswith(":") or nxt_c in "„\"«" or m.group(1)[-1:] in "”\"»"
-                        sents.append((k_i, m.end(), g + m.end(), pref))
-                    g += len(t)
-                else:
-                    g += len(ch.get_text()) if hasattr(ch, "get_text") else 0
-            total = g
-            cuts: list[tuple[int, int]] = []
-            drop_first = False
-            # 1) przypisy: najdłuższy ciąg kolejnych numerów
-            best: list = []
-            for i0 in range(len(notes)):
-                chain = [notes[i0]]
-                for nt in notes[i0 + 1:]:
-                    if nt[0] == chain[-1][0] + 1:
-                        chain.append(nt)
-                if len(chain) > len(best):
-                    best = chain
-            if len(best) >= 4 and kids and isinstance(kids[0], NavigableString):
-                # „153 6 Die Wasserwirtschaft…” — numer strony tuż przed pierwszym przypisem
-                m0 = re.match(r"\s*\d{1,4}\s+(\d{1,3})\s+(?=\S)", str(kids[0]))
-                if m0 and int(m0.group(1)) == best[0][0] - 1 and best[0][1] != 0 or (m0 and int(m0.group(1)) == best[0][0] - 1 and best[0][2] > m0.start(1)):
-                    best.insert(0, (int(m0.group(1)), 0, m0.start(1), m0.start(1)))
-            if len(best) >= 4:
-                cuts = [(nt[1], nt[2]) for nt in best]
-                first_kid = kids[best[0][1]]
-                prefix = (str(first_kid)[:best[0][2]] if best[0][1] == 0 else None)
-                if prefix is not None and re.fullmatch(r"\s*\d{1,4}\s*", prefix or " "):
-                    drop_first = True
-            else:
-                last = 0
-                for k_i, off, gp, pref in sents:
-                    span = gp - last
-                    if total - gp < 350:
-                        break
-                    if (pref and span >= 600) or span >= 1100:
-                        cuts.append((k_i, off))
-                        last = gp
-            if not cuts:
-                continue
-            cut_set: dict[int, list[int]] = {}
-            for k_i, off in cuts:
-                cut_set.setdefault(k_i, []).append(off)
-            groups: list[list] = [[]]
-            for k_i, ch in enumerate(kids):
-                if k_i in cut_set:
-                    t = str(ch)
-                    prev = 0
-                    for off in sorted(set(cut_set[k_i])):
-                        piece = t[prev:off]
-                        if piece:
-                            groups[-1].append(NavigableString(piece.rstrip() if piece.strip() else piece))
-                        groups.append([])
-                        prev = off
-                    rest = t[prev:].lstrip()
-                    if rest:
-                        groups[-1].append(NavigableString(rest))
-                    ch.extract()
-                else:
-                    groups[-1].append(ch.extract())
-            if drop_first and groups and all(isinstance(x, NavigableString) for x in groups[0]):
-                zw = "".join(re.findall("[​‌‍⁠﻿]", "".join(str(x) for x in groups[0])))
-                groups = groups[1:]
-                if zw and groups:
-                    groups[0].insert(0, NavigableString(zw))
-            groups = [gr for gr in groups if "".join(str(x) if isinstance(x, NavigableString) else x.get_text() for x in gr).strip()
-                      or any(not isinstance(x, NavigableString) for x in gr)]
-            if len(groups) < 2:
-                for gr in groups:
-                    for x in gr:
-                        p.append(x)
-                continue
-            for x in groups[0]:
-                p.append(x)
-            anchor = p
-            for gr in groups[1:]:
-                np_ = soup.new_tag("p")
-                for k_a, v_a in p.attrs.items():
-                    if k_a != "id":
-                        np_[k_a] = v_a
-                for x in gr:
-                    np_.append(x)
-                anchor.insert_after(np_)
-                anchor = np_
-            n_new += len(groups) - 1
-            changed = True
-        out.append(str(soup) if changed else sec)
-    return out, n_new
+# split_prose_walls imported from acx_core.quality.text_cleaner above.
 
 
 _LOI_HEAD_RE = re.compile(
@@ -8198,221 +7468,7 @@ def link_list_of_illustrations(chunk_sections: list[str]) -> tuple[list[str], in
     return [str(sp) for sp in soups], n_link, n_strip
 
 
-_SENT_END_RE = re.compile("[.!?…。！？]+[”\"»’)\\]​‌‍⁠﻿]*(?=\\s|$)")
-_ZW_ANY_RE = re.compile("[​‌‍⁠﻿]")
-
-
-def _sentence_spans(txt: str) -> list[tuple[int, int]]:
-    spans = []
-    start = 0
-    for m in _SENT_END_RE.finditer(txt):
-        if txt[start:m.end()].strip():
-            spans.append((start, m.end()))
-        start = m.end()
-    if txt[start:].strip():
-        spans.append((start, len(txt)))
-    return spans
-
-
-_LIST_MARK_RE = re.compile(r"^[\s\u200b-\u200d\u2060\ufeff]*(?:[•·▪◦●○■□–—\-*]|\d{1,3}[.)]|[a-z][.)])\s")
-
-
-def _word_swaps(na: str, nb: str) -> int:
-    """Liczba słów zamienionych na INNE słowo przy tej samej długości zdania (odmiana tego samego słowa się nie liczy);
-    -1 gdy zdania mają różną liczbę słów."""
-    ta, tb = na.split(), nb.split()
-    if len(ta) != len(tb):
-        return -1
-    return sum(1 for x, y in zip(ta, tb) if x != y and difflib.SequenceMatcher(None, x, y).ratio() < 0.75)
-
-
-def _sent_similar(a: str, b: str, list_items: bool = False) -> bool:
-    na = _normalize_text(_ZW_ANY_RE.sub("", a))
-    nb = _normalize_text(_ZW_ANY_RE.sub("", b))
-    if len(na) < 30 or len(nb) < 30:
-        return False
-    # v1.8.1: kolejne wiersze obliczeń/tabel („Trzecie różniczkowanie… 60x²” / „Czwarte… 120x”) to nie duble:
-    # inne liczby = inne zdania; zdanie złożone głównie z cyfr i symboli nie jest porównywane
-    if sorted(re.findall(r"\d+", na)) != sorted(re.findall(r"\d+", nb)):
-        return False
-    for t in (na, nb):
-        if len(re.findall(r"[^\W\d_]{3,}", t)) < 5:
-            return False  # wiersz wzoru („a dy/dx = … log …”), nie zdanie
-        compact = t.replace(" ", "")
-        if not compact or sum(ch.isalpha() for ch in compact) / len(compact) < 0.6:
-            return False
-    if not (0.6 <= len(na) / len(nb) <= 1.65):
-        return False
-    # v1.8.1: wyliczenie („— Lokalizacji jednostek wroga…” / „— Lokalizacji jednostek własnych…”) to nie dubel
-    if list_items and 1 <= _word_swaps(na, nb) <= 2:
-        return False
-    return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.72
-
-
-def _drop_leading_chars(el, cut: int) -> bool:
-    """Usuwa pierwsze `cut` znaków tekstu elementu (jak w el.get_text()), o ile granica wypada w tekście
-    bezpośrednio w elemencie. Znaki niewidoczne z usuniętej części zostają. Zwraca False, gdy się nie da."""
-    from bs4 import NavigableString, Comment
-    plan = []
-    pos = 0
-    for ch in el.contents:
-        if isinstance(ch, Comment):
-            continue
-        ln = len(str(ch)) if isinstance(ch, NavigableString) else len(ch.get_text())
-        if pos + ln <= cut:
-            plan.append((ch, None))
-            pos += ln
-            if pos == cut:
-                break
-            continue
-        if not isinstance(ch, NavigableString):
-            return False
-        plan.append((ch, cut - pos))
-        break
-    else:
-        if pos < cut:
-            return False
-    zw = ""
-    for ch, off in plan:
-        if off is None:
-            zw += "".join(_ZW_ANY_RE.findall(ch.get_text() if not isinstance(ch, NavigableString) else str(ch)))
-            ch.extract()
-        else:
-            t = str(ch)
-            zw += "".join(_ZW_ANY_RE.findall(t[:off]))
-            ch.replace_with(zw + t[off:].lstrip())
-            zw = ""
-    if zw:
-        el.insert(0, zw)
-    return True
-
-
-def dedupe_boundary_sentences(chunk_sections: list[str]) -> tuple[list[str], int]:
-    """v1.8.1: koniec akapitu powtórzony innymi słowami na początku następnego
-    („…brodził z powrotem na brzeg i znów założył buty.” ¶ „Gdy rozmyślał nad tą sprawą, brodził z powrotem do brzegu…”).
-    Zostaje pierwsza wersja; z następnego akapitu znikają powtórzone zdania (1–3), a akapit złożony wyłącznie z powtórzeń
-    jest usuwany. Akapity z wewnętrznymi znacznikami są tylko usuwane w całości (nigdy cięte)."""
-    removed = 0
-    out: list[str] = []
-    for sec in chunk_sections:
-        if sec.count("<p") < 2:
-            out.append(sec)
-            continue
-        soup = BeautifulSoup(sec, "html.parser")
-        changed = False
-        for a in list(soup.find_all("p")):
-            if getattr(a, "decomposed", False) or a.parent is None:
-                continue
-            between = []
-            b = a.find_next_sibling()
-            while b is not None and b.name in ("div", "hr", "br") and not b.find("img") \
-                    and not b.get_text().replace("\xa0", "").strip():
-                between.append(b)  # pusty „scene-break” między akapitami
-                b = b.find_next_sibling()
-            if b is None or b.name != "p" or b.get("id"):
-                continue
-            a_txt = a.get_text()
-            b_txt = b.get_text()
-            sa = [a_txt[x:y] for x, y in _sentence_spans(a_txt)]
-            sb_sp = _sentence_spans(b_txt)
-            sb = [b_txt[x:y] for x, y in sb_sp]
-            if not sa or not sb:
-                continue
-            best_k = 0
-            _lists = bool(_LIST_MARK_RE.match(a_txt) and _LIST_MARK_RE.match(b_txt))
-            for k in range(1, min(3, len(sa), len(sb)) + 1):
-                if all(_sent_similar(sa[len(sa) - k + j], sb[j], _lists) for j in range(k)):
-                    best_k = k
-            if not best_k:
-                continue
-            if best_k == len(sb):
-                zw_keep = "".join(_ZW_ANY_RE.findall(b_txt))
-                if zw_keep and a.find(string=True) is not None:
-                    a.append(zw_keep)
-                b.decompose()
-                for x in between:
-                    x.decompose()
-            else:
-                # v1.8.1: wytnij powtórzone zdania z początku akapitu także przy wzorach/kursywie w środku —
-                # tylko gdy cięcie wypada w zwykłym tekście (nigdy wewnątrz znacznika)
-                if not _drop_leading_chars(b, sb_sp[best_k - 1][1]):
-                    continue
-            removed += best_k
-            changed = True
-        out.append(str(soup) if changed else sec)
-    return out, removed
-
-
-_LIT_NL_RE = re.compile(r"\\n(?![a-z])")  # „\n” wpisane przez model jako tekst; „\nu”, „\neq” (LaTeX) zostają
-
-
-def fix_literal_newlines(chunk_sections: list[str]) -> tuple[list[str], int]:
-    """v1.8.1: dosłowne „\\n” w tekście akapitu (model zwrócił znak nowej linii jako tekst) → podział akapitu.
-    Poza akapitami (nagłówki, listy, wyróżnienia) → spacja. Nie rusza pre/code/script/style/math."""
-    from bs4 import NavigableString, Comment
-    fixed = 0
-    out: list[str] = []
-    skip = ("pre", "code", "script", "style", "math", "textarea")
-    for sec in chunk_sections:
-        if "\\n" not in sec:
-            out.append(sec)
-            continue
-        soup = BeautifulSoup(sec, "html.parser")
-        changed = False
-        for s_node in list(soup.find_all(string=_LIT_NL_RE)):
-            if isinstance(s_node, Comment) or s_node.find_parent(skip) is not None or s_node.parent is None:
-                continue
-            par = s_node.parent
-            if par.name == "p":
-                continue  # akapity niżej — dzielone w całości
-            fixed += len(_LIT_NL_RE.findall(str(s_node)))
-            s_node.replace_with(re.sub(r"\s{2,}", " ", _LIT_NL_RE.sub(" ", str(s_node))))
-            changed = True
-        for p in list(soup.find_all("p")):
-            if p.find_parent(skip) is not None:
-                continue
-            if not any(isinstance(c, NavigableString) and not isinstance(c, Comment) and _LIT_NL_RE.search(c) for c in p.contents):
-                continue
-            groups: list[list] = [[]]
-            for ch in list(p.contents):
-                if isinstance(ch, NavigableString) and not isinstance(ch, Comment) and _LIT_NL_RE.search(ch):
-                    pieces = _LIT_NL_RE.split(str(ch))
-                    fixed += len(pieces) - 1
-                    for i_pc, pc in enumerate(pieces):
-                        if i_pc > 0:
-                            groups.append([])
-                            pc = pc.lstrip()
-                        if i_pc < len(pieces) - 1:
-                            pc = pc.rstrip()
-                        if pc:
-                            groups[-1].append(NavigableString(pc))
-                    ch.extract()
-                else:
-                    groups[-1].append(ch.extract())
-            # grupa bez widocznego tekstu (np. same znaki niewidoczne) → doklej do poprzedniej
-            merged: list[list] = []
-            for g in groups:
-                vis = re.sub("[​‌‍⁠﻿\\s]", "", "".join(str(x) if isinstance(x, NavigableString) else x.get_text() for x in g))
-                has_tag = any(not isinstance(x, NavigableString) and x.name in ("img", "br", "sup", "a") for x in g)
-                if merged and not vis and not has_tag:
-                    merged[-1].extend(g)
-                else:
-                    merged.append(g)
-            for x in merged[0]:
-                p.append(x)
-            anchor = p
-            for g in merged[1:]:
-                new_p = soup.new_tag("p")
-                for k_a, v_a in p.attrs.items():
-                    if k_a != "id":
-                        new_p[k_a] = v_a
-                for x in g:
-                    new_p.append(x)
-                anchor.insert_after(new_p)
-                anchor = new_p
-            changed = True
-        out.append(str(soup) if changed else sec)
-    return out, fixed
+# dedupe_boundary_sentences, fix_literal_newlines and helpers imported from acx_core.quality.text_cleaner above.
 
 
 _FRONT_BACK_MATTER_RE = re.compile(
@@ -11070,52 +10126,7 @@ def prepare_epub_chunk_html_no_translate(
 # ============================================================
 
 
-def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "") -> tuple[bool, str]:
-    """Odrzuca blok, jeśli korektor przełączył się na angielski lub oddał oryginał — z pełnym wsparciem CJK/cyrylicy/RTL."""
-    plain = re.sub(r"\s+", " ", (text or "")).strip()
-    tgt_prof = get_script_profile(target_lang_name)
-    min_plain_len = 40 if tgt_prof["is_cjk"] else 90
-    if len(plain) < min_plain_len:
-        return True, ""
-    if _is_bibliography_block(plain):
-        return True, ""  # v1.7.6 (T5): bibliografia/przypisy — oryginalne tytuły dzieł to nie wyciek języka
-
-    if tgt_prof["is_non_latin"]:
-        tgt_share = detect_text_script_share(plain, target_lang_name)
-        if tgt_share >= 0.35:
-            return True, ""
-        src_dom = detect_dominant_script(src_text) if src_text else ""
-        if len(plain) >= 120 and tgt_share < 0.08 and src_dom != tgt_prof["script"]:
-            return False, f"brak znaków skryptu docelowego ({tgt_prof['script']}: {tgt_share:.0%})"
-
-    words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
-    # v1.7.9z: liczby rzymskie (CXXXIX, CXL…) to nie słowa — lista numerów rozdziałów nie jest „bez polskich znaków”
-    words = [w for w in words if not re.fullmatch(r"[ivxlcdm]+", w)]
-    if len(words) < 15:
-        return True, ""
-
-    if src_text and len(src_text) >= 90:
-        src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_text.lower()))
-        # v1.8.1: bez adresów www/e-mail i wyrazów z wielkiej litery (nazwy własne, sponsorzy, autorzy)
-        _ovp = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", plain)
-        out_words = {w.lower() for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", _ovp)}
-        if src_words and len(out_words) >= 10:
-            overlap = len(src_words & out_words) / max(1, len(out_words))
-            if overlap >= 0.45:
-                return False, f"wyciek języka źródłowego (zbieżność ze źródłem: {overlap:.0%})"
-
-    if tgt_prof["code"] == "pl" or "polish" in (target_lang_name or "").lower():
-        pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
-        en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
-        pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
-        pl_diacritics = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
-
-        if (en_hits >= 4 and en_hits > pl_hits * 1.5) or (pt_hits >= 4 and pt_hits > pl_hits * 1.5):
-            return False, f"wyciek obcego języka (PL={pl_hits}, EN={en_hits}, PT={pt_hits})"
-        if len(plain) >= 300 and pl_diacritics == 0 and pl_hits < 3:
-            return False, "brak polskich znaków i słów funkcyjnych"
-
-    return True, ""
+# _passes_language_guard imported from acx_core.quality.response_guard above.
 
 
 def reflow_pdf_source_text(text: str) -> str:
@@ -11781,829 +10792,7 @@ def proofread_html_chunk(
 # ============================================================
 # BRAMKA JAKOŚCI (ETAP 4.5 — AUDYT PRZED ZŁOŻENIEM + AUTO-NAPRAWA)
 # ============================================================
-_QG_PT_UNIQUE_MARKERS = {
-    "não", "também", "entretanto", "porém", "você", "vocês", "senhora",
-    "então", "assim", "muito", "todos", "todas", "pelos", "pelas", "ainda",
-    "através", "conosco", "coração", "atenção", "emoção", "razão", "irmão",
-}
-_QG_ARTIFACT_HTML_RE = re.compile(
-    r"(?:(?<!<)\b(?:paragraph|\.p)>|</?(?:DRAFT_HTML|SOURCE_TEXT)>)",
-    flags=re.IGNORECASE,
-)
-_QG_UNTRANSLATED_LABELS_RE = re.compile(
-    r"\b(?:Psicografada|Psicografado|Ditada\s+pel[oa]|Ditado\s+pel[oa]|"
-    r"Federação\s+Espírita|Versão\s+digitalizada)\b",
-    flags=re.IGNORECASE,
-)
-_QG_GLUED_CAMEL_RE = re.compile(
-    r"(?<![A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż])[a-ząćęłńóśźż]{2,}[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}"
-)
-_QG_CAMEL_WHITELIST = {
-    "iphone", "ipad", "ipod", "icloud", "imac", "ebay", "youtube", "paypal",
-    "javascript", "typescript", "chatgpt", "openai", "github", "gitlab",
-    "macbook", "playstation", "powerpoint", "onedrive", "sharepoint",
-    "whatsapp", "tiktok", "linkedin", "wordpress", "latex", "mathml",
-    "pypdf", "docling", "libreoffice", "bricscad", "capcut", "wechat",
-    "alipay", "surfshark", "tailscale", "handbrake", "makemkv", "mcdonald",
-    "mcdonalds", "macallister", "deinkarnacja",
-}
-
-
-_QG_ADDR_COUNTRY_RE = re.compile(
-    r"\b(?:England|Scotland|Wales|Ireland|Germany|Switzerland|Austria|Sweden|Norway|Denmark|Finland|Holland|"
-    r"Netherlands|Belgium|France|Italy|Spain|Portugal|Poland|Canada|Australia|Japan|India|USA|U\.S\.A\.|UK|"
-    r"Deutschland|Schweiz|Österreich|Polska|Niemcy|Szwajcaria|Szwecja|Anglia|Holandia|Francja|Włochy)\b")
-_QG_ADDR_CODE_RE = re.compile(r"\b(?:[A-Z]{1,3}-\d{3,5}|\d{2}-\d{3}|\d{4,6}|[A-Z]{1,2}\d{1,2}[A-Z]?\s\d[A-Z]{2})\b")
-_QG_ADDR_TITLE_RE = re.compile(r"\b(?:Dr|Prof|Dipl|Ing|Inc|Ltd|GmbH|Str|Box|Tel|Fax)\b\.?")
-
-
-def _qg_looks_like_address_list(plain: str) -> bool:
-    """v1.8.1: lista adresów / instytucji / nazw własnych („Prof. E. A. Muller, D-3400 Gottingen, West Germany”)
-    zostaje w oryginale — to nie jest nieprzetłumaczony tekst. Zwykła proza ma słowa funkcyjne i małe litery."""
-    words = re.findall(r"[^\W\d_]{2,}", plain)
-    if len(words) < 4:
-        return False
-    stop = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"] or w.lower() in _LANG_STOPWORDS["pl"])
-    if stop > max(2, len(words) // 8):
-        return False
-    caps = sum(1 for w in words if w[0].isupper())
-    if caps / len(words) < 0.6:
-        return False
-    markers = (len(_QG_ADDR_COUNTRY_RE.findall(plain)) + len(_QG_ADDR_CODE_RE.findall(plain))
-               + len(_QG_ADDR_TITLE_RE.findall(plain)))
-    return markers >= 2
-
-
-_QG_NAME_JOIN_RE = re.compile(r"^(?:and|und|et|y|e|i|oraz|и|và|ve|en|og|och|of|the|for|de|del|der|van|von|la|le|&)$", re.I)
-
-
-def _qg_is_name_cell(text: str) -> bool:
-    """v1.8.1: komórka listy nazw (sponsorzy, fundacje, autorzy): krótka, bez zdań, głównie wyrazy z wielkiej litery."""
-    t = re.sub(r"\s+", " ", (text or "")).strip()
-    if not t or len(t) > 90 or re.search(r"[.!?;:]\s+[a-zà-ÿ]", t):
-        return False
-    words = [w for w in re.findall(r"[^\W\d_][^\s,()]*", t) if not _QG_NAME_JOIN_RE.match(w)]
-    if not words or len(words) > 10:
-        return False
-    caps = sum(1 for w in words if w[0].isupper())
-    return caps >= 2 and caps / len(words) >= 0.5 or (len(words) == 1 and words[0][0].isupper())
-
-
-def _qg_name_list_tables(soup: BeautifulSoup) -> list:
-    """v1.8.1: tabele będące listą nazw własnych (np. lista sponsorów OpenStax) — nie oceniamy w nich języka."""
-    out = []
-    for tb in soup.find_all("table"):
-        cells = [c.get_text(" ", strip=True) for c in tb.find_all(["td", "th"])]
-        cells = [c for c in cells if c]
-        if len(cells) >= 4 and sum(1 for c in cells if _qg_is_name_cell(c)) / len(cells) >= 0.7:
-            out.append(tb)
-    return out
-
-
-def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> str:
-    plain = re.sub(r"\s+", " ", (text or "")).strip()
-    if len(plain) < 75:
-        return ""
-    if _qg_looks_like_address_list(plain):
-        return ""
-    tgt_prof = get_script_profile(target_lang)
-    if tgt_prof["is_non_latin"]:
-        tgt_share = detect_text_script_share(plain, target_lang)
-        if tgt_share >= 0.35:
-            return ""
-        if len(plain) >= 140 and tgt_share < 0.08:
-            latin_w = [w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", plain.lower()) if not re.fullmatch(r"[ivxlcdm]+", w)]
-            if len(latin_w) >= 10 and (not src_words or len(src_words & set(latin_w)) / max(1, len(set(latin_w))) >= 0.45):
-                return "ORIG"
-        return ""
-    # v1.8.1: akapit będący wzorem/tabelą LaTeX („$$\\begin{array}…”, „x^{2} & 2x \\\\”) to nie tekst do oceny języka
-    if re.search(r"\\(?:frac|begin|end|rule|sqrt|cdot|times|left|right|mathrm|text)\b|\$", plain) \
-            or len(re.findall(r"[=+^_{}&\\]", plain)) >= max(6, len(plain) // 25):
-        return ""
-    words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", plain.lower())
-    # v1.7.9z: liczby rzymskie (CXXXIX, CXL…) to nie słowa — lista numerów rozdziałów nie jest „bez polskich znaków”
-    words = [w for w in words if not re.fullmatch(r"[ivxlcdm]+", w)]
-    if len(words) < 12:
-        return ""
-
-    if target_lang == "pl":
-        # v1.7.10: polskie opisy bibliograficzne z cytowanym obcojęzycznym tytułem w cudzysłowie („Libro de ... 1668”)
-        _unq = re.sub(r'["„«][^"”»]{12,300}["”»]', " ", plain)
-        if _unq != plain and (
-            re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", _unq)
-            or any(w in _LANG_STOPWORDS["pl"] for w in re.findall(r"[a-ząćęłńóśźż]+", _unq.lower()))
-        ):
-            _w_eval = [
-                w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", _unq.lower())
-                if not re.fullmatch(r"[ivxlcdm]+", w)
-            ]
-        else:
-            _w_eval = words
-        pl_hits = sum(1 for w in _w_eval if w in _LANG_STOPWORDS["pl"])
-        en_hits = sum(1 for w in _w_eval if w in _LANG_STOPWORDS["en"])
-        pt_hits = sum(1 for w in _w_eval if w in _LANG_STOPWORDS["pt"])
-        pt_unique = sum(1 for w in _w_eval if w in _QG_PT_UNIQUE_MARKERS or w.endswith(("ção", "ções", "ões")))
-        pl_diac = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
-        if en_hits >= 4 and en_hits > pl_hits * 1.4:
-            return "EN"
-        if (pt_hits >= 4 and pt_hits > pl_hits * 1.4) or (pt_unique >= 2 and pl_hits <= 1 and pl_diac == 0):
-            return "PT"
-        if len(plain) >= 280 and pl_diac == 0 and pl_hits < 3:
-            return "NO_PL"
-
-    if src_words and len(plain) >= 110:
-        # v1.7.9: liczby rzymskie to nie słowa; akapit z nazwami własnymi ma obok nich słowa przetłumaczone
-        out_words = {w for w in words if len(w) >= 4 and not re.fullmatch(r"[ivxlcdm]+", w)}
-        if len(out_words) >= 10:
-            overlap = len(src_words & out_words) / len(out_words)
-            new_set = out_words - src_words
-            if len(new_set) > max(3, int(len(out_words) * 0.2)):
-                return ""
-            en_h = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
-            pl_h = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
-            if not (en_h >= 4 and en_h > pl_h * 1.4) and (
-                any(re.search(r"[ąćęłńóśźż]", w) for w in new_set)
-                or re.search(r"[âîûāīūṛṣṇṭḍ]|\bŚri\b|\bSri\b", plain)
-            ):
-                return ""
-            if target_lang == "pl":
-                pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
-                if overlap >= 0.55 and pl_hits <= 1:
-                    return "ORIG"
-            elif overlap >= 0.65:
-                return "ORIG"
-    return ""
-
-
-def _qg_check_language_by_paragraphs(
-    soup: BeautifulSoup,
-    html_plain: str,
-    src_plain: str,
-    target_lang: str,
-) -> list[str]:
-    issues: list[str] = []
-    # v1.8.1: tabele-listy nazw (sponsorzy, fundacje) wyłączone z oceny języka — nazw się nie tłumaczy
-    _name_tbls = _qg_name_list_tables(soup)
-    if _name_tbls:
-        _ids = {id(t) for t in _name_tbls}
-        _eval = BeautifulSoup(str(soup), "html.parser")
-        for _tb in _qg_name_list_tables(_eval):
-            _tb.decompose()
-        _np = _eval.get_text(" ", strip=True)
-        if len(_np) < len(html_plain):
-            html_plain = _np
-    else:
-        _ids = set()
-    all_p_qg = [
-        p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"])
-        if p.get_text(" ", strip=True) and not any(id(par) in _ids for par in p.parents)
-    ]
-    # v1.8.1: do zbieżności z oryginałem nie liczymy adresów www/e-mail ani wyrazów z wielkiej litery (nazwy własne)
-    _ov_plain = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", html_plain)
-    _ov_words = {w.lower() for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", _ov_plain)}
-    cit_share = (sum(1 for t in all_p_qg if _is_citation_text(t)) / len(all_p_qg)) if all_p_qg else 0.0
-    tgt_prof = get_script_profile(target_lang)
-    if len(html_plain) >= 90 and cit_share < 0.5:  # v1.7.6 (T5): paczka-bibliografia pomija miarę całościową
-        if tgt_prof["is_non_latin"]:
-            tgt_share = detect_text_script_share(html_plain, target_lang)
-            src_dom = detect_dominant_script(src_plain) if src_plain else ""
-            if tgt_share >= 0.35:
-                pass  # poprawny skrypt docelowy (np. CJK/cyrylica/RTL) — nazwy własne łacińskie nie są wyciekiem
-            elif len(html_plain) >= 120 and tgt_share < 0.08 and src_dom != tgt_prof["script"]:
-                issues.append(f"BRAK ZNAKÓW SKRYPTU DOCELOWEGO ({tgt_prof['script']}: {tgt_share:.0%})")
-            elif src_plain and len(src_plain) >= 90 and tgt_share < 0.20:
-                words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
-                src_w = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_plain.lower()))
-                out_w = _ov_words
-                if len(out_w) >= 15 and src_w:
-                    ov = len(src_w & out_w) / max(1, len(out_w))
-                    if ov >= 0.42:
-                        issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({ov:.0%} zbieżności)")
-        else:
-            words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", html_plain.lower())
-            if len(words) >= 15:
-                if target_lang == "pl":
-                    pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
-                    en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
-                    pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
-                    pl_diac = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", html_plain))
-                    if en_hits >= 4 and en_hits > pl_hits * 1.4:
-                        issues.append(f"WYCIEK EN (PL={pl_hits}, EN={en_hits})")
-                    if pt_hits >= 4 and pt_hits > pl_hits * 1.4:
-                        issues.append(f"WYCIEK PT (PL={pl_hits}, PT={pt_hits})")
-                    if len(html_plain) >= 300 and pl_diac == 0 and pl_hits < 3:
-                        issues.append("BRAK POLSKICH ZNAKÓW")
-                if src_plain and len(src_plain) >= 90:
-                    src_w = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", src_plain.lower()))
-                    out_w = _ov_words
-                    if src_w and len(out_w) >= 10:
-                        ov = len(src_w & out_w) / max(1, len(out_w))
-                        if ov >= 0.42:
-                            issues.append(f"NIEPRZETŁUMACZONY ORYGINAŁ ({ov:.0%} zbieżności)")
-
-    src_words = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]{4,}", (src_plain or "").lower()))
-    p_texts = [t for t in all_p_qg if not _is_citation_text(t)]
-    if not p_texts:
-        return issues
-
-    counts = {"EN": 0, "PT": 0, "ORIG": 0, "NO_PL": 0}
-    flagged: set[int] = set()
-    for idx_p, txt in enumerate(p_texts):
-        hit = _qg_check_block_lang(txt, src_words, target_lang)
-        if hit:
-            counts[hit] += 1
-            flagged.add(idx_p)
-
-    for idx_p in range(len(p_texts) - 1):
-        if idx_p in flagged or (idx_p + 1) in flagged:
-            continue
-        if len(p_texts[idx_p]) < 140 or len(p_texts[idx_p + 1]) < 140:
-            hit = _qg_check_block_lang(p_texts[idx_p] + " " + p_texts[idx_p + 1], src_words, target_lang)
-            if hit in ("EN", "PT", "ORIG"):
-                counts[hit] += 1
-                flagged.add(idx_p)
-                flagged.add(idx_p + 1)
-
-    if counts["EN"] > 0 and not any("WYCIEK EN" in s for s in issues):
-        issues.append(f"WYCIEK EN ({counts['EN']} akap.)")
-    if counts["PT"] > 0 and not any("WYCIEK PT" in s for s in issues):
-        issues.append(f"WYCIEK PT ({counts['PT']} akap.)")
-    if counts["ORIG"] > 0 and not any("NIEPRZETŁUMACZONY" in s for s in issues):
-        issues.append(f"NIEPRZETŁUMACZONY FRAGMENT ({counts['ORIG']} akap.)")
-    if counts["NO_PL"] > 0 and not any("BRAK POLSKICH ZNAKÓW" in s for s in issues) and not counts["EN"] and not counts["PT"]:
-        issues.append(f"BRAK POLSKICH ZNAKÓW ({counts['NO_PL']} akap.)")
-    return issues
-
-
-def _qg_detect_duplicate_blocks(soup: BeautifulSoup) -> tuple[int, int, int]:
-    blocks: list[tuple[str, set[str], bool, str]] = []
-    heading_norms: list[str] = []
-
-    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
-        raw = tag.get_text(" ", strip=True)
-        # v1.8.1: wzory LaTeX ($…$, $$…$$) nie liczą się do podobieństwa — różne wzory mają te same \text, \frac, 10^{n}
-        norm = _normalize_text(re.sub(r"\$\$.*?\$\$|\$[^$]*\$", " ", raw, flags=re.S))
-        if not norm:
-            continue
-        has_num = bool(re.match(r"^\d{1,3}[\.\s\-–—]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", raw))
-        is_hdr = tag.name in ("h1", "h2", "h3", "h4") or (len(raw) <= 85 and has_num)
-        if is_hdr:
-            h_clean = _strip_leading_chapter_num(norm)
-            if len(h_clean) >= 4 and (has_num or len(h_clean.split()) >= 2):
-                heading_norms.append(h_clean)
-        if len(norm) >= 45:
-            stems = {w[:5] for w in norm.split() if len(w) >= 4}
-            blocks.append((norm, stems, is_hdr, raw))
-
-    dup_headings = 0
-    for i in range(len(heading_norms)):
-        for j in range(i + 1, min(len(heading_norms), i + 6)):
-            if _heading_match_score(heading_norms[i], heading_norms[j], heading_norms[j]) >= 0.80:
-                dup_headings += 1
-                break
-
-    n = len(blocks)
-    if n < 2:
-        return 0, 0, dup_headings
-
-    def _sim(a: int, b: int, strict: bool = False) -> bool:
-        ta, sa, _, ra = blocks[a]
-        tb, sb, _, rb = blocks[b]
-        if _are_distinct_numbered_or_titled_items(ra, rb):
-            return False
-        if min(len(ta), len(tb)) / max(1, max(len(ta), len(tb))) < (0.50 if strict else 0.42):
-            return False
-        jacc = (len(sa & sb) / max(1, len(sa | sb))) if (sa and sb) else 0.0
-        if jacc < (0.30 if strict else 0.24):
-            return False
-        ratio = difflib.SequenceMatcher(None, ta[:500], tb[:500]).ratio()
-        return (ratio >= 0.54 or jacc >= 0.44) if strict else (ratio >= 0.46 or jacc >= 0.38)
-
-    dup_paras = 0
-    max_block = 0
-    skip: set[int] = set()
-    i = 0
-    while i < n - 1:
-        if i in skip:
-            i += 1
-            continue
-        found_j = -1
-        for j in range(i + 1, min(n, i + 15)):
-            if j in skip:
-                continue
-            if _sim(i, j, strict=(j - i <= 2)):
-                found_j = j
-                break
-        if found_j == -1:
-            i += 1
-            continue
-        k = 1
-        while (
-            i + k < found_j
-            and found_j + k < n
-            and (found_j + k) not in skip
-            and _sim(i + k, found_j + k, strict=False)
-        ):
-            k += 1
-        if k >= 2:
-            dup_paras += k
-            max_block = max(max_block, k)
-            for off in range(k):
-                skip.add(found_j + off)
-            i += k
-            continue
-        if found_j - i <= 4 and len(blocks[i][0]) >= 75 and _sim(i, found_j, strict=True):
-            dup_paras += 1
-            max_block = max(max_block, 1)
-            skip.add(found_j)
-        i += 1
-    return dup_paras, max_block, dup_headings
-
-
-def _qg_continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
-    t = (prev_txt or "").rstrip()
-    if re.search(r"(?:\$|\*|\}|=|\\\]|\\\))$", t):
-        return True
-    # v1.7.9zn: akapit kończy się wzorem w zapisie liniowym („… sin 2ax / 4a + C”, „… = 0”)
-    if re.search(r"[=+−×·/^]\s*[\w²³⁰-⁹]{1,6}\s*$", t) and re.search(r"[=+−]", t[-40:]):
-        return True
-    try:
-        # v1.7.9zn: wzór blokowy jako „goły” tekst między akapitami („</p> $$\\frac{dy}{dx} = ax^{12},$$ <p>gdzie…”)
-        for _sb in list(prev_tag.next_siblings)[:6]:
-            if _sb is cur_tag:
-                break
-            if isinstance(_sb, str) and _sb.strip() and ("$$" in _sb or "\\[" in _sb or "=" in _sb):
-                return True
-        sib = prev_tag.find_next_sibling()
-        hops = 0
-        while sib is not None and sib is not cur_tag and hops < 4:
-            hops += 1
-            if getattr(sib, "name", None) in ("svg", "math", "img", "figure", "table") or (
-                hasattr(sib, "find") and sib.find(["svg", "math", "img"]) is not None
-            ):
-                return True
-            st = sib.get_text(" ", strip=True) if hasattr(sib, "get_text") else ""
-            if st.startswith(("$$", "\\[", "\\begin")):
-                return True
-            sib = sib.find_next_sibling()
-        if (cur_tag.get_text(" ", strip=True) or "").startswith(("$$", "\\[")):
-            return True
-    except Exception:
-        return False
-    return False
-
-
-# _QG_ZW_RE and _qg_vis_text imported from acx_core.shared.html_utils above.
-
-
-def _qg_check_sentence_continuity(soup: BeautifulSoup) -> tuple[int, int]:
-    # v1.7.9zm: znaki zerowej szerokości (podpis) nie są treścią — wcześniej dawały fałszywe „urwane akapity”
-    elems = [t for t in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]) if _qg_vis_text(t)]
-    if len(elems) < 2:
-        return 0, 0
-    orph_lower = 0
-    mid_trunc = 0
-    for idx in range(1, len(elems)):
-        prev_tag, cur_tag = elems[idx - 1], elems[idx]
-        if cur_tag.name != "p":
-            continue
-        cur_txt = _qg_vis_text(cur_tag)
-        prev_txt = _qg_vis_text(prev_tag)
-        if len(cur_txt) < 25:
-            continue
-        # v1.7.9zn: wiersz wzoru („dy/dx = …”, „log 0,5 = …”) zaczyna się małą literą i nie jest urwanym akapitem
-        _is_formula = bool(re.match(r"^(?:[^\s=]{1,18}\s*=|(?:log|ln|lg|sin|cos|tan|cot|lim|exp|d[a-z]?/d|∫|√))", cur_txt)) or (
-            "=" in cur_txt[:30] and len(re.findall(r"[^\W\d_]{4,}", cur_txt[:40])) <= 2)
-        if re.match(r"^[a-ząćęłńóśźż]{2,}", cur_txt) and not _is_formula and not _qg_continues_into_formula(prev_tag, cur_tag, prev_txt):
-            if prev_tag.name in ("h1", "h2", "h3", "h4") or (
-                bool(_SENT_END_EXT_RE.search(prev_txt)) and len(prev_txt) >= 40
-            ):
-                orph_lower += 1
-        if prev_tag.name == "p" and len(prev_txt) >= 60:
-            # v1.7.9b: wpis spisu treści / odsyłacz / wzór kończący się liczbą lub równaniem (= 0, ≠ 0) to nie urwane zdanie
-            if re.search(r"(?:\d{1,4}|(?:=|≠|≤|≥|<|>|±)\s*[-+]?\d[\d.,]*|\bTabela\s+\d+(?:\.\d+)*[^.!?]{0,65})\s*$", prev_txt):
-                continue
-            # v1.7.9za: zdanie przechodzi we wzór („…a zatem” + wzór, „…$$”, „…małości.*”) — to nie urwanie
-            if _qg_continues_into_formula(prev_tag, cur_tag, prev_txt):
-                continue
-            if detect_dominant_script(prev_txt) == "thai":
-                continue
-            if not _CONT_END_EXT_RE.search(prev_txt):
-                if re.match(r'^[A-ZĄĆĘŁŃÓŚŹŻ„"«—–\-]', cur_txt):
-                    mid_trunc += 1
-    return orph_lower, mid_trunc
-
-
-def _qg_extract_chapter_num(title: str) -> str:
-    m = re.match(r"^\s*(\d{1,3})(?:[\.\)\-–—:]|\s+|$)", (title or "").strip())
-    return m.group(1) if m else ""
-
-
-_QG_TECH_BOOKMARK_RE = re.compile(
-    r"^\s*(?:front\s*matter|back\s*matter|main\s*matter|boilerplate|title\s*page|licen[cs]e|copyright|"
-    r"pg\s*boilerplate|project\s+gutenberg.*|materiały\s+wstępne|materiały\s+końcowe|treść\s+główna|szablon|"
-    r"strona\s+tytułowa|licencja|前置内容|样板内容|正文|版权(?:页)?|许可证?)\s*$", re.I)
-
-
-_QG_MISSING_ORIG: dict[str, str] = {}  # „tytuł (str. N)” → tytuł w oryginale (dla Bramki Jakości)
-
-
-def _qg_title_in_source(orig_title: str, src_plain: str) -> bool:
-    """Czy tytuł rozdziału z oryginalnego spisu występuje w tekście oryginału paczki (dopasowanie po słowach)."""
-    ws = [w for w in _strip_leading_chapter_num(_normalize_text(orig_title or "")).split() if len(w) >= 3]
-    if not ws:
-        return True
-    src_n = " " + _normalize_text(src_plain or "") + " "
-    if f" {' '.join(ws)} " in src_n:
-        return True  # tytuł w całości (także rozcięty przez OCR na słowa)
-    if len(ws) < 4:
-        return False
-    hit = sum(1 for w in ws if f" {w} " in src_n)
-    return hit >= int(len(ws) * 0.75 + 0.5)
-
-
-def _qg_check_toc_missing(
-    chunk_soups: dict[int, BeautifulSoup],
-    chunk_page_ranges: dict[int, tuple[int, int]],
-    toc_translated: list[list],
-    skipped_toc_pages: set[int] | None = None,
-    running_headers: set[str] | None = None,
-) -> dict[int, list[str]]:
-    """Sprawdza z dokładnością do rzeczywistych zakresów stron, czy rozdziały z TOC występują w odpowiadających paczkach."""
-    missing_by_chunk: dict[int, list[str]] = {}
-    if not toc_translated or not chunk_soups:
-        return missing_by_chunk
-    skip_p = skipped_toc_pages or set()
-    rh_set = running_headers or set()
-    sorted_chunks = sorted(chunk_soups.keys())
-
-    chunk_headings: dict[int, list[str]] = {}
-    chunk_paras: dict[int, list[str]] = {}
-    chunk_chap_nums: dict[int, set[str]] = {}
-    for c_idx, sp in chunk_soups.items():
-        hs = []
-        ps = []
-        cnums: set[str] = set()
-        for h in sp.find_all(["h1", "h2", "h3", "h4"]):
-            raw_h = h.get_text(" ", strip=True)
-            if raw_h:
-                hs.append(_normalize_text(raw_h))
-                cn = _qg_extract_chapter_num(raw_h)
-                if cn:
-                    cnums.add(cn)
-        for p in sp.find_all("p"):
-            raw_p = p.get_text(" ", strip=True)
-            if raw_p:
-                ps.append(_normalize_text(raw_p))
-                if len(raw_p) <= 110 and not raw_p.endswith((".", "!", "?", ";", ",")):
-                    cn = _qg_extract_chapter_num(raw_p)
-                    if cn:
-                        cnums.add(cn)
-        chunk_headings[c_idx] = hs
-        chunk_paras[c_idx] = ps
-        chunk_chap_nums[c_idx] = cnums
-
-    for item in toc_translated:
-        if not isinstance(item, list) or len(item) < 3:
-            continue
-        tr_title = str(item[1] or "").strip()
-        try:
-            orig_page = int(item[2])
-        except Exception:
-            continue
-        if orig_page in skip_p:
-            continue
-        orig_title = str(item[3] if len(item) > 3 else tr_title).strip()
-        match_tr = str(item[4] if len(item) > 4 else tr_title).strip()
-        if _QG_TECH_BOOKMARK_RE.match(orig_title) or _QG_TECH_BOOKMARK_RE.match(_strip_existing_toc_number(tr_title) or tr_title):
-            continue  # v1.8.1: zakładki techniczne PDF (Gutenberg/LaTeX), nie rozdziały
-
-        # Ignoruj fałszywe wpisy TOC pochodzące z żywej paginy (np. 'Francisco Cândido Xavier...')
-        if rh_set:
-            t_rh_o = _normalize_text(_strip_running_header_digits(orig_title))
-            t_rh_t = _normalize_text(_strip_running_header_digits(tr_title))
-            if any(
-                (cand and (cand == rh or difflib.SequenceMatcher(None, cand, rh).ratio() >= 0.85))
-                for cand in (t_rh_o, t_rh_t)
-                for rh in rh_set
-            ):
-                continue
-
-        norm_tr = _strip_leading_chapter_num(_normalize_text(match_tr))
-        norm_orig = _strip_leading_chapter_num(_normalize_text(orig_title))
-        if len(norm_tr) < 4:
-            continue
-
-        owner_chunk = -1
-        for c_idx in sorted_chunks:
-            ps_r, pe_r = chunk_page_ranges.get(c_idx, (0, 0))
-            if ps_r > 0 and ps_r <= orig_page <= pe_r:
-                owner_chunk = c_idx
-                break
-        if owner_chunk == -1 or owner_chunk not in chunk_soups:
-            continue
-
-        search_chunks = [c for c in sorted_chunks if abs(c - owner_chunk) <= 2]
-        found = False
-        for c_idx in search_chunks:
-            if any(_heading_match_score(h, norm_tr, norm_orig) >= 0.60 for h in chunk_headings[c_idx]):
-                found = True
-                break
-            def _qg_glued_start(p_n: str, ref: str) -> bool:
-                if not ref or len(ref) < 4:
-                    return False
-                p_nn = _strip_leading_chapter_num(p_n)
-                if p_n.startswith(ref + " ") or p_nn.startswith(ref + " ") or p_n == ref or p_nn == ref:
-                    if len(ref.split()) == 1:
-                        return len(p_n) <= 85 or p_nn != p_n
-                    return True
-                return False
-
-            for p_norm in chunk_paras[c_idx]:
-                if (
-                    (len(p_norm) <= 110 and _heading_match_score(p_norm, norm_tr, norm_orig) >= 0.72)
-                    or _qg_glued_start(p_norm, norm_tr)
-                    or _qg_glued_start(p_norm, norm_orig)
-                ):
-                    found = True
-                    break
-            if found:
-                break
-
-        # Jeśli numer rozdziału zgadza się z nagłówkiem w docelowej paczce (±1), uznaj tłumaczenie za synonim
-        if not found:
-            chap_num = _qg_extract_chapter_num(orig_title) or _qg_extract_chapter_num(match_tr) or _qg_extract_chapter_num(tr_title)
-            if chap_num:
-                near_chunks = [c for c in sorted_chunks if abs(c - owner_chunk) <= 1]
-                if any(chap_num in chunk_chap_nums[c] for c in near_chunks):
-                    found = True
-
-        if not found:
-            for c_idx in sorted_chunks:
-                if any(_heading_match_score(h, norm_tr, norm_orig) >= 0.74 for h in chunk_headings[c_idx]) or any(
-                    (len(p) <= 110 and _heading_match_score(p, norm_tr, norm_orig) >= 0.76)
-                    for p in chunk_paras[c_idx]
-                ):
-                    found = True
-                    break
-            if not found:
-                _miss_lbl = f"{tr_title} (str. {orig_page})"
-                _QG_MISSING_ORIG[_miss_lbl] = orig_title
-                missing_by_chunk.setdefault(owner_chunk, []).append(_miss_lbl)
-
-    return missing_by_chunk
-
-
-def _qg_audit_single_chunk(
-    html_path: str,
-    src_plain: str,
-    target_lang: str,
-    missing_toc_titles: list[str] | None = None,
-    proofread_only: bool = False,
-) -> dict:
-    """Audyt pojedynczej paczki HTML przed złożeniem książki. Zwraca słownik z flagami krytycznymi i ostrzeżeniami."""
-    if not html_path or not os.path.exists(html_path):
-        return {
-            "crit": ["BRAK PLIKU HTML"],
-            "warn": [],
-            "ratio": 0.0,
-            "html_len": 0,
-            "src_len": len(src_plain or ""),
-            "dup_cnt": 0,
-            "max_dup_blk": 0,
-        }
-    if html_path.lower().endswith("_toc_skipped.html"):
-        return {
-            "crit": [],
-            "warn": [],
-            "ratio": None,
-            "html_len": 0,
-            "src_len": 0,
-            "dup_cnt": 0,
-            "max_dup_blk": 0,
-        }
-
-    try:
-        with open(html_path, "r", encoding="utf-8", errors="replace") as f:
-            raw_html = f.read()
-    except Exception as e:
-        return {
-            "crit": [f"BŁĄD ODCZYTU HTML: {e}"],
-            "warn": [],
-            "ratio": None,
-            "html_len": 0,
-            "src_len": len(src_plain or ""),
-            "dup_cnt": 0,
-            "max_dup_blk": 0,
-        }
-
-    soup_full = BeautifulSoup(raw_html, "html.parser")
-    for _bad in soup_full.find_all(["head", "style", "script", "noscript", "title", "meta", "link"]):
-        _bad.decompose()
-    soup = BeautifulSoup(soup_full.body.decode_contents(), "html.parser") if soup_full.body else soup_full
-    html_plain = soup.get_text(" ", strip=True)
-    # v1.7.9zi: zapamiętaj surowy stan przed rozpakowaniem JSON — ucięty JSON (finish_reason=length) albo
-    # gigantyczny nadmiar to śmieci, których składanie nie wyczyści (Calculus #53: 884%, „"output":” w książce).
-    _raw_plain_len = len(html_plain)
-    _json_leak = '"output":' in html_plain
-    _j_parts = []
-    if '"output":' in html_plain:
-        _j_parts = []
-        for _jm in re.finditer(r'"output"\s*:\s*"((?:[^"\\]|\\.)*)"', html_plain, flags=re.DOTALL):
-            try:
-                _j_parts.append(json.loads(f'"{_escape_latex_in_json_text(_jm.group(1))}"'))
-            except Exception:
-                _j_parts.append(_jm.group(1))
-        if _j_parts:
-            _non_j = re.sub(r"\[\s*\{.*?\}\s*\]", " ", html_plain, flags=re.DOTALL).strip()
-            html_plain = re.sub(r"\s+", " ", (_non_j + " " + " ".join(_j_parts))).strip()
-    h_len = len(html_plain)
-    s_len = len((src_plain or "").strip())
-    ratio = (h_len / s_len) if s_len >= 150 else None
-
-    crit: list[str] = []
-    warn: list[str] = []
-
-    if _json_leak:
-        if not _j_parts:
-            crit.append('WYCIEK SUROWEGO JSON ("output": — ucięty, nie da się rozpakować)')
-        else:
-            warn.append('wyciek JSON ("output":) — rozpakowany przy składaniu')
-    # v1.7.9zo: wzory zgubione przez Doclinga (znacznik widoczny w tekście, także przetłumaczony)
-    _n_lost_f = len(re.findall(r"formula-not-decoded|wz[oó]r[\s-]+nie[\s-]*odkodowany|\[formula\]|\[wzór\]", html_plain, flags=re.I))
-    if not _n_lost_f:
-        _n_lost_f = len(_LOST_FORMULA_RE.findall(html_plain))  # v1.8.1: znacznik przetłumaczony („formuła-nie-dekodowana”)
-    if _n_lost_f >= 3:
-        crit.append(f"ZGUBIONE WZORY ({_n_lost_f} × formula-not-decoded)")
-    _len_thr = get_length_thresholds(src_plain or "", target_lang, s_len)
-    if s_len >= 150 and _raw_plain_len / s_len > _len_thr["crit_max"]:
-        crit.append(f"NADMIAR TEKSTU / ŚMIECI ({_raw_plain_len / s_len:.0%} oryginału)")
-
-    if ratio is not None:
-        crit_thr = _len_thr["crit_min"]
-        warn_thr = _len_thr["warn_min"]
-        if ratio < crit_thr:
-            crit.append(f"UCIĘTY TEKST ({ratio:.0%} oryginału)")
-        elif ratio < warn_thr:
-            warn.append(f"krótka paczka ({ratio:.0%})")
-        elif ratio > _len_thr["warn_max"]:
-            warn.append(f"nadmiar tekstu ({ratio:.0%})")
-    elif h_len < (50 if get_script_profile(target_lang)["is_cjk"] else 150) and s_len >= 250:
-        crit.append("PUSTA/UCIĘTA PACZKA")
-
-    src_stripped = (src_plain or "").strip()
-    src_ended_sentence = bool(_SENT_END_EXT_RE.search(src_stripped))
-    # v1.7.9b: wielokropek obecny w końcówce ORYGINAŁU (także „...”” z cudzysłowem, „. . .”, z numerem strony
-    # na końcu) to nie urwanie — wcześniej fałszywy alarm uruchamiał bezużyteczną auto-naprawę (~1,5 min).
-    src_tail = re.sub(r'[\s\d"”»’)\]\-–—」』》】）]+$', "", src_stripped[-400:])
-    src_tail_has_ellipsis = bool(re.search(r"(?:\.\s?\.\s?\.|…)", src_stripped[-250:])) or src_tail.endswith(("...", "…"))
-    if (
-        html_plain.endswith(("...", "…"))
-        and src_stripped
-        and not src_stripped.endswith(("...", "…"))
-        and not src_tail_has_ellipsis
-        and (src_ended_sentence or (ratio is not None and ratio < _len_thr["low_vol"]))
-    ):
-        crit.append("URWANY KONIEC (...)")
-
-    is_loop, loop_reason = has_repetition_loop(html_path, source_text=src_plain or "")
-    if is_loop:
-        crit.append(f"ZAPĘTLENIE ({loop_reason})")
-
-    # W trybie PROOFREAD_ONLY źródło jest już w języku docelowym — nie porównuj zbieżności ze źródłem
-    lang_src = "" if proofread_only else (src_plain or "")
-    crit.extend(_qg_check_language_by_paragraphs(soup, html_plain, lang_src, target_lang))
-
-    is_low_vol = (ratio is not None and ratio < _len_thr["low_vol"])
-    # v1.8.1: tytuł, którego nie ma też w tekście ORYGINAŁU tej paczki (spis wskazuje inną stronę, np. wycięta próbka)
-    # — ponowne tłumaczenie nic nie da, więc to tylko ostrzeżenie, bez kosztownej auto-naprawy
-    if missing_toc_titles and src_plain and src_plain.strip():
-        _not_in_src = [t for t in missing_toc_titles
-                       if t in _QG_MISSING_ORIG and not _qg_title_in_source(_QG_MISSING_ORIG[t], src_plain)]
-        if _not_in_src:
-            warn.append("spis treści wskazuje rozdział, którego nie ma w oryginale tej paczki: " + ", ".join(_not_in_src[:6]))
-            missing_toc_titles = [t for t in missing_toc_titles if t not in _not_in_src]
-    if missing_toc_titles:
-        if is_low_vol or len(missing_toc_titles) >= 2:
-            crit.append("BRAK ROZDZIAŁU Z TOC: " + ", ".join(missing_toc_titles))
-        else:
-            warn.append("niezgodny tytuł z TOC (możliwy synonim): " + ", ".join(missing_toc_titles))
-
-    dup_cnt, max_dup_blk, dup_hdrs = _qg_detect_duplicate_blocks(soup)
-    if max_dup_blk >= 3 or dup_cnt >= 4:
-        crit.append(f"DUBLE WIELOAKAPITOWE ({dup_cnt} akap., blok {max_dup_blk})")
-    elif dup_cnt > 0:
-        warn.append(f"zdublowane akapity: {dup_cnt}")
-    if dup_hdrs > 0:
-        warn.append(f"zdublowany nagłówek: {dup_hdrs}")
-
-    orph_lower, mid_trunc = _qg_check_sentence_continuity(soup)
-    total_cont = orph_lower + mid_trunc
-    if (total_cont >= 2 and is_low_vol) or total_cont >= 5:
-        crit.append(f"URWANY TEKST / BRAK CIĄGŁOŚCI (mała lit.: {orph_lower}, urwane: {mid_trunc})")
-    elif total_cont >= 1:
-        warn.append(f"drobne przerwania akapitów / OCR (mała lit.: {orph_lower}, urwane: {mid_trunc})")
-
-    if _QG_ARTIFACT_HTML_RE.findall(raw_html):
-        warn.append("wyciek tagów HTML")
-    if target_lang == "pl" and _QG_UNTRANSLATED_LABELS_RE.findall(html_plain):
-        warn.append("nieprzetłumaczone etykiety")
-    for p in soup.find_all("p"):
-        ptxt = p.get_text(" ", strip=True)
-        if len(ptxt) >= 40:
-            hits = [m.group(0) for m in _QG_GLUED_CAMEL_RE.finditer(ptxt) if m.group(0).lower() not in _QG_CAMEL_WHITELIST]
-            if len(hits) >= 2:
-                warn.append("zbita poezja")
-                break
-
-    return {
-        "crit": crit,
-        "warn": warn,
-        "ratio": ratio,
-        "html_len": h_len,
-        "src_len": s_len,
-        "dup_cnt": dup_cnt,
-        "max_dup_blk": max_dup_blk,
-    }
-
-
-def _qg_severity_score(audit_res: dict) -> int:
-    """Ważona punktacja krytyczności paczki dla Auto-Naprawy (im niższa, tym lepiej)."""
-    score = 0
-    ratio = audit_res.get("ratio")
-    for c in audit_res.get("crit", []):
-        if "UCIĘTY TEKST" in c or "PUSTA/UCIĘTA" in c:
-            r_val = ratio
-            if r_val is None:
-                m_pct = re.search(r"\((\d+)%", c)
-                r_val = (int(m_pct.group(1)) / 100.0) if m_pct else 0.0
-            if r_val < 0.20:
-                score += 20
-            elif r_val < 0.60:
-                score += 12
-            else:
-                score += 8
-        elif "ZAPĘTLENIE" in c or "NADMIAR TEKSTU" in c or "WYCIEK SUROWEGO JSON" in c:
-            score += 15
-        elif "NIEPRZETŁUMACZONY ORYGINAŁ" in c:
-            score += 10
-        elif "DUBLE WIELOAKAPITOWE" in c or "ZGUBIONE WZORY" in c or "WYCIEK MYŚLENIA" in c:
-            score += 8
-        elif "BRAK ROZDZIAŁU Z TOC" in c:
-            score += 4
-        elif (
-            "WYCIEK " in c
-            or "NIEPRZETŁUMACZONY FRAGMENT" in c
-            or "BRAK POLSKICH ZNAKÓW" in c
-            or "BRAK ZNAKÓW SKRYPTU" in c
-        ):
-            score += 3
-        elif "URWANY TEKST" in c or "URWANY KONIEC" in c:
-            score += 2
-        else:
-            score += 5
-    return score
-
-
-def _should_skip_same_local_proofread(draft_eng_sig: tuple[str, str] | None, pr_chain: list[dict]) -> bool:
-    """True, gdy Draft zrobił lokalny LLM, a jedynym aktywnym silnikiem korekty jest dokładnie ten sam model lokalny."""
-    if not draft_eng_sig or not draft_eng_sig[0] or not draft_eng_sig[0].startswith("http://"):
-        return False
-    active_pr = [
-        e for e in (pr_chain or [])
-        if not _is_google_translate_engine(e)
-        and _has_valid_api_key(e.get("api_url", ""), e.get("api_key", ""), e.get("model_id", ""))
-    ]
-    if not active_pr:
-        return False
-    return all(_eng_sig(e.get("api_url", ""), e.get("model_id", "")) == draft_eng_sig for e in active_pr)
-
-
-def _qg_try_instant_dedupe_file(html_path: str) -> int:
-    """Poziom 1 (0 tokenów AI): usuwa zdublowane bloki w pojedynczej paczce HTML i zapisuje plik."""
-    if not html_path or not os.path.exists(html_path):
-        return 0
-    try:
-        with open(html_path, "r", encoding="utf-8", errors="replace") as f:
-            raw_html = f.read()
-        soup = BeautifulSoup(raw_html, "html.parser")
-        body_html = soup.body.decode_contents() if soup.body else raw_html
-        deduped_list, removed = deduplicate_adjacent_paragraphs([body_html])
-        # v1.8.1: seria akapitów przetłumaczona drugi raz innymi słowami
-        try:
-            _para_html, _para_n = remove_paraphrased_repeats_html(deduped_list[0])
-            if _para_n:
-                deduped_list = [_para_html]
-                removed += _para_n
-        except Exception:
-            pass
-        if removed > 0:
-            out_full = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{deduped_list[0]}\n</body></html>"
-            with open(html_path, "w", encoding="utf-8") as f:
-                f.write(out_full)
-        return removed
-    except Exception:
-        return 0
+# Level-1 Quality Gate functions (_qg_*) imported from acx_core.quality.quality_gate above.
 
 
 def run_quality_gate_and_heal(
