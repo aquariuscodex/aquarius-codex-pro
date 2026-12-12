@@ -92,3 +92,54 @@ class TestAnalyzerChecksAndScorer:
         )
         assert r.returncode == 0
         assert "backup" in r.stdout.lower()
+
+
+class TestPhase4cNewAnalyzerChecks:
+    def test_audit_rendered_pdf_detects_blank_pages(self, tmp_path):
+        from pypdf import PdfWriter
+        from acx_analyzer.final_auditor import audit_rendered_pdf
+
+        pdf_path = tmp_path / "book_with_blank.pdf"
+        w = PdfWriter()
+        w.add_blank_page(width=400, height=600)
+        w.add_blank_page(width=400, height=600)
+        with open(pdf_path, "wb") as fh:
+            w.write(fh)
+
+        issues: list[dict] = []
+        aud = audit_rendered_pdf(str(pdf_path), str(tmp_path), outline=[], expects_toc=False, issues=issues)
+        assert aud["blank_pages"] == [1, 2]
+        assert aud["blank_pages_count"] == 2
+        assert any(i.get("category") == "pdf_blank_pages" for i in issues)
+
+    def test_detect_detached_figure_captions(self):
+        from bs4 import BeautifulSoup
+        from acx_analyzer.final_auditor import detect_detached_figure_captions
+
+        html = (
+            '<figure><img src="a.png"/></figure>'
+            "<p>Akapit 1 opisujący ogólny kontekst zagadnienia.</p>"
+            "<p>Akapit 2 zupełnie inny temat w rozdziale.</p>"
+            "<p>Akapit 3 kolejny blok tekstu.</p>"
+            "<p>Akapit 4 oddziela obrazek od podpisu.</p>"
+            "<p>Rys. 1. Schemat przepływu energii w układzie zamkniętym.</p>"
+        )
+        detached = detect_detached_figure_captions(BeautifulSoup(html, "html.parser"), max_gap_blocks=2)
+        assert len(detached) == 1
+        assert "Rys. 1." in detached[0]["caption"]
+        assert detached[0]["block_distance"] >= 3
+
+        html_ok = '<figure><img src="a.png"/></figure><p>Rys. 1. Podpis tuż pod grafiką.</p>'
+        assert detect_detached_figure_captions(BeautifulSoup(html_ok, "html.parser"), max_gap_blocks=2) == []
+
+    def test_detect_duplicate_blocks_ignores_distinct_list_items_and_si_units(self):
+        from bs4 import BeautifulSoup
+        from acx_analyzer.text_checks import detect_duplicate_blocks
+
+        html_si = (
+            "<p>1. Próbka roztworu wzorcowego o stężeniu 10 mL w temperaturze 20 °C przy ciśnieniu 101 kPa.</p>"
+            "<p>2. Próbka roztworu wzorcowego o stężeniu 25 mL w temperaturze 40 °C przy ciśnieniu 202 kPa.</p>"
+            "<p>3. Próbka roztworu wzorcowego o stężeniu 50 mL w temperaturze 60 °C przy ciśnieniu 303 kPa.</p>"
+        )
+        dup_p, max_b, _ = detect_duplicate_blocks(BeautifulSoup(html_si, "html.parser"))
+        assert dup_p == 0 and max_b == 0

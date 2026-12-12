@@ -288,6 +288,8 @@ def _empty_pdf_audit() -> dict:
         "bookmarks_missing": False,
         "bookmarks_blank_targets": 0,
         "bookmarks_out_of_order": 0,
+        "blank_pages": [],
+        "blank_pages_count": 0,
         "error": "",
     }
 
@@ -509,7 +511,58 @@ def audit_rendered_pdf(
                     "Zakładka PDF prowadzi na pustą stronę",
                     f"„{b_title}” → str. {b_pg}",
                 )
+
+    # 5. v2.0: Wykrywanie całkowicie pustych stron w gotowym PDF (brak grafik i brak widocznego tekstu poza stopką)
+    blank_pages_list: list[int] = []
+    for pi in range(n_pages):
+        raw_p = _txt(pi)
+        cleaned_p = re.sub(r"Aquarius\s+Codex\s+Pro\s*[·•\-–—]?\s*aquariuscodex\.com", "", raw_p, flags=re.IGNORECASE)
+        cleaned_p = re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", cleaned_p)
+        if len(cleaned_p) < 3 and _pdf_page_image_count(pages[pi]) == 0:
+            blank_pages_list.append(pi + 1)
+    aud["blank_pages"] = blank_pages_list
+    aud["blank_pages_count"] = len(blank_pages_list)
+    if blank_pages_list:
+        shown = ", ".join(str(p) for p in blank_pages_list[:10])
+        suffix = f" (+{len(blank_pages_list) - 10})" if len(blank_pages_list) > 10 else ""
+        _add_snippet(
+            issues, "warning", "pdf_blank_pages",
+            f"Wykryto puste strony w gotowym PDF ({len(blank_pages_list)})",
+            f"strony: {shown}{suffix}",
+        )
     return aud
+
+
+_DETACHED_CAPTION_RE = re.compile(
+    r"^(?:rys\.?|ryc\.?|rysunek|fig\.?|figure|ilustracja|schemat|wykres|diagram|fot\.?|zdj[ęe]cie|abb\.?|рис\.?)\s*\d+",
+    flags=re.IGNORECASE,
+)
+
+
+def detect_detached_figure_captions(soup: BeautifulSoup, max_gap_blocks: int = 2) -> list[dict]:
+    """Wykrywa w gotowym HTML podpisy ilustracji (np. 'Rys. 3. ...') oddalone od jakiegokolwiek <figure>/<img>."""
+    if soup is None:
+        return []
+    seq = [
+        el for el in soup.find_all(["figure", "img", "p"])
+        if not (el.name == "img" and el.find_parent("figure"))
+        and not (el.name == "p" and el.find_parent(("figure", "nav", "aside", "table")))
+    ]
+    fig_indices = [i for i, el in enumerate(seq) if el.name in ("figure", "img")]
+    if not fig_indices:
+        return []
+
+    detached: list[dict] = []
+    for i, el in enumerate(seq):
+        if el.name != "p":
+            continue
+        txt = el.get_text(" ", strip=True)
+        if not (8 <= len(txt) <= 220) or not _DETACHED_CAPTION_RE.match(txt):
+            continue
+        nearest = min(abs(i - fi) for fi in fig_indices)
+        if nearest > max_gap_blocks + 1:
+            detached.append({"caption": _clip(txt, 110), "block_distance": nearest - 1})
+    return detached
 
 
 # ---------------------------------------------------------------------------
@@ -1199,6 +1252,22 @@ def audit_final_book_files(
             else:
                 prev_pg = b_pg
                 prev_t = b_title
+
+    # v2.0: ilustracje oddalone od podpisu (w gotowym HTML)
+    try:
+        if res.get("has_final_html") and final_html_path and os.path.isfile(final_html_path):
+            with open(final_html_path, "r", encoding="utf-8", errors="ignore") as _fh_cap:
+                _cap_soup = BeautifulSoup(_fh_cap.read(), "html.parser")
+            detached_caps = detect_detached_figure_captions(_cap_soup)
+            res["detached_captions"] = detached_caps
+            if detached_caps:
+                _add_snippet(
+                    issues, "warning", "detached_figure_caption",
+                    f"Podpisy ilustracji oddalone od grafiki ({len(detached_caps)})",
+                    f"{detached_caps[0]['caption']} (odstęp: {detached_caps[0]['block_distance']} akapitów)",
+                )
+    except Exception:
+        pass
 
     return res
 

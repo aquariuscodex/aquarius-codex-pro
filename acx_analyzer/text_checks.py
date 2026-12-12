@@ -680,9 +680,29 @@ def detect_duplicate_blocks(
     if n < 2:
         return 0, 0, dup_headings
 
+    _LIST_PREFIX_RE = re.compile(r"^\s*(?:\(?\d{1,3}[\.\)]|\(?[a-zA-Z][\.\)]|[•\-–—▪◦*])\s+")
+    _SI_VALUE_RE = re.compile(
+        r"\b\d+(?:[.,]\d+)?\s*(?:kg|mg|μg|ug|g|km|cm|mm|μm|nm|m|ms|μs|ns|s|min|h|K|°C|°F|mol|mmol|mL|L|Pa|kPa|MPa|atm|Hz|kHz|MHz|GHz|V|mV|A|mA|W|kW|J|kJ|N|Ω|ohm|%)\b"
+    )
+
+    def _is_distinct_list_or_si_pair(raw_a: str, raw_b: str) -> bool:
+        """v2.0: chroni punkty list oraz wiersze danych/tabel SI z różnymi numerami lub wartościami przed fałszywym alarmem dubla."""
+        la = _LIST_PREFIX_RE.match(raw_a or "")
+        lb = _LIST_PREFIX_RE.match(raw_b or "")
+        if la and lb and la.group(0).strip() != lb.group(0).strip():
+            # różne numery/litery punktów listy (np. '1. ...' vs '2. ...', 'a) ...' vs 'b) ...')
+            return True
+        si_a = _SI_VALUE_RE.findall(raw_a or "")
+        si_b = _SI_VALUE_RE.findall(raw_b or "")
+        if (si_a or si_b) and si_a != si_b:
+            return True
+        return False
+
     def _pair_similar(a: int, b: int, strict: bool = False) -> bool:
-        ta, sa, _, _ = blocks[a]
-        tb, sb, _, _ = blocks[b]
+        ta, sa, _, raw_a = blocks[a]
+        tb, sb, _, raw_b = blocks[b]
+        if _is_distinct_list_or_si_pair(raw_a, raw_b):
+            return False
         if min(len(ta), len(tb)) / max(1, max(len(ta), len(tb))) < (0.50 if strict else 0.42):
             return False
         jacc = (len(sa & sb) / max(1, len(sa | sb))) if (sa and sb) else 0.0
