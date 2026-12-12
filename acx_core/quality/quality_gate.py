@@ -373,12 +373,29 @@ def _qg_detect_duplicate_blocks(soup: BeautifulSoup) -> tuple[int, int, int]:
     return dup_paras, max_block, dup_headings
 
 
+_QG_FIG_CAPTION_RE = re.compile(
+    r"^(?:RYSUNEK|Rys\.|Ryc\.|FIGURE|Fig\.|TABELA|Table|SCHEMAT|DIAGRAM)\s+\d+(?:\.\d+)*\b",
+    flags=re.IGNORECASE,
+)
+_QG_CHEM_LABEL_ITEM_RE = re.compile(
+    r"^(?:[A-Z][A-Za-z0-9₀-₉⁰-⁹()+\-]{0,14}:\s+|\d+\.\s+(?:Krok|Step)\s+\d+)",
+)
+_QG_EMBEDDED_CHEM_LABEL_RE = re.compile(r"\b[A-Z][A-Za-z0-9₀-₉⁰-⁹()+\-]{1,12}:\s+")
+
+
 def _qg_continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
     t = (prev_txt or "").rstrip()
     if re.search(r"(?:\$|\*|\}|=|\\\]|\\\))$", t):
         return True
-    # v1.7.9zn: akapit kończy się wzorem w zapisie liniowym („… sin 2ax / 4a + C”, „… = 0”)
+    raw_prev = (prev_tag.get_text(" ", strip=True) if hasattr(prev_tag, "get_text") else "") or ""
+    if raw_prev.startswith(("$$", "\\[")) or raw_prev.endswith(("$$", "\\]")):
+        return True
+    if hasattr(prev_tag, "get") and "math-block" in (prev_tag.get("class") or []):
+        return True
+    # v1.7.9zn / v2.0: akapit kończy się wzorem w zapisie liniowym lub wynikiem równania z jednostką
     if re.search(r"[=+−×·/^]\s*[\w²³⁰-⁹]{1,6}\s*$", t) and re.search(r"[=+−]", t[-40:]):
+        return True
+    if re.search(r"=\s*[-+−]?\d[\d.,\s]*[^\n.!?]{0,35}$", t[-70:]):
         return True
     try:
         # v1.7.9zn: wzór blokowy jako „goły” tekst między akapitami („</p> $$\\frac{dy}{dx} = ax^{12},$$ <p>gdzie…”)
@@ -433,8 +450,15 @@ def _qg_check_sentence_continuity(soup: BeautifulSoup) -> tuple[int, int]:
             ):
                 orph_lower += 1
         if prev_tag.name == "p" and len(prev_txt) >= 60:
+            # v2.0: podpis rysunku/tabeli na początku kolejnego akapitu lub lista etykiet chemicznych („HCN: …”)
+            if _QG_FIG_CAPTION_RE.match(cur_txt):
+                continue
+            if _QG_CHEM_LABEL_ITEM_RE.match(prev_txt) and len(prev_txt) <= 240:
+                continue
+            if _QG_CHEM_LABEL_ITEM_RE.match(cur_txt) and _QG_EMBEDDED_CHEM_LABEL_RE.search(prev_txt):
+                continue
             # v1.7.9b: wpis spisu treści / odsyłacz / wzór kończący się liczbą lub równaniem (= 0, ≠ 0) to nie urwane zdanie
-            if re.search(r"(?:\d{1,4}|(?:=|≠|≤|≥|<|>|±)\s*[-+]?\d[\d.,]*|\bTabela\s+\d+(?:\.\d+)*[^.!?]{0,65})\s*$", prev_txt):
+            if re.search(r"(?:\d{1,4}|\([a-f]\)|(?:=|≠|≤|≥|<|>|±)\s*[-+]?\d[\d.,]*|\bTabela\s+\d+(?:\.\d+)*[^.!?]{0,65})\s*$", prev_txt):
                 continue
             # v1.7.9za: zdanie przechodzi we wzór („…a zatem” + wzór, „…$$”, „…małości.*”) — to nie urwanie
             if _qg_continues_into_formula(prev_tag, cur_tag, prev_txt):

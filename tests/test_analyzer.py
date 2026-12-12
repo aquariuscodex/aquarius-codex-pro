@@ -162,3 +162,26 @@ class TestPhase4cNewAnalyzerChecks:
         )
         n_dup, _ = _az_boundary_dup_sentences(BeautifulSoup(html_real_dup, "html.parser").find_all("p"))
         assert n_dup == 1
+
+    def test_continuity_ignores_equations_chem_labels_and_long_figure_captions(self):
+        from bs4 import BeautifulSoup
+        from acx_analyzer.text_checks import check_sentence_continuity
+
+        html_sci = (
+            "<p>$$28.35 \\div \\text{glycine} = 0.378 \\, \\text{mol glycine}$$</p>"
+            "<p>Wynik ten jest zgodny z przybliżonym oszacowaniem wykonanym wcześniej w rozdziale.</p>"
+            "<p>5. Krok 5. W razie potrzeby przestaw elektrony, tworząc wiązania wielokrotne, aby uzyskać oktet: HCN: utwórz dwa kolejne wiązania C-N</p>"
+            "<p>HCN: sześć elektronów umieszczonych na N H₃CCH₃: nie pozostały żadne elektrony NH₃: brak atomów końcowych</p>"
+            "<p>HCN: nie pozostają żadne elektrony do dalszego rozdzielenia w strukturze cząsteczki</p>"
+            "<p>W każdym z poniższych przykładów narysuj strukturę po minimalnym obniżeniu stopnia utlenienia atomu węgla: (a) (b)</p>"
+            "<p>RYSUNEK 21.26 Rysunek w (a) przedstawia aparat kobaltowy-60 stosowany w leczeniu raka oraz schemat wiązki promieniowania gamma.</p>"
+        )
+        orph, trunc = check_sentence_continuity(BeautifulSoup(html_sci, "html.parser"))
+        assert (orph, trunc) == (0, 0)
+
+        html_real_trunc = (
+            "<p>To jest długi, zupełnie zwykły akapit narracyjny w beletrystyce, który ewidentnie został ucięty w samym środku wypowiedzi przez błąd modelu bez żadnej</p>"
+            "<p>Następny akapit zaczyna się wielką literą od zupełnie nowej myśli i opisuje dalsze wydarzenia w książce.</p>"
+        )
+        _, trunc_real = check_sentence_continuity(BeautifulSoup(html_real_trunc, "html.parser"))
+        assert trunc_real == 1

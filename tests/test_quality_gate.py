@@ -72,3 +72,18 @@ class TestBoundaryAndAdjacentDedupe:
         cleaned, removed = at.deduplicate_adjacent_paragraphs([para + "\n" + para])
         assert removed == 1
         assert cleaned[0].count("wygenerował podwójnie") == 1
+
+    def test_qg_continuity_ignores_equations_chem_labels_and_figure_captions(self):
+        from bs4 import BeautifulSoup
+        from acx_core.quality.quality_gate import _qg_check_sentence_continuity
+
+        html_sci = (
+            "<p>$$28.35 \\div \\text{glycine} = 0.378 \\, \\text{mol glycine}$$</p>"
+            "<p>Wynik ten jest zgodny z przybliżonym oszacowaniem wykonanym wcześniej w rozdziale.</p>"
+            "<p>5. Krok 5. Przestaw elektrony, aby uzyskać oktet na każdym atomie: HCN: utwórz dwa kolejne wiązania C-N</p>"
+            "<p>HCN: sześć elektronów umieszczonych na N, NH₃: brak atomów końcowych zdolnych do przyjęcia elektronów</p>"
+            "<p>W poniższym zadaniu narysuj wzór produktu reakcji po obniżeniu stopnia utlenienia węgla: (a) (b)</p>"
+            "<p>RYSUNEK 21.26 Rysunek w (a) przedstawia aparat kobaltowy-60 stosowany w leczeniu raka.</p>"
+        )
+        orph, trunc = _qg_check_sentence_continuity(BeautifulSoup(html_sci, "html.parser"))
+        assert (orph, trunc) == (0, 0)

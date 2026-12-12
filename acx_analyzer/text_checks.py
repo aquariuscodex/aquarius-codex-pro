@@ -785,14 +785,26 @@ def count_duplicate_paragraphs(soup: BeautifulSoup) -> int:
 
 
 PHOTO_CAPTION_START_RE = re.compile(
-    r"^(?:Si-?Fu|Sifu|Mistrz|Master|Arcymistrz|Grandmaster|Rys\.|Fig\.|Diagram|Meridian|Punkty|Trening|[1-9]\))",
+    r"^(?:Si-?Fu|Sifu|Mistrz|Master|Arcymistrz|Grandmaster|Rysunek\s+\d+|Rys\.|Ryc\.|Figure\s+\d+|Fig\.|Tabela\s+\d+|Table\s+\d+|Diagram|Schemat|Meridian|Punkty|Trening|[1-9]\))",
     flags=re.IGNORECASE,
 )
+_EXPLICIT_FIG_CAPTION_RE = re.compile(
+    r"^(?:RYSUNEK|Rys\.|Ryc\.|FIGURE|Fig\.|TABELA|Table|SCHEMAT|DIAGRAM)\s+\d+(?:\.\d+)*\b",
+    flags=re.IGNORECASE,
+)
+_CHEM_LABEL_ITEM_RE = re.compile(
+    r"^(?:[A-Z][A-Za-z0-9₀-₉⁰-⁹()+\-]{0,14}:\s+|\d+\.\s+(?:Krok|Step)\s+\d+)",
+)
+_EMBEDDED_CHEM_LABEL_RE = re.compile(r"\b[A-Z][A-Za-z0-9₀-₉⁰-⁹()+\-]{1,12}:\s+")
 
 
 def _is_photo_caption_el(tag, txt: str) -> bool:
-    """v1.7.5: krótki podpis pod zdjęciem (< 120 zn.) — przy <figure>/<img> albo z typowym prefiksem podpisu."""
-    if not txt or len(txt) >= 120:
+    """v1.7.5+: podpis pod ilustracją/tabelą — rozpoznaje też długie podpisy akademickie (RYSUNEK 21.26 …)."""
+    if not txt:
+        return False
+    if _EXPLICIT_FIG_CAPTION_RE.match(txt):
+        return True
+    if len(txt) >= 120:
         return False
     if PHOTO_CAPTION_START_RE.match(txt):
         return True
@@ -810,12 +822,20 @@ def _is_photo_caption_el(tag, txt: str) -> bool:
 
 
 def _continues_into_formula(prev_tag, cur_tag, prev_txt: str) -> bool:
-    """v1.7.9y: zdanie przechodzi we wzór („…a zatem” + wzór blokowy, „…$$”, „…małości.*”)."""
+    """v1.7.9y+: zdanie przechodzi we wzór („…a zatem” + wzór blokowy, „…$$”, „… = 0.378 mol glycine”)."""
     t = (prev_txt or "").rstrip()
     if re.search(r"(?:\$|\*|\}|=|\\\]|\\\))$", t):
         return True
-    # v1.7.9zn: akapit kończy się wzorem w zapisie liniowym („… sin 2ax / 4a + C”, „… = 0”)
+    # v2.0: akapit będący w surowym HTML blokiem matematycznym ($$…$$ / \[…\] / .math-block)
+    raw_prev = (prev_tag.get_text(" ", strip=True) if hasattr(prev_tag, "get_text") else "") or ""
+    if raw_prev.startswith(("$$", "\\[")) or raw_prev.endswith(("$$", "\\]")):
+        return True
+    if hasattr(prev_tag, "get") and "math-block" in (prev_tag.get("class") or []):
+        return True
+    # v1.7.9zn / v2.0: akapit kończy się wzorem w zapisie liniowym lub wynikiem równania z jednostką („… = 0.378 mol glycine”)
     if re.search(r"[=+−×·/^]\s*[\w²³⁰-⁹]{1,6}\s*$", t) and re.search(r"[=+−]", t[-40:]):
+        return True
+    if re.search(r"=\s*[-+−]?\d[\d.,\s]*[^\n.!?]{0,35}$", t[-70:]):
         return True
     try:
         last = None
@@ -914,9 +934,15 @@ def check_sentence_continuity(
         # v1.7.9y: akapit kończący się wzorem / przed wzorem blokowym (książki naukowe) nie jest urwany
         if _continues_into_formula(prev_tag, cur_tag, prev_txt):
             continue
+        # v2.0: wiersze przykładów z etykietami chemicznymi/listowymi („HCN: …”, „NH₃: …”) oraz podpunkty zadań („(a) (b)”)
+        if _CHEM_LABEL_ITEM_RE.match(prev_txt) and len(prev_txt) <= 240:
+            continue
+        if _CHEM_LABEL_ITEM_RE.match(cur_txt) and _EMBEDDED_CHEM_LABEL_RE.search(prev_txt):
+            continue
         _is_textbook_ending = bool(re.search(
             r"(?:Odpowiedź:|Rozwiązanie|Sprawdź swoją wiedzę|Klucz odpowiedzi|Zarys rozdziału|"
             r"\bTABELA\s+[A-Z0-9.]+|\bTabela\s+\d+(?:\.\d+)*[^.!?]{0,65}|\bRY[SC]\.\s*\d+|\bRYSUNEK\s+\d+|"
+            r"\([a-f]\)\s*$|"
             r"(?:=|≠|≤|≥|<|>|±)\s*[-+]?\d[\d.,]*|"
             r"\d\s*(?:°C|°F|K|mL|L|g|kg|mg|mol|M|m|cm|mm|nm|pm|kJ/mol|J/mol|J/K|kJ|J|kPa|Pa|atm|bar|mm\s*Hg|m/s|g/cm³|g/mL|lat|dni|godz\.|min|s|amu|eV)\s*)$",
             prev_txt,
