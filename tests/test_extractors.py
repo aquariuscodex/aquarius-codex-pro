@@ -78,3 +78,76 @@ class TestVisionAuditAndLoops:
         assert media_extractor._is_likely_vision_engine(
             {"api_url": "http://127.0.0.1:1234/v1", "api_key": "local", "model_id": "gemma-4-12b"}
         ) is True
+
+
+class TestDoclingPageCacheAndSmartTimeout:
+    def test_docling_hits_global_sha256_page_cache_without_subprocess(self, tmp_path, monkeypatch):
+        from acx_core import runtime
+        from acx_core.extractors import docling_reader
+
+        pdf_path = tmp_path / "book_chunk_1.pdf"
+        w = PdfWriter()
+        w.add_blank_page(width=412, height=612)
+        with open(pdf_path, "wb") as fh:
+            w.write(fh)
+
+        chunk_hash = docling_reader.compute_chunk_pages_hash(str(pdf_path))
+        assert len(chunk_hash) == 24
+
+        # Redirect page cache to tmp_path so tests never pollute workspace _cache/
+        monkeypatch.setattr(
+            docling_reader,
+            "load_page_cache",
+            lambda h, kind="docling": pdf_splitter.load_page_cache(h, kind=kind, base_dir=str(tmp_path)),
+        )
+        monkeypatch.setattr(
+            docling_reader,
+            "save_page_cache",
+            lambda h, payload, kind="docling": pdf_splitter.save_page_cache(h, payload, kind=kind, base_dir=str(tmp_path)),
+        )
+        monkeypatch.setattr(runtime, "SCIENTIFIC_MODE", True)
+
+        pdf_splitter.save_page_cache(
+            chunk_hash,
+            {"markdown": "# Cached Chapter\n\nFormula $E = mc^2$.", "pics": [{"page": 1, "bbox": [0, 0, 10, 10]}]},
+            kind="docling_sci",
+            base_dir=str(tmp_path),
+        )
+
+        def _forbid_subprocess(*args, **kwargs):
+            raise AssertionError("subprocess.run should not be called on SHA-256 page cache hit")
+
+        monkeypatch.setattr(docling_reader.subprocess, "run", _forbid_subprocess)
+        md = docling_reader.extract_pdf_markdown_docling(str(pdf_path), doctranslate_exe="")
+        assert "Cached Chapter" in md
+        assert "$E = mc^2$" in md
+
+    def test_single_docling_timeout_does_not_globally_disable_formulas(self, tmp_path, monkeypatch):
+        import subprocess
+        from acx_core import runtime
+        from acx_core.extractors import docling_reader
+
+        pdf_path = tmp_path / "heavy_chunk_1.pdf"
+        w = PdfWriter()
+        w.add_blank_page(width=420, height=620)
+        with open(pdf_path, "wb") as fh:
+            w.write(fh)
+
+        # Isolate state & cache
+        monkeypatch.setattr(
+            docling_reader,
+            "_DOCLING_STATE",
+            {"timeouts": 0, "formula_off": False, "off": False, "timed_out_hashes": set(), "_loaded": True},
+        )
+        monkeypatch.setattr(docling_reader, "load_page_cache", lambda h, kind="docling": None)
+        monkeypatch.setattr(runtime, "SCIENTIFIC_MODE", True)
+
+        def _raise_timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired(cmd="docling", timeout=240)
+
+        monkeypatch.setattr(docling_reader.subprocess, "run", _raise_timeout)
+        md = docling_reader.extract_pdf_markdown_docling(str(pdf_path), doctranslate_exe="")
+        assert md == ""
+        assert docling_reader._DOCLING_STATE["formula_off"] is False
+        assert docling_reader._DOCLING_STATE["off"] is False
+        assert len(docling_reader._DOCLING_STATE["timed_out_hashes"]) == 1

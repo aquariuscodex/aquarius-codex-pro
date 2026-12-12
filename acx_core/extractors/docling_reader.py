@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,12 @@ from pypdf import PdfReader
 
 from acx_core import runtime
 from acx_core.builders.toc_builder import _INDEX_TOC_ALIAS_RE, _TOC_HEADER_RE, _is_toc_entry_line
-from acx_core.extractors.pdf_splitter import write_clean_pdf_slice
+from acx_core.extractors.pdf_splitter import (
+    compute_pdf_page_hash,
+    load_page_cache,
+    save_page_cache,
+    write_clean_pdf_slice,
+)
 from acx_core.extractors.pypdf_fallback import (
     extract_chunk_scene_break_ratios as extract_chunk_scene_break_ratios_core,
     inject_scene_breaks as inject_scene_breaks_core,
@@ -31,8 +37,24 @@ from acx_core.shared.html_utils import (
 )
 from acx_core.shared.latex import repair_latex_control_chars
 
-_DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False}
+_DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False, "timed_out_hashes": set()}
 _DOCLING_LOCK = threading.Lock()
+DOCLING_CONSECUTIVE_TIMEOUT_LIMIT = 4
+
+
+def compute_chunk_pages_hash(chunk_pdf_path: str) -> str:
+    """Deterministyczny 24-znakowy SHA-256 zawartości wszystkich stron paczki PDF (do globalnego cache _cache/pages/)."""
+    if not chunk_pdf_path or not os.path.isfile(chunk_pdf_path):
+        return ""
+    try:
+        reader = PdfReader(chunk_pdf_path)
+        h = hashlib.sha256()
+        for pg in reader.pages:
+            h.update(compute_pdf_page_hash(pg).encode("ascii"))
+            h.update(b"|")
+        return h.hexdigest()[:24]
+    except Exception:
+        return ""
 
 
 def _docling_state_path(chunk_pdf_path: str) -> str:
@@ -514,6 +536,8 @@ def extract_pdf_markdown_docling(
         return ""
 
     cache_md = chunk_pdf_path + (".docling_sci_cache.md" if runtime.SCIENTIFIC_MODE else ".docling_cache.md")
+    cache_kind = "docling_sci" if runtime.SCIENTIFIC_MODE else "docling"
+    chunk_hash = compute_chunk_pages_hash(chunk_pdf_path)
     md_out = ""
 
     if not _prefetch:
@@ -536,9 +560,32 @@ def extract_pdf_markdown_docling(
         except Exception:
             md_out = ""
 
+    # v2.0: globalny cache per SHA-256 stron (_cache/pages/<hash>_docling[_sci].json) — działa między sesjami i testami A/B
+    if not md_out and chunk_hash:
+        cached_payload = load_page_cache(chunk_hash, kind=cache_kind)
+        if isinstance(cached_payload, dict) and cached_payload.get("markdown"):
+            md_out = str(cached_payload["markdown"]).strip()
+            if md_out:
+                try:
+                    with open(cache_md, "w", encoding="utf-8") as fc:
+                        fc.write(md_out)
+                except Exception:
+                    pass
+                cached_pics = cached_payload.get("pics")
+                if isinstance(cached_pics, list):
+                    try:
+                        pics_cache_p = _docling_pics_cache_path(chunk_pdf_path, scientific_mode=runtime.SCIENTIFIC_MODE)
+                        with open(pics_cache_p, "w", encoding="utf-8") as fp:
+                            json.dump(cached_pics, fp)
+                    except Exception:
+                        pass
+                if not _prefetch:
+                    print(f"  ⚡ Cache stron SHA-256 ({chunk_hash[:8]}): wczytano wynik Doclinga bez ponownego skanowania.")
+
     _docling_state_load(chunk_pdf_path)
-    if not md_out and _DOCLING_STATE["off"]:
-        pass  # v1.7.9c: Docling wyłączony dla tej książki po powtarzających się przekroczeniach czasu
+    timed_out_set = _DOCLING_STATE.setdefault("timed_out_hashes", set())
+    if not md_out and (_DOCLING_STATE["off"] or (chunk_hash and chunk_hash in timed_out_set)):
+        pass  # v2.0: ciężka paczka lub globalny bezpiecznik — fallback na pypdf + Vision tylko dla tej paczki
     elif not md_out:
         env_python = os.path.join(os.path.dirname(doctranslate_exe), "python.exe")
         py_exe = env_python if os.path.exists(env_python) else sys.executable
@@ -620,31 +667,59 @@ def extract_pdf_markdown_docling(
                             fc.write(md_out)
                     except Exception:
                         pass
+                    pics_saved = None
                     if os.path.exists(pics_tmp):
+                        try:
+                            with open(pics_tmp, "r", encoding="utf-8") as fp_r:
+                                pics_saved = json.load(fp_r)
+                        except Exception:
+                            pics_saved = None
                         try:
                             os.replace(pics_tmp, pics_cache)
                         except OSError:
                             pass
+                    if chunk_hash:
+                        try:
+                            save_page_cache(
+                                chunk_hash,
+                                {
+                                    "markdown": md_out,
+                                    "pics": pics_saved if isinstance(pics_saved, list) else [],
+                                    "scientific": bool(runtime.SCIENTIFIC_MODE),
+                                },
+                                kind=cache_kind,
+                            )
+                        except Exception:
+                            pass
             with _DOCLING_LOCK:
                 _DOCLING_STATE["timeouts"] = 0
         except subprocess.TimeoutExpired:
-            # v1.7.9c: Calculus — rozpoznawanie wzorów przekraczało 10 min na KAŻDEJ paczce (≈9 h straty na książkę)
+            # v2.0: inteligentny timeout per paczka — NIE wyłączamy Doclinga ani wzorów globalnie po 1 ciężkiej stronie;
+            # tylko ta paczka przechodzi na pypdf + Vision, a kolejne paczki wracają do pełnego Doclinga.
             with _DOCLING_LOCK:
+                if chunk_hash:
+                    _DOCLING_STATE.setdefault("timed_out_hashes", set()).add(chunk_hash)
                 _DOCLING_STATE["timeouts"] += 1
                 n_to = _DOCLING_STATE["timeouts"]
-                if n_to >= 1 and runtime.SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]:
+                if n_to >= DOCLING_CONSECUTIVE_TIMEOUT_LIMIT and runtime.SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]:
                     _DOCLING_STATE["formula_off"] = True
                     _DOCLING_STATE["timeouts"] = 0
-                    print("  🧪 Docling: rozpoznawanie wzorów przekroczyło limit czasu — wyłączam je dla tej książki "
-                          "(zapamiętane także po wznowieniu; ochrona LaTeX/wzorów w tłumaczeniu zostaje).", flush=True)
+                    print(
+                        f"  🧪 Docling: {n_to} kolejnych paczek przekroczyło limit czasu — wyłączam rozpoznawanie wzorów "
+                        "dla reszty książki (ochrona LaTeX/Vision zostaje aktywna).",
+                        flush=True,
+                    )
                     _docling_state_save(chunk_pdf_path)
-                elif n_to >= 2 and not _DOCLING_STATE["off"]:
+                elif n_to >= DOCLING_CONSECUTIVE_TIMEOUT_LIMIT and not _DOCLING_STATE["off"]:
                     _DOCLING_STATE["off"] = True
-                    print("  ⏭️ Docling przekracza limit czasu (2× z rzędu) — wyłączam go dla tej książki "
-                          "(zapamiętane także po wznowieniu), układ czyta pypdf bez czekania.", flush=True)
+                    print(
+                        f"  ⏭️ Docling przekroczył limit czasu {n_to}× z rzędu — wyłączam go dla reszty książki "
+                        "(układ czyta pypdf).",
+                        flush=True,
+                    )
                     _docling_state_save(chunk_pdf_path)
             if not _prefetch:
-                print("  [!] Docling (Markdown): przekroczono limit czasu — wracam do pypdf.")
+                print("  ⏱️ Docling: ciężka paczka przekroczyła limit — przełączam tylko tę paczkę na pypdf + Vision (kolejne wrócą do Doclinga).")
         except Exception as e:
             if not _prefetch:
                 print(f"  [!] Docling (Markdown) nie powiódł się ({str(e)[:160]}) — wracam do pypdf.")
