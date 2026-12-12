@@ -134,6 +134,7 @@ from acx_core.llm.router import (  # noqa: E402
     _MODEL_REJECT_STREAK,
     _QUOTA_STATE_FILE,
     _clear_model_cooldown_state,
+    _dedupe_engines,
     _eng_sig,
     _has_valid_api_key,
     _is_engine_cooling,
@@ -223,9 +224,87 @@ from acx_core.llm.google_client import (  # noqa: E402
 )
 from acx_core.shared.html_utils import (  # noqa: E402
     _ZW_CHARS_RE as _QG_ZW_RE,
+    _clean_toc_title,
     extract_visible_body_soup,
     extract_visible_body_text,
     strip_zero_width_text as _qg_vis_text,
+)
+from acx_core.extractors.pdf_splitter import (  # noqa: E402
+    _PDF_SLICE_STRIP_KEYS,
+    _compress_pdf_writer_objects,
+    compute_pdf_page_hash,
+    load_page_cache,
+    save_page_cache,
+    write_clean_pdf_slice,
+)
+from acx_core.extractors.pypdf_fallback import (  # noqa: E402
+    _SCRIPT_MAP_CACHE,
+    _SCRIPT_SUB,
+    _SCRIPT_SUP,
+    _script_run,
+    extract_chunk_scene_break_ratios as _core_extract_chunk_scene_break_ratios,
+    inject_scene_breaks as _core_inject_scene_breaks,
+    page_script_tokens,
+    pdf_script_map,
+    restore_scripts_in_text,
+)
+from acx_core.extractors.epub_reader import (  # noqa: E402
+    _FN_HREF_RE,
+    _FN_SUP,
+    _epub_normalize_footnotes,
+    _extract_epub_toc,
+    _find_epub_opf_path,
+    _zip_lookup,
+    extract_epub_sample_text,
+    parse_epub_book,
+)
+from acx_core.extractors.media_extractor import (  # noqa: E402
+    _CAPTION_PREFIX_RE,
+    _NON_VISION_ENGINES,
+    _TEXT_ONLY_MODEL_HINTS,
+    _call_vision_caption_one,
+    _encode_image_for_vision,
+    _extract_surrounding_context,
+    _figure_has_original_caption,
+    _is_likely_vision_engine,
+    build_vision_engine_chain,
+    extract_pdf_images,
+    extract_vector_figures,
+)
+from acx_core.extractors.vision_audit import (  # noqa: E402
+    _AUDIT_ANY_RE,
+    _AUDIT_KIND_PL,
+    _AUDIT_KINDS,
+    _AUDIT_LINE_RE,
+    _AUDIT_PAGE_TYPES,
+    _AUDIT_PROFILE_VERSION,
+    _AUDIT_PROMPT,
+    _FORMULA_VISION_CHAIN,
+    _LOST_FORMULA_RE,
+    _VISION_MD_CACHE,
+    _ZW_SIG_RE,
+    _audit_call_batch,
+    _audit_parse,
+    _audit_render_pages,
+    _audit_sample_pages,
+    _find_paraphrased_repeat,
+    _vision_block_sig,
+    _vision_blocks_match,
+    _vision_collapse_loops,
+    _vision_strip_structure_arrays,
+    _vision_trim_self_repeat,
+    remove_paraphrased_repeats_html,
+    vision_book_audit,
+    vision_translate_pdf_pages as _core_vision_translate_pdf_pages,
+)
+from acx_core.extractors.docling_reader import (  # noqa: E402
+    _DOCLING_LOCK,
+    _DOCLING_STATE,
+    _docling_pics_cache_path as _core_docling_pics_cache_path,
+    _docling_state_load,
+    _docling_state_path,
+    _docling_state_save,
+    load_docling_pics as _core_load_docling_pics,
 )
 from acx_core.shared.lang_detect import (  # noqa: E402
     _CITATION_SIGNAL_RES,
@@ -258,41 +337,7 @@ from acx_core.shared.glossary import (  # noqa: E402
 )
 from acx_core.shared.sqlite_store import TerminologyVersionStore  # noqa: E402
 
-_PDF_SLICE_STRIP_KEYS = ("/Annots", "/StructParents", "/B", "/Beads")
-
-
-def _compress_pdf_writer_objects(writer: PdfWriter) -> None:
-    """Deduplicates identical objects safely across pypdf 4.x–7.x (keeps ICC color profiles intact)."""
-    if not hasattr(writer, "compress_identical_objects"):
-        return
-    try:
-        writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=False)
-    except TypeError:
-        try:
-            writer.compress_identical_objects(remove_identicals=True, remove_orphans=False)
-        except Exception:
-            pass
-    except Exception:
-        pass
-
-
-def write_clean_pdf_slice(reader: PdfReader, page_indices: list[int], out_path: str) -> None:
-    """Writes selected PDF pages without cross-book link/structure graphs that bloat chunks to 60–100 MB."""
-    writer = PdfWriter()
-    for idx in page_indices:
-        pg = reader.pages[idx]
-        saved = {}
-        for key in _PDF_SLICE_STRIP_KEYS:
-            if key in pg:
-                saved[key] = pg.pop(key)
-        try:
-            writer.add_page(pg)
-        finally:
-            for key, val in saved.items():
-                pg[NameObject(key)] = val
-    _compress_pdf_writer_objects(writer)
-    with open(out_path, "wb") as f_out:
-        writer.write(f_out)
+# write_clean_pdf_slice, _compress_pdf_writer_objects, _PDF_SLICE_STRIP_KEYS imported from acx_core.extractors.pdf_splitter above.
 
 try:
     import pypdfium2 as pdfium
@@ -1772,42 +1817,7 @@ def translate_text_google_free(text: str, target_lang: str) -> str:
     return _core_translate_text_google_free(text, target_lang, scientific_mode=SCIENTIFIC_MODE)
 
 
-# v1.7.9c: stan Doclinga w obrębie książki (przekroczenia czasu → najpierw bez wzorów, potem bez Doclinga)
-_DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False}
-_DOCLING_LOCK = threading.Lock()
-
-
-def _docling_state_path(chunk_pdf_path: str) -> str:
-    base = re.sub(r"_chunk_\d+\.pdf$", "", chunk_pdf_path or "", flags=re.IGNORECASE)
-    return base + "_docling_state.json"
-
-
-def _docling_state_load(chunk_pdf_path: str) -> None:
-    """Decyzja „bez wzorów / bez Doclinga” zapamiętana dla książki — wznowienie nie traci znowu czasu na próbę."""
-    if _DOCLING_STATE.get("_loaded"):
-        return
-    _DOCLING_STATE["_loaded"] = True
-    try:
-        with open(_docling_state_path(chunk_pdf_path), "r", encoding="utf-8") as fh:
-            d = json.load(fh) or {}
-        if d.get("formula_off"):
-            _DOCLING_STATE["formula_off"] = True
-        if d.get("off"):
-            _DOCLING_STATE["off"] = True
-        if _DOCLING_STATE["off"]:
-            print("  ⏭️ Docling wyłączony dla tej książki (zapamiętane z poprzedniej sesji) — układ czyta pypdf.", flush=True)
-        elif _DOCLING_STATE["formula_off"]:
-            print("  🧪 Docling bez rozpoznawania wzorów dla tej książki (zapamiętane z poprzedniej sesji).", flush=True)
-    except Exception:
-        pass
-
-
-def _docling_state_save(chunk_pdf_path: str) -> None:
-    try:
-        with open(_docling_state_path(chunk_pdf_path), "w", encoding="utf-8") as fh:
-            json.dump({"formula_off": _DOCLING_STATE["formula_off"], "off": _DOCLING_STATE["off"]}, fh)
-    except Exception:
-        pass
+# _DOCLING_STATE, _DOCLING_LOCK, _docling_state_* imported from acx_core.extractors.docling_reader above.
 
 
 # ============================================================
@@ -3233,209 +3243,7 @@ def _cached_pdf_reader(pdf_path: str) -> PdfReader:
     return rd
 
 
-# v1.7.9zs: indeksy górne/dolne z położenia znaków w PDF (pypdfium2) — warstwa tekstu PDF spłaszcza je:
-# chemia „1s22s22p63s1”, „Sm3+”, „H2O”; matematyka „13x12”, „x− 5 2”. Mniejszy znak nad linią bazową = indeks górny,
-# pod linią = dolny. Bez AI, bez kosztów; wynik: „1s²2s²2p⁶3s¹”, „Sm³⁺”, „H₂O”, „13x¹²”.
-_SCRIPT_SUP = dict(zip("0123456789+-−–=()niaxyzlhk", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᶻˡʰᵏ"))
-_SCRIPT_SUB = dict(zip("0123456789+-−–=()aeioxnmsthklpj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₋₌₍₎ₐₑᵢₒₓₙₘₛₜₕₖₗₚⱼ"))
-_SCRIPT_MAP_CACHE: dict[tuple[str, int], dict[str, str]] = {}
-
-
-def _script_run(chars: str, kind: str) -> str:
-    table = _SCRIPT_SUP if kind == "sup" else _SCRIPT_SUB
-    if all(c in table for c in chars):
-        return "".join(table[c] for c in chars)
-    return ("^(" if kind == "sup" else "_(") + chars + ")"
-
-
-def page_script_tokens(pdf_doc, page_index: int) -> dict[str, str]:
-    """Mapa „słowo spłaszczone” → „słowo z indeksami” dla jednej strony (pusta, gdy brak indeksów)."""
-    import ctypes
-    try:
-        import pypdfium2.raw as pdfium_raw
-    except Exception:
-        return {}
-    try:
-        page = pdf_doc[page_index]
-        tp = page.get_textpage()
-    except Exception:
-        return {}
-    out: dict[str, str] = {}
-    try:
-        n = tp.count_chars()
-        if n <= 0 or n > 60000:
-            return {}
-        xo, yo = ctypes.c_double(), ctypes.c_double()
-        lines: list[list[tuple[str, float, float, float]]] = [[]]
-        prev_x, prev_y, prev_sz = None, None, 0.0
-        for i in range(n):
-            u = pdfium_raw.FPDFText_GetUnicode(tp.raw, i)
-            ch = chr(u) if u else ""
-            if not ch:
-                continue
-            if ch in ("\r", "\n"):
-                # PDF łamie „wiersz” także przy każdym indeksie — o nowej linii decyduje geometria, nie \r\n
-                if lines[-1] and lines[-1][-1][0] != " ":
-                    lines[-1].append((" ", 0.0, prev_y or 0.0, prev_x or 0.0))
-                continue
-            sz = float(pdfium_raw.FPDFText_GetFontSize(tp.raw, i))
-            pdfium_raw.FPDFText_GetCharOrigin(tp.raw, i, ctypes.byref(xo), ctypes.byref(yo))
-            x, y = float(xo.value), float(yo.value)
-            ref = max(sz, prev_sz, 4.0)
-            if prev_x is not None and (x < prev_x - 1.5 * ref or abs(y - prev_y) > 1.3 * ref):
-                lines.append([])
-            if not ch.isspace():
-                prev_x, prev_y, prev_sz = x, y, sz
-            lines[-1].append((ch, sz, y, x))
-        for ln in lines:
-            sizes = [s for c, s, _y, _x in ln if s > 0 and not c.isspace()]
-            if len(sizes) < 2:
-                continue
-            dom = max(sizes)
-            # indeks oceniamy względem POPRZEDNIEGO znaku podstawy (nie linii) — ułamki „d²y/dx²” mają dwie linie bazowe
-            kinds = []
-            ref_y, ref_s, ref_x = None, 0.0, 0.0
-            for c, s, y, x in ln:
-                k = "n"
-                if not c.isspace() and ref_y is not None and 0 < s < 0.88 * ref_s:
-                    if y > ref_y + 0.15 * ref_s:
-                        k = "sup"
-                    elif y < ref_y - 0.08 * ref_s:
-                        k = "sub"
-                if k == "n" and not c.isspace() and s > 0:
-                    ref_y, ref_s, ref_x = y, s, x
-                kinds.append(k)
-            # indeks to krótki ciąg (≤ 6 znaków) — dłuższy „indeks” to inny krój/rozmiar całego fragmentu
-            j = 0
-            while j < len(kinds):
-                if kinds[j] != "n":
-                    e = j
-                    while e < len(kinds) and kinds[e] == kinds[j]:
-                        e += 1
-                    _run_txt = "".join(t_[0] for t_ in ln[j:e])
-                    _base_i = max((q for q in range(j) if not ln[q][0].isspace()), default=None)
-                    # przyleganie: odstęp od ostatniego znaku podstawy < 1,2 × jego rozmiar (spacja „dorobiona” przez PDF nie przeszkadza)
-                    _attached = _base_i is not None and (ln[j][3] - ln[_base_i][3]) < 1.2 * max(ln[_base_i][1], 4.0) and \
-                        not (j > 0 and ln[j - 1][0].isspace() and kinds[_base_i] == "n" and (ln[j][3] - ln[_base_i][3]) > 0.9 * max(ln[_base_i][1], 4.0))
-                    # indeks przylega do podstawy („x²”, „H₂”), ma ≤ 6 znaków, a litery tylko pojedyncze („Eᵢ”, „xⁿ”) —
-                    # całe słowa w innym kroju/rozmiarze („our”, „to”) to nie indeksy
-                    if (e - j > 6 or not _attached
-                            or (re.fullmatch(r"[^\W\d_]+", _run_txt) and len(_run_txt) > 1)
-                            or len(re.findall(r"[^\W\d_]", _run_txt)) > 2):
-                        for q in range(j, e):
-                            kinds[q] = "n"
-                    j = e
-                else:
-                    j += 1
-            if all(k == "n" for k in kinds):
-                continue
-            # słowa (spacje dzielą); budujemy wersję płaską i z indeksami
-            word_flat, word_scr, has, run, run_kind = [], [], False, "", ""
-
-            word_sp: list[str] = []
-
-            def _flush_run():
-                nonlocal run, run_kind
-                if run:
-                    word_scr.append(_script_run(run, run_kind))
-                    word_sp.append(" " + run + " ")
-                    run, run_kind = "", ""
-
-            def _flush_word():
-                nonlocal has
-                _flush_run()
-                f, s_ = "".join(word_flat), "".join(word_scr)
-                f_core, s_core = f.rstrip(".,;:"), s_.rstrip(".,;:")
-                _n_scr = sum(1 for ch_ in s_core if ch_ in "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵃˣʸᶻˡʰᵏ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢₒₓₙₘₛₜₕₖₗₚⱼ^_")
-                if (has and 2 <= len(f_core) <= 40 and f_core != s_core and re.search(r"[^\W\d_]", f_core)
-                        and f_core.isprintable() and _n_scr <= max(1, 0.6 * len(f_core))):
-                    out.setdefault(f_core, s_core)
-                    # wariant bez znaków przed słowem („+dx)2” → „dx)2”): inna tokenizacja spacji w pypdf/Doclingu
-                    _pre = re.match(r"^[^\w]+", f_core)
-                    if _pre and s_core.startswith(_pre.group(0)) and len(f_core) - len(_pre.group(0)) >= 2:
-                        out.setdefault(f_core[len(_pre.group(0)):], s_core[len(_pre.group(0)):])
-
-                word_flat.clear()
-                word_scr.clear()
-                word_sp.clear()
-                has = False
-
-            nonsp = [j for j, t_ in enumerate(ln) if not t_[0].isspace()]
-            for j, ((c, s, y, _x), k) in enumerate(zip(ln, kinds)):
-                if k == "n" and c in "=+−-×·,;:<>≤≥≈" and not c.isspace():
-                    # operator w zwykłym wierszu dzieli wzór na krótkie słowa („y+dy=x³+3x²” → „x³”, „3x²”)
-                    _flush_word()
-                    continue
-                if c.isspace():
-                    # spacja „dorobiona” przez PDF tuż przy indeksie („1s 2 2s”) nie dzieli słowa
-                    prv = max((q for q in nonsp if q < j), default=None)
-                    nxt = min((q for q in nonsp if q > j), default=None)
-                    if (prv is not None and kinds[prv] != "n") or (nxt is not None and kinds[nxt] != "n"):
-                        continue
-                    _flush_word()
-                    continue
-                word_flat.append(c)
-                if k == "n":
-                    _flush_run()
-                    word_scr.append(c)
-                    word_sp.append(c)
-                else:
-                    has = True
-                    if run and run_kind != k:
-                        _flush_run()
-                    run += c
-                    run_kind = k
-            _flush_word()
-    except Exception:
-        return out
-    finally:
-        try:
-            tp.close()
-        except Exception:
-            pass
-    return out
-
-
-def pdf_script_map(pdf_path: str, start_page_1based: int, end_page_1based: int) -> dict[str, str]:
-    m: dict[str, str] = {}
-    try:
-        doc = pdfium.PdfDocument(pdf_path)
-    except Exception:
-        return m
-    try:
-        for p in range(max(1, start_page_1based), min(len(doc), end_page_1based) + 1):
-            key = (os.path.abspath(pdf_path), p)
-            if key not in _SCRIPT_MAP_CACHE:
-                if len(_SCRIPT_MAP_CACHE) > 4000:
-                    _SCRIPT_MAP_CACHE.clear()
-                _SCRIPT_MAP_CACHE[key] = page_script_tokens(doc, p - 1)
-            for k, v in _SCRIPT_MAP_CACHE[key].items():
-                m.setdefault(k, v)
-    finally:
-        try:
-            doc.close()
-        except Exception:
-            pass
-    return m
-
-
-def restore_scripts_in_text(text: str, smap: dict[str, str]) -> tuple[str, int]:
-    """Podmienia spłaszczone słowa („1s22s22p6”, „Sm3+”) na wersje z indeksami. Tylko całe słowa."""
-    if not text or not smap:
-        return text, 0
-    n = 0
-    keys = sorted(smap, key=len, reverse=True)
-    # słowa wyłącznie z cyfr („12”) zbyt łatwo pomylić z liczbą — pomijamy
-    keys = [k for k in keys if not re.fullmatch(r"[\d.,]+", k)]
-    if not keys:
-        return text, 0
-    rx = re.compile(r"(?<![\w^_])(" + "|".join(re.escape(k) for k in keys[:3000]) + r")(?![\w])")
-
-    def _rep(mm):
-        nonlocal n
-        n += 1
-        return smap[mm.group(1)]
-    return rx.sub(_rep, text), n
+# page_script_tokens, pdf_script_map, restore_scripts_in_text imported from acx_core.extractors.pypdf_fallback above.
 
 
 def extract_pages_raw_text(
@@ -3580,25 +3388,11 @@ def _docling_prefetch_pending(chunk_pdf_path: str) -> bool:
 
 
 def _docling_pics_cache_path(chunk_pdf_path: str) -> str:
-    """v1.8.1: plik z mapą obrazków Doclinga obok cache Markdownu (osobny dla trybu naukowego)."""
-    return chunk_pdf_path + (".docling_sci_pics.json" if SCIENTIFIC_MODE else ".docling_pics.json")
+    return _core_docling_pics_cache_path(chunk_pdf_path, scientific_mode=SCIENTIFIC_MODE)
 
 
 def load_docling_pics(chunk_pdf_path: str) -> list[dict] | None:
-    """v1.8.1: lista obrazków Doclinga w kolejności „<!-- image -->” w Markdownie: {'page': nr strony paczki, 'bbox': [l,t,r,b]}."""
-    if not chunk_pdf_path:
-        return None
-    pth = _docling_pics_cache_path(chunk_pdf_path)
-    if not os.path.exists(pth):
-        return None
-    try:
-        with open(pth, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, list) and all(isinstance(d, dict) for d in data):
-            return data
-    except Exception:
-        pass
-    return None
+    return _core_load_docling_pics(chunk_pdf_path, scientific_mode=SCIENTIFIC_MODE)
 
 
 def _img_page_from_name(fname: str) -> int:
@@ -4146,389 +3940,7 @@ def translate_chunk_fallback_llm(
         return False
 
 
-# v1.7.9zq: strony gęste od wzorów (Docling bez rozpoznawania wzorów gubi je, pypdf spłaszcza ułamki
-# „dy dx = −3 2x− 5 2”) — model Vision (np. Gemini) widzi stronę jak człowiek i oddaje wzory w LaTeX-u.
-_FORMULA_VISION_CHAIN: list[dict] = []
-
-
-_AUDIT_PROFILE_VERSION = 1
-_AUDIT_KINDS = ("fiction", "nonfiction", "scientific", "manual")
-_AUDIT_PAGE_TYPES = ("cover", "title", "imprint", "toc", "body", "index", "notes", "bibliography", "blank", "other")
-
-
-def _audit_sample_pages(total: int) -> list[int]:
-    """1-bazowe strony do audytu: początek (okładka, stopka, spis), równo rozłożony środek, koniec."""
-    if total <= 0:
-        return []
-    pages = list(range(1, min(8, total) + 1))
-    body_from, body_to = 9, max(9, total - 3)
-    if body_to > body_from:
-        k = 10
-        for i in range(k):
-            pages.append(body_from + round(i * (body_to - body_from) / max(1, k - 1)))
-    pages += list(range(max(1, total - 2), total + 1))
-    return sorted({pg for pg in pages if 1 <= pg <= total})
-
-
-def _audit_render_pages(pdf_path: str, pages: list[int], max_side: int = 900) -> dict[int, tuple[str, int]]:
-    """Strona → (obraz JPEG data-URI, długość tekstu warstwy PDF)."""
-    import io
-    out: dict[int, tuple[str, int]] = {}
-    try:
-        doc = pdfium.PdfDocument(pdf_path)
-    except Exception:
-        return out
-    try:
-        for pg in pages:
-            try:
-                page = doc[pg - 1]
-                pil = page.render(scale=1.3).to_pil().convert("RGB")
-                pil.thumbnail((max_side, max_side))
-                buf = io.BytesIO()
-                pil.save(buf, format="JPEG", quality=70)
-                txt_len = len(re.sub(r"\\s+", " ", (page.get_textpage().get_text_range() or "")).strip())
-                out[pg] = ("data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), txt_len)
-            except Exception:
-                continue
-    finally:
-        try:
-            doc.close()
-        except Exception:
-            pass
-    return out
-
-
-_AUDIT_PROMPT = (
-    "You are auditing a book before machine translation. You see several of its pages.\n"
-    "Answer in plain text lines only. Do NOT use JSON, lists or code blocks, no explanations. For EACH page write one line:\n"
-    "P<page>|<type>|<formulas 0/1>|<tables 0/1>|<number of pictures>|<captions 0/1>|<columns 1/2>|<numbered lists 0/1>\n"
-    "type is one of: cover, title, imprint, toc, body, index, notes, bibliography, blank, other.\n"
-    "After the page lines write two lines:\n"
-    "KIND|fiction or nonfiction or scientific or manual\n"
-    "NUMBERING|word or digits or none\n"
-    "Example:\nP1|cover|0|0|1|0|1|0\nP2|toc|0|0|0|0|1|0\nKIND|nonfiction\nNUMBERING|digits\n"
-    "Definitions: cover = book cover artwork; imprint = copyright/publisher page; toc = table of contents; "
-    "formulas = mathematical/chemical formulas (not just numbers); scientific = mathematics, physics, chemistry, "
-    "engineering textbook; manual = instructions, procedures, field manual, how-to with numbered steps; "
-    "NUMBERING = how chapters are numbered in headings or the table of contents: word = 'Chapter IX', 'Part II', "
-    "'I. Title'; digits = '1.', '2.'; none = no numbers."
-)
-_AUDIT_ANY_RE = re.compile(r"\bP\s*(\d{1,4})\s*\|\s*([A-Za-z]+)((?:\s*\|\s*\d+){0,6})")
-_AUDIT_LINE_RE = re.compile(r"^\W*P\s*(\d{1,4})\s*[|;:,]\s*([a-z]+)\s*(?:[|;:,]\s*(.*))?$", re.I)
-
-
-def _audit_parse(raw: str) -> dict | None:
-    """Linie „P3|toc|0|0|1|0|1|0” + „KIND|…” + „NUMBERING|…”; zapasowo JSON. Częściowa odpowiedź też się liczy."""
-    raw = re.sub(r"<(?:think|thought)>.*?(?:</(?:think|thought)>|$)", "", raw or "", flags=re.DOTALL | re.IGNORECASE)
-    raw = raw.replace("```", "\n")
-    pages: list[dict] = []
-    seen_p: set[int] = set()
-    # linie „P3|toc|0|0|1|0|1|0” w dowolnym opakowaniu (Gemma zwraca np. [{"id":"P1","output":"P1|imprint|…"}])
-    for m in _AUDIT_ANY_RE.finditer(raw):
-        pg = int(m.group(1))
-        if pg in seen_p:
-            continue
-        seen_p.add(pg)
-        vals = re.findall(r"\d+", m.group(3) or "")
-        def _iv(k: int, default: int = 0) -> int:
-            try:
-                return int(vals[k])
-            except Exception:
-                return default
-        pages.append({"p": pg, "type": m.group(2).lower(), "formulas": _iv(0) == 1,
-                      "tables": _iv(1) == 1, "figures": _iv(2), "captions": _iv(3) == 1,
-                      "columns": _iv(4, 1) or 1, "numbered_lists": _iv(5) == 1})
-    mk = re.search(r"KIND\W{0,4}\|?\W{0,3}(fiction|nonfiction|non-fiction|scientific|manual)", raw, re.I)
-    kind = mk.group(1).lower().replace("-", "") if mk else ""
-    mn = re.search(r"NUMBERING\W{0,4}\|?\W{0,3}(word|digits|none)", raw, re.I)
-    numbering = mn.group(1).lower() if mn else ""
-    if not pages:
-        mt = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-        if mt:
-            try:
-                data = json.loads(mt.group(0))
-                if isinstance(data, dict) and isinstance(data.get("pages"), list) and data["pages"]:
-                    return data
-            except Exception:
-                pass
-        return None
-    return {"pages": pages, "kind": kind, "chapter_numbering": numbering}
-
-
-def _audit_call_batch(chain: list[dict], items: list[tuple[int, str]]) -> dict | None:
-    content = [{"type": "text", "text": _AUDIT_PROMPT + "\nPages in this batch: " + ", ".join(str(p) for p, _ in items)}]
-    for p_num, uri in items:
-        content.append({"type": "text", "text": f"Page {p_num}:"})
-        content.append({"type": "image_url", "image_url": {"url": uri}})
-    for eng in chain:
-        u, k, m = eng["api_url"], eng["api_key"], eng["model_id"]
-        if (u.rstrip("/").lower(), m.lower()) in _NON_VISION_ENGINES:
-            continue
-        is_local = u.lower().startswith("http://")
-        payload = {"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 2500, "temperature": 0.0}
-        try:
-            raw = safe_chat_completion(
-                u, k, payload,
-                idle_timeout=180 if is_local else 90,
-                total_timeout=420 if is_local else 180,
-                max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
-            ) or ""
-        except Exception as e:
-            low_e = str(e).lower()
-            if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "unsupported",
-                                            "content.type", '"1210"', "404", "model_not_found", "does not exist")):
-                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
-            print(f"   ↪ Audyt: {m} — błąd: {str(e)[:90]}", flush=True)
-            continue
-        data = _audit_parse(raw)
-        if data:
-            data["_engine"] = m
-            return data
-        print(f"   ↪ Audyt: {m} — odpowiedź bez danych stron ({len(raw)} zn.: {re.sub(chr(10), ' ', raw)[:80]!r})", flush=True)
-    return None
-
-def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict]) -> dict:
-    """v1.8.1 „Vision 0.5”: wzrokowy audyt ok. 20 stron (paczki po 6 obrazów) + liczby z warstwy tekstu PDF.
-    Zwraca profil książki; pusty słownik, gdy żaden model Vision nie odpowiedział (wtedy nic się nie zmienia)."""
-    chain = [e for e in (vision_chain or []) if _is_likely_vision_engine(e)]
-    if not chain or not pdf_path.lower().endswith(".pdf"):
-        return {}
-    pages = _audit_sample_pages(total_pages)
-    rendered = _audit_render_pages(pdf_path, pages, max_side=768)
-    if not rendered:
-        return {}
-    page_info: dict[int, dict] = {}
-    kinds: list[str] = []
-    numbering: list[str] = []
-    notes: list[str] = []
-    engine = ""
-    order = sorted(rendered)
-    # lokalny model (LM Studio) ma zwykle mały kontekst — po 2 strony; chmura po 4
-    step = 2 if (chain[0].get("api_url") or "").lower().startswith("http://") else 4
-    for i in range(0, len(order), step):
-        batch = [(pg, rendered[pg][0]) for pg in order[i:i + step]]
-        data = _audit_call_batch(chain, batch)
-        if not data:
-            continue
-        engine = engine or data.get("_engine", "")
-        for it in data.get("pages") or []:
-            try:
-                pg = int(it.get("p"))
-            except Exception:
-                continue
-            if pg in rendered:
-                page_info[pg] = it
-        k = str(data.get("kind") or "").strip().lower()
-        if k in _AUDIT_KINDS:
-            kinds.append(k)
-        cn = str(data.get("chapter_numbering") or "").strip().lower()
-        if cn in ("word", "digits", "none"):
-            numbering.append(cn)
-        if data.get("notes"):
-            notes.append(str(data["notes"])[:200])
-    if not page_info:
-        return {}
-
-    def _ptype(pg: int) -> str:
-        t = str((page_info.get(pg) or {}).get("type") or "").strip().lower()
-        return t if t in _AUDIT_PAGE_TYPES else ""
-
-    body = [pg for pg in page_info if _ptype(pg) == "body"]
-    formula_pages = [pg for pg in body if bool((page_info[pg] or {}).get("formulas"))]
-    figures = sum(int((page_info[pg] or {}).get("figures") or 0) for pg in page_info if str((page_info[pg] or {}).get("figures") or "0").isdigit())
-    captioned = sum(1 for pg in page_info if (page_info[pg] or {}).get("captions"))
-    two_cols = sum(1 for pg in body if int((page_info[pg] or {}).get("columns") or 1) == 2)
-    lists = sum(1 for pg in body if (page_info[pg] or {}).get("numbered_lists"))
-    scanned = sum(1 for pg in body if rendered.get(pg, ("", 0))[1] < 40)
-    p1_text = rendered.get(1, ("", 0))[1]
-    has_cover = _ptype(1) == "cover" or (_ptype(1) in ("", "other", "title") and p1_text < 40 and total_pages > 4)
-    kind = max(set(kinds), key=kinds.count) if kinds else "unknown"
-    if formula_pages and len(formula_pages) >= max(2, int(len(body) * 0.25)):
-        kind = "scientific"
-    return {
-        "version": _AUDIT_PROFILE_VERSION,
-        "engine": engine,
-        "pages_seen": sorted(page_info),
-        "kind": kind,
-        "has_cover": bool(has_cover),
-        "imprint_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "imprint"],
-        "toc_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "toc"],
-        "formula_share": round(len(formula_pages) / max(1, len(body)), 2),
-        "figures": figures,
-        "captioned_pages": captioned,
-        "two_column_pages": two_cols,
-        "numbered_list_pages": lists,
-        "scanned_pages": scanned,
-        "body_pages_seen": len(body),
-        "chapter_numbering": (max(set(numbering), key=numbering.count) if numbering else ""),
-        "notes": notes[:3],
-    }
-
-
-_AUDIT_KIND_PL = {"fiction": "beletrystyka", "nonfiction": "literatura faktu / poradnik", "scientific": "naukowa / techniczna",
-                  "manual": "instrukcja / podręcznik praktyczny", "unknown": "nieokreślony"}
-
-
-def _vision_block_sig(b: str) -> tuple[list[str], set[str], str]:
-    nums = [x.replace(",", ".") for x in re.findall(r"\d+(?:[.,]\d+)?", b)]
-    txt = re.sub(r"\$\$.*?\$\$|\$[^$]*\$", " ", b, flags=re.S)
-    words = {w.lower() for w in re.findall(r"[^\W\d_]{3,}", txt)}
-    return nums, words, re.sub(r"\s+", " ", txt.lower()).strip()
-
-
-def _vision_blocks_match(a: tuple, b: tuple) -> bool:
-    na, wa, ta = a
-    nb, wb, tb = b
-    if (na or nb) and sorted(na) != sorted(nb):
-        return False  # inne liczby/wzory = inna treść (daty, numery wersetów, kolejne przykłady)
-    jac = len(wa & wb) / max(1, len(wa | wb))
-    if min(len(ta), len(tb)) < 60:
-        return bool(na) and jac >= 0.15  # krótkie: nagłówek z tym samym numerem („SPRAWDŹ … 1.3”)
-    if min(len(ta), len(tb)) / max(len(ta), len(tb)) < 0.5:
-        return False
-    return jac >= 0.45 or (jac >= 0.28 and difflib.SequenceMatcher(None, ta[:400], tb[:400]).ratio() >= 0.45) \
-        or (bool(na) and len(na) >= 2 and jac >= 0.2)
-
-
-# v1.8.1: znacznik zgubionego wzoru Doclinga — także przetłumaczony przez Google („formuła-nie-dekodowana”, K7 chemia)
-_LOST_FORMULA_RE = re.compile(
-    r"<!--\s*formula-not-decoded\s*-->|\[\s*(?:formula|wzór|formuła)\s*\]|"
-    r"(?:formula|formuła|formule|formel|fórmula|wz[oó]r|формула)[\s-]+(?:not|nie|no|non|nicht|não|не)[\s-]+"
-    r"(?:(?:jest|została|został|został[ao]?|est|ist|é)[\s-]+)?"
-    r"(?:decoded|de-?coded|dekodowan\w*|zdekodowan\w*|odkodowan\w*|rozkodowan\w*|decodificad\w*|décodée?s?|"
-    r"decodificat\w*|dekodiert\w*|декодирован\w*)",
-    flags=re.IGNORECASE,
-)
-
-
-def _vision_strip_structure_arrays(md: str) -> tuple[str, int]:
-    """v1.8.1: mały model Vision „rysuje” wzory strukturalne (szkielety C–H) w LaTeX: $$\\begin{array}…\\text{H} \\\\ | \\\\…$$.
-    Na stronie są one obrazkami — taki blok to śmieci (K7 chemia: surowy LaTeX na 5 stronach PDF, ucięta strona przez
-    limit tokenów, korekta odrzucana za „brak polskich znaków”). Usuwa bloki array złożone prawie wyłącznie z symboli
-    pierwiastków, kresek wiązań i „|”."""
-    if not md or "array" not in md:
-        return md, 0
-    removed = 0
-
-    def _is_structure(block: str) -> bool:
-        if "\\begin{array}" not in block:
-            return False
-        n_atoms = len(re.findall(r"\\text\{\s*[A-Z][a-z]?\d*\s*\}", block))
-        if n_atoms < 4:
-            return False
-        rest = re.sub(r"\\text\{[^{}]*\}|\\(?:begin|end)\{array\}(?:\{[lcr|]*\})?|\\(?:quad|qquad|equiv|longrightarrow|rightarrow|,|;|!)",
-                      "", block)
-        rest = re.sub(r"[\s|\\{}()\-=≡+.:,$]|\b[A-Z][a-z]?\d*\b", "", rest)
-        return len(rest) <= 12
-
-    def _sub(m: "re.Match") -> str:
-        nonlocal removed
-        if _is_structure(m.group(0)):
-            removed += 1
-            return "\n"
-        return m.group(0)
-
-    md2 = re.sub(r"\$\$.*?\$\$", _sub, md, flags=re.DOTALL)
-    md2 = re.sub(r"\\begin\{array\}.*?\\end\{array\}", _sub, md2, flags=re.DOTALL)
-    md2 = re.sub(r"(?:\$\$\s*)?\\begin\{array\}(?:(?!\\end\{array\}).)*\Z", _sub, md2, flags=re.DOTALL)  # niedomknięty (limit tokenów)
-    md2 = re.sub(r"(?m)^\s*\$\$\s*\$\$\s*$", "", md2)
-    md2 = re.sub(r"\n{3,}", "\n\n", md2)
-    return md2, removed
-
-
-# v1.8.1: wynik odczytu obrazem na paczkę (także porażka "") — zmiana silnika tekstowego nie powtarza Vision
-_VISION_MD_CACHE: dict[tuple, str] = {}
-
-
-def _vision_collapse_loops(md: str) -> tuple[str, int]:
-    """v1.8.1: model Vision w pętli (K7 chemia, str. 11–15: ×4,2 objętości, finish_reason=length) powtarza ten sam
-    wiersz lub fragment aż do limitu tokenów. Usuwa kolejne identyczne wiersze, wiersze (≥20 zn.) powtórzone
-    więcej niż 3 razy na stronie i ciągi tego samego fragmentu (≥20×; łańcuch CH₂ stearynianu ma 16). Zwraca (md, liczba usuniętych powtórzeń)."""
-    if not md:
-        return md, 0
-    removed = 0
-    out_lines: list[str] = []
-    seen: dict[str, int] = {}
-    prev_norm = None
-    for ln in md.split("\n"):
-        norm = re.sub(r"\s+", " ", ln).strip().lower()
-        if norm and norm == prev_norm:
-            removed += 1
-            continue
-        if len(norm) >= 20:
-            seen[norm] = seen.get(norm, 0) + 1
-            if seen[norm] > 3:
-                removed += 1
-                continue
-        out_lines.append(ln)
-        if norm:
-            prev_norm = norm
-    md2 = "\n".join(out_lines)
-    md3, n_runs = re.subn(r"(.{2,40}?)\1{19,}", r"\1\1", md2)
-    return md3, removed + n_runs
-
-
-def _vision_trim_self_repeat(md: str) -> tuple[str, int]:
-    """v1.8.1: mały model Vision bywa, że po przetłumaczeniu strony pisze ją drugi raz innymi słowami
-    („SPRAWDŹ, CZY ROZUMIESZ 1.3 …” → „SPRAWDŹ SWOJĄ WIEDZĘ 1.3 …”). Usuwa taką powtórkę (≥3 kolejne
-    bloki zgodne z wcześniejszą serią: te same liczby/wzory lub podobna treść). Zwraca (md, usunięte bloki)."""
-    blocks = [b for b in re.split(r"\n\s*\n", md or "") if b.strip()]
-    rng = _find_paraphrased_repeat(blocks)
-    if not rng:
-        return md, 0
-    j, last = rng
-    return "\n\n".join(blocks[:j] + blocks[last + 1:]), last + 1 - j
-
-
-def _find_paraphrased_repeat(blocks: list[str]) -> tuple[int, int] | None:
-    """v1.8.1: zwraca (początek, koniec) serii bloków powtarzającej wcześniejszą serię innymi słowami, albo None."""
-    n = len(blocks)
-    if n < 6:
-        return None
-    sig = [_vision_block_sig(b) for b in blocks]
-    for i in range(n - 5):
-        for j in range(i + 3, n - 2):
-            if not all(_vision_blocks_match(sig[i + t], sig[j + t]) for t in range(3)):
-                continue
-            if sum(1 for t in range(3) if len(sig[j + t][2]) >= 80) < 2:
-                continue
-            span = j - i
-            last = -1
-            hits = 0
-            for r in range(j, min(n, j + span)):
-                if any(_vision_blocks_match(sig[r], sig[q]) for q in range(i, j)):
-                    hits += 1
-                    last = r
-            if last >= 0 and hits >= max(3, int(0.6 * span)) \
-                    and sum(len(blocks[r]) for r in range(j, last + 1)) >= 300:
-                return j, last
-    return None
-
-
-_ZW_SIG_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
-
-
-def remove_paraphrased_repeats_html(body_html: str, max_runs: int = 4) -> tuple[str, int]:
-    """v1.8.1: usuwa z paczki HTML serię ≥3 akapitów, która powtarza wcześniejszą serię innymi słowami
-    (ta sama treść przetłumaczona dwa razy). Akapity ze znakami zerowej szerokości nie są ruszane."""
-    soup = BeautifulSoup(body_html or "", "html.parser")
-    removed = 0
-    for _ in range(max_runs):
-        els = [e for e in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "table", "blockquote"])
-               if e.get_text(strip=True) and not e.find_parent(["p", "li", "table", "blockquote"])]
-        rng = _find_paraphrased_repeat([e.get_text(" ", strip=True) for e in els])
-        if not rng:
-            break
-        j, last = rng
-        victims = els[j:last + 1]
-        if any(_ZW_SIG_RE.search(str(v)) for v in victims):
-            break
-        for v in victims:
-            v.decompose()
-        removed += len(victims)
-    return (str(soup), removed) if removed else (body_html, 0)
-
-
+# Vision audit & Vision formula transcription imported from acx_core.extractors.vision_audit above.
 def vision_translate_pdf_pages(
     pdf_path: str,
     start_page_1based: int,
@@ -4537,106 +3949,15 @@ def vision_translate_pdf_pages(
     skip_pages: set[int] | None = None,
     vision_chain: list[dict] | None = None,
 ) -> str:
-    """Każda strona → obraz → model Vision: przepisz + przetłumacz, wzory w LaTeX. Zwraca Markdown albo ""
-    (gdy którakolwiek strona się nie uda — wtedy paczka idzie dotychczasową drogą)."""
-    chain = [e for e in (vision_chain if vision_chain is not None else _FORMULA_VISION_CHAIN) if _is_likely_vision_engine(e)]
-    if not chain:
-        return ""
-    import io
-    try:
-        doc = pdfium.PdfDocument(pdf_path)
-    except Exception:
-        return ""
-    skip = skip_pages or set()
-    prompt = (
-        f"This is one page of a printed book (mathematics/science). Transcribe it and translate it into {target_lang_name}.\n"
-        "RULES:\n"
-        "1. Output clean Markdown only — no comments, no code fences, no explanations.\n"
-        "2. Write EVERY mathematical expression in LaTeX: inline as $...$, displayed equations on their own line as $$...$$. "
-        "Fractions as \\frac{a}{b}, powers as x^{n}, roots as \\sqrt{x}. Copy numbers and symbols exactly.\n"
-        "3. Translate all prose into natural " + target_lang_name + ". Keep paragraph breaks; each displayed equation on its own line.\n"
-        "4. Section headings as '## Heading'. Short labels like 'Case 2.' / 'Example.' as their own line in *italics*.\n"
-        "5. SKIP: the running header and page number at the top/bottom, and text labels INSIDE diagrams/graphs (axis numbers, x, y). "
-        "Keep figure captions (e.g. 'Fig. 3.') translated (e.g. 'Rys. 3.') on their own line.\n"
-        "6. Exercise/answer numbers like (1), (2) stay as they are, each item on its own line.\n"
-        "7. Output plain Markdown text only — never JSON, never wrap the answer in quotes or code blocks.\n"
-        "8. Chemical STRUCTURAL formulas, skeletal/Lewis structures and molecule drawings are pictures — SKIP them "
-        "completely (they are kept as images). Never draw them with \\begin{array}, \\text{H}, | or bond dashes. "
-        "Molecular formulas and reaction equations in the text (e.g. $\\text{HNO}_3$, $2H_2 + O_2 \\longrightarrow 2H_2O$) stay in LaTeX."
+    return _core_vision_translate_pdf_pages(
+        pdf_path,
+        start_page_1based,
+        end_page_1based,
+        target_lang_name,
+        skip_pages=skip_pages,
+        vision_chain=vision_chain if vision_chain is not None else _FORMULA_VISION_CHAIN,
+        salvage_json_fn=_salvage_json_output,
     )
-    pages_md: list[str] = []
-    try:
-        for p_num in range(start_page_1based, end_page_1based + 1):
-            if p_num in skip or p_num - 1 >= len(doc):
-                continue
-            try:
-                page = doc[p_num - 1]
-                pil = page.render(scale=2.2).to_pil().convert("RGB")
-                pil.thumbnail((1700, 1700))
-                buf = io.BytesIO()
-                pil.save(buf, format="JPEG", quality=82)
-                data_uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
-                ref_len = len(re.sub(r"\s+", " ", (page.get_textpage().get_text_range() or "")).strip())
-            except Exception:
-                return ""
-            page_md = ""
-            for eng in chain:
-                u, k, m = eng["api_url"], eng["api_key"], eng["model_id"]
-                is_local = u.lower().startswith("http://")
-                payload = {
-                    "model": m,
-                    "messages": [{"role": "user", "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
-                    ]}],
-                    "max_tokens": 6000,
-                    "temperature": 0.1,
-                }
-                try:
-                    raw = safe_chat_completion(
-                        u, k, payload,
-                        idle_timeout=180 if is_local else 90,
-                        total_timeout=600 if is_local else 240,
-                        max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
-                    ) or ""
-                except Exception as e:
-                    low_e = str(e).lower()
-                    if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "unsupported")):
-                        _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
-                    continue
-                raw = re.sub(r"<(?:think|thought)>.*?</(?:think|thought)>", "", raw, flags=re.DOTALL | re.IGNORECASE)
-                raw = re.sub(r"^\s*```(?:markdown|md)?\s*|\s*```\s*$", "", raw.strip())
-                if '"output"' in raw:
-                    raw = _salvage_json_output(raw)
-                raw, _struct_n = _vision_strip_structure_arrays(raw)
-                if _struct_n:
-                    print(f"  ↪ Vision: str. {p_num} — pominięto {_struct_n} wzorów strukturalnych narysowanych w LaTeX "
-                          f"(zostają jako obrazki).", flush=True)
-                raw, _loop_n = _vision_collapse_loops(raw)
-                if _loop_n:
-                    print(f"  ↪ Vision: str. {p_num} — model się zapętlił; usunięto {_loop_n} powtórzeń.", flush=True)
-                out_len = len(re.sub(r"\s+", " ", re.sub(r"\$[^$]*\$", "M", raw)).strip())
-                if ref_len >= 150 and out_len > max(2500, 3.0 * ref_len):
-                    print(f"  ↪ Vision: str. {p_num} — odpowiedź {m} za długa ({out_len} zn. przy {ref_len} zn. strony) "
-                          f"— odrzucam ją.", flush=True)
-                    continue
-                # strona prawie pusta w oryginale (np. sam rysunek) — krótka odpowiedź jest w porządku
-                if raw and (ref_len < 150 or out_len >= 0.45 * ref_len) and not re.search(
-                        r"(?i)\b(I can(?:not|'t)|I'm unable|as an AI|nie mogę)\b", raw[:200]):
-                    page_md = raw
-                    break
-            if not page_md:
-                return ""
-            page_md, _rep_n = _vision_trim_self_repeat(page_md)
-            if _rep_n:
-                print(f"  ↪ Vision: str. {p_num} — model przetłumaczył ją dwa razy; usunięto powtórkę ({_rep_n} akap.)")
-            pages_md.append(page_md)
-    finally:
-        try:
-            doc.close()
-        except Exception:
-            pass
-    return "\n\n".join(pages_md).strip()
 
 
 def extract_chunk_scene_break_ratios(
@@ -4645,84 +3966,14 @@ def extract_chunk_scene_break_ratios(
     end_page_1based: int,
     pdf_reader: PdfReader | None = None,
 ) -> list[float]:
-    if not PRESERVE_SCENE_BREAKS:
-        return []
-
-    try:
-        reader = pdf_reader if pdf_reader is not None else PdfReader(pdf_path)
-    except Exception:
-        return []
-
-    all_gaps = []
-    gap_positions = []
-    total_lines = 0
-
-    for p_num in range(start_page_1based, end_page_1based + 1):
-        p_idx = p_num - 1
-        if p_idx < 0 or p_idx >= len(reader.pages):
-            continue
-        page = reader.pages[p_idx]
-        page_height = float(page.mediabox.height)
-        line_ys: list[float] = []
-
-        def visitor(text, cm, tm, font_dict, font_size):
-            if text and len(text.strip()) >= 3:
-                y = float(tm[5])
-                if not line_ys or abs(line_ys[-1] - y) > 3.0:
-                    line_ys.append(y)
-
-        try:
-            page.extract_text(visitor_text=visitor)
-        except Exception:
-            continue
-
-        line_ys.sort(reverse=True)
-        for i in range(len(line_ys) - 1):
-            gap = line_ys[i] - line_ys[i + 1]
-            if 2.0 < gap < page_height * 0.35:
-                all_gaps.append(gap)
-                gap_positions.append((total_lines + i, gap))
-        total_lines += len(line_ys)
-
-    if not all_gaps or total_lines < 3:
-        return []
-
-    sorted_gaps = sorted(all_gaps)
-    median_gap = sorted_gaps[len(sorted_gaps) // 2]
-    threshold = max(18.0, median_gap * 2.2)
-
-    ratios = []
-    for idx_pos, gap in gap_positions:
-        if gap >= threshold:
-            ratios.append((idx_pos + 1) / total_lines)
-    return ratios
+    return _core_extract_chunk_scene_break_ratios(
+        pdf_path, start_page_1based, end_page_1based,
+        pdf_reader=pdf_reader, preserve_scene_breaks=PRESERVE_SCENE_BREAKS,
+    )
 
 
 def inject_scene_breaks(html_str: str, break_ratios: list[float]) -> str:
-    if not PRESERVE_SCENE_BREAKS or not break_ratios:
-        return html_str
-
-    soup = BeautifulSoup(html_str, "html.parser")
-    if soup.find("div", class_="index-note"):
-        return html_str
-
-    paragraphs = [p for p in soup.find_all("p") if len(p.get_text(strip=True)) > 0]
-    if len(paragraphs) < 3:
-        return html_str
-
-    inserted_indices = set()
-    for ratio in break_ratios:
-        target_idx = int(round(ratio * len(paragraphs))) - 1
-        target_idx = max(0, min(target_idx, len(paragraphs) - 2))
-        if target_idx in inserted_indices:
-            continue
-        inserted_indices.add(target_idx)
-
-        spacer = soup.new_tag("div", attrs={"class": "scene-break"})
-        spacer.string = "\u00a0"
-        paragraphs[target_idx].insert_after(spacer)
-
-    return str(soup)
+    return _core_inject_scene_breaks(html_str, break_ratios, preserve_scene_breaks=PRESERVE_SCENE_BREAKS)
 
 
 def has_repetition_loop(
@@ -5813,221 +5064,7 @@ def clean_and_convert_chunk(
     return clean_spurious_latex_quotes(strip_aquarius_artifacts_html(raw_html_text))
 
 
-def extract_pdf_images(pdf_path, target_dir, min_size=45) -> tuple[int, dict[int, list[str]]]:
-    import hashlib
-    from PIL import Image
-
-    os.makedirs(target_dir, exist_ok=True)
-    reader = PdfReader(pdf_path)
-    pdf_doc = pdfium.PdfDocument(pdf_path)
-    saved_count = 0
-    page_images_map: dict[int, list[str]] = {}
-    img_hash_occurrences: dict[str, list[tuple[int, str, int, int]]] = {}
-
-    meta = reader.metadata or {}
-    is_acx_pdf = (
-        bool(meta.get("/ACX_ID"))
-        or "aquarius codex" in str(meta.get("/Creator") or "").lower()
-        or "aquarius codex" in str(meta.get("/Producer") or "").lower()
-    )
-
-    for page_idx, page in enumerate(reader.pages):
-        page_num = page_idx + 1
-        img_counter = 0
-
-        try:
-            images = list(page.images)
-        except Exception:
-            images = []
-
-        for img_file in images:
-            try:
-                pil_img = img_file.image
-                if pil_img is None:
-                    continue
-                w, h = pil_img.size
-                if w < min_size and h < min_size:
-                    continue
-                if w / max(1, h) > 15 or h / max(1, w) > 15:
-                    continue
-
-                if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
-                    rgba = pil_img.convert("RGBA")
-                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                    bg.paste(rgba, mask=rgba.split()[3])
-                    rgb_img = bg
-                else:
-                    rgb_img = pil_img.convert("RGB")
-
-                sig_bytes = rgb_img.convert("L").resize((32, 32)).tobytes() + f"|{w}x{h}".encode("ascii")
-                img_sig = hashlib.md5(sig_bytes).hexdigest()
-
-                img_counter += 1
-                filename = f"strona_{page_num:03d}_img_{img_counter}.png"
-                out_path = os.path.join(target_dir, filename)
-                rgb_img.save(out_path, format="PNG")
-                saved_count += 1
-                page_images_map.setdefault(page_num, []).append(filename)
-                img_hash_occurrences.setdefault(img_sig, []).append((page_num, filename, w, h))
-            except Exception:
-                continue
-
-        if img_counter == 0:
-            txt_len = len((page.extract_text() or "").strip())
-            try:
-                contents = page.get_contents()
-                stream_len = len(contents.get_data()) if contents else 0
-            except Exception:
-                stream_len = 0
-
-            if txt_len < 150 and stream_len > 2500:
-                try:
-                    schemat_name = f"strona_{page_num:03d}_schemat.png"
-                    bitmap = pdf_doc[page_idx].render(scale=200 / 72)
-                    bitmap.to_pil().save(os.path.join(target_dir, schemat_name), format="PNG")
-                    saved_count += 1
-                    page_images_map.setdefault(page_num, []).append(schemat_name)
-                except Exception:
-                    pass
-
-    pdf_doc.close()
-
-    # Odfiltruj powtarzające się duże znaki wodne / logotypy (np. logo Aquarius na co 10. stronie)
-    min_repeat = 2 if is_acx_pdf else 3
-    removed_wm = 0
-    for occs in img_hash_occurrences.values():
-        distinct_pages = {p for p, _, _, _ in occs}
-        max_dim = max(occs[0][2], occs[0][3])
-        if len(distinct_pages) >= min_repeat and max_dim >= 220:
-            for p_num, fname, _, _ in occs:
-                if p_num in page_images_map and fname in page_images_map[p_num]:
-                    page_images_map[p_num].remove(fname)
-                    if not page_images_map[p_num]:
-                        del page_images_map[p_num]
-                f_full = os.path.join(target_dir, fname)
-                if os.path.exists(f_full):
-                    try:
-                        os.remove(f_full)
-                    except OSError:
-                        pass
-                saved_count = max(0, saved_count - 1)
-                removed_wm += 1
-
-    if removed_wm:
-        print(f"🛡️ Odfiltrowano powtarzający się znak wodny / logo ({removed_wm} szt.) — nie trafi jako grafika do treści.")
-
-    return saved_count, page_images_map
-
-
-def extract_vector_figures(pdf_path: str, target_dir: str, page_images_map: dict[int, list[str]],
-                           skip_pages: set[int] | None = None) -> int:
-    """v1.7.9zp: rysunki WEKTOROWE (Form XObject — książki z LaTeX-a, wykresy, schematy) nie są obrazami,
-    więc extract_pdf_images ich nie widział (Calculus: 74 rysunki → 0 w tłumaczeniu). Wycinamy obszar
-    rysunku z wyrenderowanej strony; numer z podpisu pod rysunkiem („FIG. 1.”) trafia do nazwy pliku."""
-    try:
-        import pypdfium2.raw as pdfium_raw
-    except Exception:
-        return 0
-    os.makedirs(target_dir, exist_ok=True)
-    skip = skip_pages or set()
-    added = 0
-    try:
-        doc = pdfium.PdfDocument(pdf_path)
-    except Exception:
-        return 0
-    try:
-        for pi in range(len(doc)):
-            p_num = pi + 1
-            if p_num == 1 or p_num in skip or page_images_map.get(p_num):
-                continue
-            try:
-                page = doc[pi]
-                pw, ph = page.get_size()
-                boxes = []
-                for obj in page.get_objects(max_depth=1):
-                    if obj.type != pdfium_raw.FPDF_PAGEOBJ_FORM:
-                        continue
-                    b = obj.get_bounds() if hasattr(obj, "get_bounds") else obj.get_pos()
-                    l, bo, r, t = (float(v) for v in b)
-                    w, h = r - l, t - bo
-                    if w < 40 or h < 30 or (w > 0.92 * pw and h > 0.85 * ph):
-                        continue
-                    boxes.append((l, bo, r, t))
-                if not boxes:
-                    continue
-                scale = 2.0
-                bmp = page.render(scale=scale).to_pil().convert("RGB")
-                try:
-                    tp = page.get_textpage()
-                except Exception:
-                    tp = None
-                # podpisy („FIG. 2.”, „Fig. 6a.—Graph of…”) na stronie: pozycje słowa „Fig”
-                cap_boxes = []
-                if tp is not None:
-                    try:
-                        for word in ("Fig", "FIG", "Rys", "Ryc"):
-                            srch = tp.search(word, match_case=True)
-                            while True:
-                                hit = srch.get_next()
-                                if not hit:
-                                    break
-                                ci = hit[0]
-                                cb = tp.get_charbox(ci)
-                                cap_boxes.append((float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3])))
-                    except Exception:
-                        cap_boxes = []
-                for k, (l, bo, r, t) in enumerate(sorted(boxes, key=lambda bb: (-bb[3], bb[0])), start=1):
-                    fig_no = ""
-                    cap_hit = [cb for cb in cap_boxes if l - 40 <= cb[0] <= r + 10 and bo - 45 <= cb[1] <= t]
-                    if cap_hit:
-                        cb = max(cap_hit, key=lambda c: c[1])  # najwyższy podpis pod/na dole rysunku
-                        try:
-                            cap = tp.get_text_bounded(left=max(0, cb[0] - 2), bottom=cb[1] - 2, right=min(pw, cb[0] + 90), top=cb[3] + 2)
-                            m = re.search(r"(?:F\s*IG|Fig|Rys|Ryc)\.?\s*(\d{1,3}[a-z]?)", cap or "")
-                            if m:
-                                fig_no = m.group(1)
-                        except Exception:
-                            pass
-                        # podpis w oryginalnym języku wycinamy — tłumaczenie ma własny („Rys. 2.”)
-                        _cut = cb[3] + 1.1 * max(4.0, cb[3] - cb[1]) + 2  # +1 linia: ułamki w podpisie („Graph of dy/dx”)
-                        if bo <= cb[3] <= t and _cut < t - 20:
-                            bo = _cut
-                    pad = 8
-                    side = 36  # granice obiektu Form bywają węższe niż rysunek (Calculus Rys. 1: brak lewej krawędzi)
-                    box = (max(0, int((l - side) * scale)), max(0, int((ph - t - pad) * scale)),
-                           min(bmp.width, int((r + side) * scale)), min(bmp.height, int((ph - bo + pad) * scale)))
-                    crop = bmp.crop(box)
-                    try:
-                        from PIL import ImageOps
-                        _bb = ImageOps.invert(crop.convert("L")).point(lambda v: 255 if v > 25 else 0).getbbox()
-                        if _bb:
-                            m_px = int(6 * scale)
-                            crop = crop.crop((max(0, _bb[0] - m_px), max(0, _bb[1] - m_px),
-                                              min(crop.width, _bb[2] + m_px), min(crop.height, _bb[3] + m_px)))
-                    except Exception:
-                        pass
-                    if crop.width < 40 or crop.height < 40:
-                        continue
-                    # pusta ramka / sama linia — pomijamy
-                    if crop.convert("L").getextrema()[0] > 235:
-                        continue
-                    fname = f"strona_{p_num:03d}_rys_{k}" + (f"_fig{fig_no}" if fig_no else "") + ".png"
-                    crop.save(os.path.join(target_dir, fname), format="PNG")
-                    page_images_map.setdefault(p_num, []).append(fname)
-                    added += 1
-                if tp is not None:
-                    try:
-                        tp.close()
-                    except Exception:
-                        pass
-            except Exception:
-                continue
-    finally:
-        try:
-            doc.close()
-        except Exception:
-            pass
-    return added
+# extract_pdf_images and extract_vector_figures imported from acx_core.extractors.media_extractor above.
 
 
 def _compute_image_sig(img_path: str) -> tuple[int, int, tuple[float, ...], float] | None:
@@ -6378,227 +5415,7 @@ def relocate_html_images(
     return str(soup)
 
 
-_NON_VISION_ENGINES: set[tuple[str, str]] = set()
-_TEXT_ONLY_MODEL_HINTS = (
-    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3", "deepseek-flash", "deepseek-v4-pro",
-    "command-a", "command-r", "gpt-oss", "qwen3-coder", "codestral",
-    # v1.8.1: modele bez obrazu (audyt Vision: GLM „messages.content.type…”, Groq Llama 3.3)
-    "glm-4.5-flash", "glm-4.5-air", "glm-4-flash", "glm-4-plus", "glm-z1", "llama-3.3", "llama-3.1",
-)
-_CAPTION_PREFIX_RE = re.compile(
-    r"^(?:si-?fu|sifu|mistrz|master|grandmaster|rys\.?|ryc\.?|fig\.?|figure|fot\.?|foto|"
-    r"zdj[ęe]cie|ilustracja|obraz|diagram|schemat|tabela|table|meridian|punkty|mapa|"
-    r"abb\.?|bild|photo|image|pic\.?|\d+\s*[\.\)]\s+)",
-    flags=re.IGNORECASE,
-)
-
-
-def _is_likely_vision_engine(eng: dict) -> bool:
-    if not eng or _is_google_translate_engine(eng):
-        return False
-    u = (eng.get("api_url") or "").strip().rstrip("/").lower()
-    m = (eng.get("model_id") or "").strip().lower()
-    k = (eng.get("api_key") or "").strip()
-    if not u or not m or not _has_valid_api_key(u, k, m):
-        return False
-    if (u, m) in _NON_VISION_ENGINES:
-        return False
-    if any(h in m for h in _TEXT_ONLY_MODEL_HINTS):
-        return False
-    return True
-
-
-def build_vision_engine_chain(
-    ai_mode: str,
-    local_engine: dict | None,
-    expert_chain: list[dict],
-    cloud_slots: list[dict],
-    proofread_chain: list[dict],
-) -> list[dict]:
-    """
-    Dobiera łańcuch Vision AI zależnie od trybu:
-      • Local:  tylko lokalny model Vision (np. Gemma 4 w LM Studio)
-      • Hybrid: najpierw lokalny Vision (Gemma 4 — 0 kosztów), zapasowo chmura Vision (Gemini/Mistral/OpenRouter...)
-      • Cloud:  chmurowe silniki Vision z kaskady (pomija Google Translate i modele czysto tekstowe jak DeepSeek)
-    """
-    raw: list[dict] = []
-    if ai_mode == "local":
-        if local_engine:
-            raw.append(local_engine)
-        for e in proofread_chain or []:
-            if (e.get("api_url") or "").lower().startswith("http://"):
-                raw.append(e)
-    elif ai_mode == "hybrid":
-        if local_engine:
-            raw.append(local_engine)
-        for chain in (proofread_chain, expert_chain, cloud_slots):
-            for e in chain or []:
-                if (e.get("api_url") or "").lower().startswith("http://"):
-                    raw.append(e)
-        for chain in (expert_chain, cloud_slots, proofread_chain):
-            for e in chain or []:
-                if not (e.get("api_url") or "").lower().startswith("http://"):
-                    raw.append(e)
-    else:
-        for chain in (cloud_slots, expert_chain, proofread_chain):
-            for e in chain or []:
-                if not (e.get("api_url") or "").lower().startswith("http://"):
-                    raw.append(e)
-
-    return [e for e in _dedupe_engines(raw) if _is_likely_vision_engine(e)]
-
-
-def _figure_has_original_caption(fig_tag) -> bool:
-    """Wykrywa, czy ilustracja ma już oryginalny podpis autora (wewnątrz <figcaption> lub w sąsiednim krótkim <p>)."""
-    from bs4 import Tag
-
-    existing_fc = fig_tag.find("figcaption")
-    if existing_fc and existing_fc.get_text(" ", strip=True):
-        return True
-
-    def _next_meaningful(node, backward: bool = False):
-        cur = node.previous_sibling if backward else node.next_sibling
-        steps = 0
-        while cur is not None and steps < 5:
-            steps += 1
-            if isinstance(cur, Tag):
-                if cur.name in ("figure", "img", "h1", "h2", "h3", "h4"):
-                    return None
-                txt = cur.get_text(" ", strip=True)
-                if txt:
-                    return cur
-            cur = cur.previous_sibling if backward else cur.next_sibling
-        return None
-
-    for neigh in (_next_meaningful(fig_tag, backward=False), _next_meaningful(fig_tag, backward=True)):
-        if neigh is None or neigh.name != "p":
-            continue
-        txt = re.sub(r"\s+", " ", neigh.get_text(" ", strip=True)).strip()
-        if not txt or len(txt) < 6 or len(txt) > 145:
-            continue
-        if _CAPTION_PREFIX_RE.match(txt):
-            return True
-        words = txt.split()
-        # Krótki pojedynczy wiersz opisu tuż przy zdjęciu (bez dialogu i bez rozbudowanego akapitu narracji)
-        if len(txt) <= 88 and 2 <= len(words) <= 13 and not txt.startswith(("—", "–", "-", "„", '"')) and not txt.endswith("?"):
-            if txt.count(".") <= 1:
-                return True
-    return False
-
-
-def _extract_surrounding_context(fig_tag, max_chars: int = 260) -> str:
-    from bs4 import Tag
-
-    parts: list[str] = []
-    for backward in (True, False):
-        cur = fig_tag.previous_sibling if backward else fig_tag.next_sibling
-        steps = 0
-        while cur is not None and steps < 6:
-            steps += 1
-            if isinstance(cur, Tag):
-                txt = re.sub(r"\s+", " ", cur.get_text(" ", strip=True)).strip()
-                if len(txt) >= 25:
-                    parts.append(txt[: max_chars // 2])
-                    break
-            cur = cur.previous_sibling if backward else cur.next_sibling
-    return " | ".join(parts)[:max_chars]
-
-
-def _encode_image_for_vision(img_path: str, max_side: int = 768) -> tuple[str, int, int] | None:
-    """Skaluje obrazek do max 768 px JPEG (mały payload dla Vision AI) i zwraca (data_uri, orig_w, orig_h)."""
-    if not img_path or not os.path.isfile(img_path):
-        return None
-    try:
-        import io
-        from PIL import Image
-
-        with Image.open(img_path) as im:
-            ow, oh = im.size
-            if ow < 120 or oh < 120:
-                return ("", ow, oh)
-            rgb = im.convert("RGB")
-            rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-            buf = io.BytesIO()
-            rgb.save(buf, format="JPEG", quality=78)
-            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-            return (f"data:image/jpeg;base64,{b64}", ow, oh)
-    except Exception:
-        return None
-
-
-def _call_vision_caption_one(
-    data_uri: str,
-    book_title: str,
-    context_text: str,
-    target_lang_name: str,
-    vision_chain: list[dict],
-) -> tuple[str | None, str]:
-    """
-    Odpytuje kaskadę Vision AI o krótki podpis (lub NONE, jeśli na obrazku jest już tekst/schemat/dekoracja).
-    Zwraca (caption_or_empty_if_NONE_or_None_if_failed, used_model_name).
-    """
-    prompt = (
-        f"You are adding an optional short caption in {target_lang_name} for a book illustration.\n"
-        f"Book title: {book_title}\n"
-        + (f"Nearby book text (for context): {context_text}\n" if context_text else "")
-        + "STRICT RULES:\n"
-        "1. First inspect the image: if it ALREADY contains readable labels/captions/titles explaining it, "
-        "or is a text-heavy diagram/chart/table, decorative ornament, page border, or logo — reply EXACTLY: NONE\n"
-        "2. Otherwise, write ONE concise, natural caption (4 to 10 words max) in "
-        f"{target_lang_name}, with NO quotes, NO leading 'Figure 1:'/'Rys. 1:' numbering, and NO trailing explanation.\n"
-        "3. Do NOT guess specialized martial-arts stances, anatomical names, or proper names unless clearly supported by the nearby context — describe visually and neutrally."
-    )
-
-    for eng in vision_chain:
-        if not _is_likely_vision_engine(eng):
-            continue
-        u = eng["api_url"]
-        k = eng["api_key"]
-        m = eng["model_id"]
-        is_local = u.lower().startswith("http://")
-        payload = {
-            "model": m,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
-                    ],
-                }
-            ],
-            "max_tokens": 60,
-            "temperature": 0.15,
-        }
-        try:
-            raw = safe_chat_completion(
-                u, k, payload,
-                idle_timeout=90 if is_local else 45,
-                total_timeout=180 if is_local else 90,
-                max_retries=1,
-                use_stream=False,
-                apply_controls=True,
-                apply_temperature=False,
-            ).strip()
-            raw = re.sub(r"<(?:think|thought)>.*?</(?:think|thought)>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
-            first_ln = raw.splitlines()[0].strip().strip('"\'«»„”*# ') if raw else ""
-            if not first_ln or first_ln.upper() == "NONE" or first_ln.upper().startswith("NONE "):
-                return "", m
-            if 3 <= len(first_ln) <= 130:
-                return first_ln, m
-            return "", m
-        except Exception as e:
-            low_e = str(e).lower()
-            if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "400", "422", "unsupported")):
-                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
-                print(f"  ℹ️ [Vision] Model '{m}' nie obsługuje obrazów — pomijam go w opisywaniu zdjęć.", flush=True)
-            elif is_local and ("refused" in low_e or "10061" in low_e or "failed to establish" in low_e):
-                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
-                print(f"  ℹ️ [Vision] Lokalny serwer ({m}) niedostępny — sprawdzam zapas Vision.", flush=True)
-            else:
-                print(f"  [!] [Vision] Błąd ({m}): {str(e)[:120]}", flush=True)
-            continue
-    return None, ""
+# Vision engine selection, caption helpers and _encode_image_for_vision imported from acx_core.extractors.media_extractor above.
 
 
 def generate_ai_image_captions_for_sections(
@@ -6703,12 +5520,7 @@ def generate_ai_image_captions_for_sections(
 # ============================================================
 # OBSŁUGA ZAKŁADEK (TOC), CZYSZCZENIE I SYNCHRONIZACJA NAGŁÓWKÓW
 # ============================================================
-def _clean_toc_title(title: str) -> str:
-    t = re.sub(r"[\.\s·•…_]{3,}\d{0,4}\s*$", "", str(title).strip())
-    t = re.sub(r"^\s*[-–—•·]\s+", "", t)
-    t = re.sub(r"\s{2,}", " ", t).strip()
-    t = re.sub(r"^(\d+(?:\.\d+)*)([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 \2", t)
-    return t or str(title).strip()
+# _clean_toc_title imported from acx_core.shared.html_utils above.
 
 
 # v1.8.1: znaki łączone (samogłoski dewanagari/tajskie, harakat) są częścią słowa — „\w” ich nie obejmuje
@@ -12042,391 +10854,8 @@ def translate_book_title(
     return ""
 
 
-def _zip_lookup(name_map: dict[str, str], target_path: str) -> str | None:
-    norm = posixpath.normpath(unquote(target_path or "")).lstrip("./")
-    return name_map.get(norm.lower())
-
-
-def _find_epub_opf_path(zf: zipfile.ZipFile, name_map: dict[str, str]) -> str:
-    cont = _zip_lookup(name_map, "META-INF/container.xml")
-    if cont:
-        try:
-            soup = BeautifulSoup(zf.read(cont).decode("utf-8", "replace"), "html.parser")
-            rf = soup.find("rootfile")
-            if rf and rf.get("full-path"):
-                found = _zip_lookup(name_map, rf["full-path"])
-                if found:
-                    return found
-        except Exception:
-            pass
-    for n in zf.namelist():
-        if n.lower().endswith(".opf"):
-            return n
-    return ""
-
-
-def extract_epub_sample_text(epub_path: str) -> tuple[str, str]:
-    try:
-        with zipfile.ZipFile(epub_path, "r") as zf:
-            name_map = {n.lower(): n for n in zf.namelist()}
-            opf_path = _find_epub_opf_path(zf, name_map)
-            if not opf_path:
-                return "", ""
-            opf_dir = posixpath.dirname(opf_path)
-            opf_soup = BeautifulSoup(zf.read(opf_path).decode("utf-8", "replace"), "html.parser")
-            manifest = {
-                it.get("id"): it.get("href", "")
-                for it in opf_soup.find_all("item")
-                if it.get("id")
-            }
-            spine_files = []
-            for ir in opf_soup.find_all("itemref"):
-                href = manifest.get(ir.get("idref"), "")
-                if href:
-                    zpath = _zip_lookup(name_map, posixpath.join(opf_dir, href))
-                    if zpath:
-                        spine_files.append(zpath)
-
-            def _read_txt(paths):
-                out = []
-                for p in paths:
-                    soup = BeautifulSoup(zf.read(p).decode("utf-8", "replace"), "html.parser")
-                    txt = soup.get_text("\n", strip=True)
-                    if txt:
-                        out.append(txt)
-                return "\n\n".join(out)
-
-            front = _read_txt(spine_files[:6])
-            back = _read_txt(spine_files[-4:]) if len(spine_files) > 6 else ""
-            return front, back
-    except Exception as e:
-        print(f"[!] Błąd odczytu EPUB do glosariusza: {e}")
-        return "", ""
-
-
-def _extract_epub_toc(zf: zipfile.ZipFile, name_map: dict[str, str], opf_soup: BeautifulSoup, opf_dir: str) -> list[tuple[int, str, str]]:
-    entries: list[tuple[int, str, str]] = []
-
-    nav_item = None
-    for it in opf_soup.find_all("item"):
-        props = (it.get("properties") or "").split()
-        if "nav" in props:
-            nav_item = it
-            break
-
-    if nav_item and nav_item.get("href"):
-        nav_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, nav_item["href"]))
-        if nav_zpath:
-            nav_dir = posixpath.dirname(nav_zpath)
-            nav_soup = BeautifulSoup(zf.read(nav_zpath).decode("utf-8", "replace"), "html.parser")
-            toc_nav = None
-            for n in nav_soup.find_all("nav"):
-                if "toc" in str(n.get("epub:type", "")).lower() or "toc" in str(n.get("id", "")).lower():
-                    toc_nav = n
-                    break
-            if toc_nav is None:
-                toc_nav = nav_soup.find("nav")
-
-            def _walk_ol(ol_tag, level: int):
-                for li in ol_tag.find_all("li", recursive=False):
-                    a_tag = li.find("a", recursive=False) or li.find("a")
-                    if a_tag and a_tag.get("href"):
-                        title = _clean_toc_title(a_tag.get_text(" ", strip=True))
-                        href_clean = a_tag["href"].split("#", 1)[0]
-                        target = _zip_lookup(name_map, posixpath.join(nav_dir, href_clean))
-                        if title and target:
-                            entries.append((min(level, 4), title, target.lower()))
-                    sub_ol = li.find("ol", recursive=False)
-                    if sub_ol:
-                        _walk_ol(sub_ol, level + 1)
-
-            if toc_nav:
-                top_ol = toc_nav.find("ol")
-                if top_ol:
-                    _walk_ol(top_ol, 1)
-
-    if entries:
-        return entries
-
-    ncx_item = opf_soup.find("item", attrs={"media-type": "application/x-dtbncx+xml"})
-    if ncx_item and ncx_item.get("href"):
-        ncx_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, ncx_item["href"]))
-        if ncx_zpath:
-            ncx_dir = posixpath.dirname(ncx_zpath)
-            ncx_soup = BeautifulSoup(zf.read(ncx_zpath).decode("utf-8", "replace"), "html.parser")
-            nav_map = ncx_soup.find("navmap")
-
-            def _walk_np(parent, level: int):
-                for np_tag in parent.find_all("navpoint", recursive=False):
-                    lbl = np_tag.find("text")
-                    cnt = np_tag.find("content")
-                    if lbl and cnt and cnt.get("src"):
-                        title = _clean_toc_title(lbl.get_text(" ", strip=True))
-                        href_clean = cnt["src"].split("#", 1)[0]
-                        target = _zip_lookup(name_map, posixpath.join(ncx_dir, href_clean))
-                        if title and target:
-                            entries.append((min(level, 4), title, target.lower()))
-                    _walk_np(np_tag, level + 1)
-
-            if nav_map:
-                _walk_np(nav_map, 1)
-
-    return entries
-
-
-_FN_SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
-_FN_HREF_RE = re.compile(r"#(?:link)?(?:note|fn|footnote|endnote|ftn)|noteref|footnote", flags=re.IGNORECASE)
-
-
-def _epub_normalize_footnotes(body) -> int:
-    """v1.7.9zs: przypisy EPUB (Gutenberg, Calibre, epub:type) — tekst linku powrotnego („return”, „↩”) znikał
-    jako śmieć „5 ( return ) [ … ]”, a odnośnik w zdaniu stawał się gołą liczbą. Odnośnik → indeks górny „⁵”,
-    przypis → akapit „⁵ treść” (składanie oznacza go jako przypis)."""
-    n = 0
-    for a in list(body.find_all("a")):
-        href = a.get("href") or ""
-        sig = f"{href} {' '.join(a.get('class') or [])} {a.get('epub:type') or ''} {a.get('role') or ''}"
-        txt = a.get_text("", strip=True)
-        if txt.lower().strip("()[] ") in ("return", "back", "powrót", "wróć", "↩", "↑", "^", "retour", "zurück", "volver", "voltar"):
-            a.decompose()
-            n += 1
-            continue
-        if _FN_HREF_RE.search(sig) and re.fullmatch(r"[\[(]?\d{1,3}[\])]?", txt or ""):
-            a.replace_with(re.sub(r"\D", "", txt).translate(_FN_SUP))
-            n += 1
-    for p in body.find_all("p"):
-        t = p.get_text(" ", strip=True)
-        m = re.match(r"^\s*(\d{1,3})\s*\(\s*\)\s*\[\s*(.*?)\s*\]?\s*$", t, flags=re.DOTALL)
-        if m and len(t) > 8:
-            p.clear()
-            p.append(m.group(1).translate(_FN_SUP) + " " + m.group(2).rstrip("] ").strip())
-    return n
-
-
-def parse_epub_book(
-    epub_path: str,
-    images_dir: str,
-    cover_png: str,
-    chunk_size: int = 5,
-    translate_from_p1: bool = False,
-) -> dict:
-    os.makedirs(images_dir, exist_ok=True)
-    result = {
-        "title": "",
-        "chunks": [],
-        "raw_toc": [],
-        "img_count": 0,
-        "has_cover": False,
-    }
-
-    with zipfile.ZipFile(epub_path, "r") as zf:
-        name_map = {n.lower(): n for n in zf.namelist()}
-        opf_path = _find_epub_opf_path(zf, name_map)
-        if not opf_path:
-            raise ValueError("Nieprawidłowy plik EPUB: brak pliku content.opf.")
-
-        opf_dir = posixpath.dirname(opf_path)
-        opf_soup = BeautifulSoup(zf.read(opf_path).decode("utf-8", "replace"), "html.parser")
-
-        title_tag = opf_soup.find("dc:title") or opf_soup.find("title")
-        if title_tag:
-            result["title"] = title_tag.get_text(" ", strip=True)
-
-        manifest = {}
-        nav_ids = set()
-        cover_item_id = ""
-        for it in opf_soup.find_all("item"):
-            iid = it.get("id", "")
-            if not iid:
-                continue
-            props = (it.get("properties") or "").split()
-            manifest[iid] = {
-                "href": it.get("href", ""),
-                "media_type": (it.get("media-type") or "").lower(),
-                "properties": props,
-            }
-            if "nav" in props:
-                nav_ids.add(iid)
-            if "cover-image" in props:
-                cover_item_id = iid
-
-        if not cover_item_id:
-            meta_cov = opf_soup.find("meta", attrs={"name": "cover"})
-            if meta_cov and meta_cov.get("content") in manifest:
-                cover_item_id = meta_cov["content"]
-        if not cover_item_id:
-            for iid, info in manifest.items():
-                if info["media_type"].startswith("image/") and "cover" in (iid + info["href"]).lower():
-                    cover_item_id = iid
-                    break
-
-        if cover_item_id and cover_item_id in manifest:
-            cov_zpath = _zip_lookup(name_map, posixpath.join(opf_dir, manifest[cover_item_id]["href"]))
-            if cov_zpath:
-                try:
-                    import io
-                    from PIL import Image
-                    pil_cov = Image.open(io.BytesIO(zf.read(cov_zpath)))
-                    pil_cov.convert("RGB").save(cover_png, format="PNG")
-                    result["has_cover"] = True
-                except Exception as e:
-                    print(f"[!] Ostrzeżenie okładki EPUB: {e}")
-
-        raw_toc_files = _extract_epub_toc(zf, name_map, opf_soup, opf_dir)
-
-        extracted_imgs: dict[str, str] = {}
-        img_counter = 0
-
-        def _extract_img_file(chap_dir: str, src: str) -> str:
-            nonlocal img_counter
-            if not src or src.startswith(("http://", "https://", "data:")):
-                return ""
-            img_zpath = _zip_lookup(name_map, posixpath.join(chap_dir, src.split("#", 1)[0]))
-            if not img_zpath:
-                return ""
-            key = img_zpath.lower()
-            if key in extracted_imgs:
-                return extracted_imgs[key]
-            ext = os.path.splitext(img_zpath)[1].lower()
-            if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
-                ext = ".png"
-            img_counter += 1
-            out_name = f"epub_img_{img_counter:03d}{ext}"
-            out_path = os.path.join(images_dir, out_name)
-            try:
-                with open(out_path, "wb") as f_out:
-                    f_out.write(zf.read(img_zpath))
-                extracted_imgs[key] = out_name
-                return out_name
-            except Exception:
-                return ""
-
-        def _collect_blocks(tag, chap_dir: str, blocks: list[str]):
-            from bs4 import Tag, NavigableString
-            for child in tag.children:
-                if isinstance(child, NavigableString):
-                    txt = re.sub(r"\s+", " ", str(child)).strip()
-                    if len(txt) >= 2:
-                        blocks.append(txt)
-                    continue
-                if not isinstance(child, Tag):
-                    continue
-                name = (child.name or "").lower()
-                if name in ("script", "style", "head", "nav"):
-                    continue
-                if name in ("h1", "h2", "h3", "h4", "h5", "h6"):
-                    lvl = min(int(name[1]), 4)
-                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
-                    if txt:
-                        blocks.append(f"{'#' * lvl} {txt}")
-                elif name == "hr":
-                    blocks.append("---")
-                elif name == "img":
-                    fname = _extract_img_file(chap_dir, child.get("src", ""))
-                    if fname:
-                        blocks.append(f"[[IMG:{fname}]]")
-                elif name == "svg":
-                    for im in child.find_all(["image", "img"]):
-                        src = im.get("xlink:href") or im.get("href") or im.get("src") or ""
-                        fname = _extract_img_file(chap_dir, src)
-                        if fname:
-                            blocks.append(f"[[IMG:{fname}]]")
-                elif name == "p":
-                    for im in child.find_all("img"):
-                        fname = _extract_img_file(chap_dir, im.get("src", ""))
-                        if fname:
-                            blocks.append(f"[[IMG:{fname}]]")
-                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
-                    if txt:
-                        blocks.append(txt)
-                elif name == "blockquote":
-                    txt = re.sub(r"\s+", " ", child.get_text(" ", strip=True)).strip()
-                    if txt:
-                        blocks.append("> " + txt)
-                elif name in ("ul", "ol"):
-                    items = []
-                    for i_li, li in enumerate(child.find_all("li", recursive=False), start=1):
-                        t_li = re.sub(r"\s+", " ", li.get_text(" ", strip=True)).strip()
-                        if t_li:
-                            prefix = f"{i_li}. " if name == "ol" else "- "
-                            items.append(prefix + t_li)
-                    if items:
-                        blocks.append("\n".join(items))
-                elif name == "table":
-                    rows = []
-                    for tr in child.find_all("tr"):
-                        cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)).replace("|", "/") for td in tr.find_all(["th", "td"])]
-                        if cells:
-                            rows.append("| " + " | ".join(cells) + " |")
-                    if rows:
-                        if len(rows) > 1:
-                            col_cnt = rows[0].count("|") - 1
-                            rows.insert(1, "| " + " | ".join(["---"] * max(1, col_cnt)) + " |")
-                        blocks.append("\n".join(rows))
-                else:
-                    _collect_blocks(child, chap_dir, blocks)
-
-        spine_entries = []
-        for idx_s, ir in enumerate(opf_soup.find_all("itemref")):
-            iid = ir.get("idref", "")
-            if not iid or iid in nav_ids or iid not in manifest:
-                continue
-            zpath = _zip_lookup(name_map, posixpath.join(opf_dir, manifest[iid]["href"]))
-            if not zpath:
-                continue
-            chap_dir = posixpath.dirname(zpath)
-            chap_soup = BeautifulSoup(zf.read(zpath).decode("utf-8", "replace"), "html.parser")
-            body = chap_soup.body or chap_soup
-            try:
-                _epub_normalize_footnotes(body)  # v1.7.9zs: „5 (return) [ … ]” → „⁵ …”, odnośnik w zdaniu → „⁵”
-            except Exception:
-                pass
-            blocks: list[str] = []
-            _collect_blocks(body, chap_dir, blocks)
-            if not blocks:
-                continue
-
-            text_only = " ".join(b for b in blocks if not b.startswith("[[IMG:"))
-            if idx_s == 0 and result["has_cover"] and not translate_from_p1 and len(text_only.strip()) < 60:
-                continue
-
-            spine_entries.append((zpath.lower(), blocks))
-
-        target_chars = max(1500, chunk_size * 1500)
-        chunks: list[str] = []
-        file_to_chunk: dict[str, int] = {}
-        cur_blocks: list[str] = []
-        cur_len = 0
-
-        for chap_key, blocks in spine_entries:
-            if cur_blocks and cur_len >= int(target_chars * 0.65):
-                chunks.append("\n\n".join(cur_blocks))
-                cur_blocks = []
-                cur_len = 0
-
-            file_to_chunk[chap_key] = len(chunks) + 1
-
-            for blk in blocks:
-                if cur_blocks and (cur_len + len(blk) > target_chars):
-                    chunks.append("\n\n".join(cur_blocks))
-                    cur_blocks = []
-                    cur_len = 0
-                cur_blocks.append(blk)
-                cur_len += len(blk) + 2
-
-        if cur_blocks:
-            chunks.append("\n\n".join(cur_blocks))
-
-        raw_toc_mapped = []
-        for lvl, title, chap_key in raw_toc_files:
-            if chap_key in file_to_chunk:
-                raw_toc_mapped.append([lvl, title, file_to_chunk[chap_key]])
-
-        result["chunks"] = chunks
-        result["raw_toc"] = raw_toc_mapped
-        result["img_count"] = len(extracted_imgs)
-
-    return result
+# Native EPUB parser (_zip_lookup, _find_epub_opf_path, extract_epub_sample_text,
+# _extract_epub_toc, _epub_normalize_footnotes, parse_epub_book) imported from acx_core.extractors.epub_reader above.
 
 
 def translate_epub_chunk_llm(
@@ -14709,22 +13138,7 @@ def _parse_engine_chain_env(env_var: str) -> list[dict] | None:
         return None
     return _dedupe_engines(out)
 
-def _dedupe_engines(engines: list[dict]) -> list[dict]:
-    """Usuwa duplikaty silników (ten sam api_url + model_id), zachowując kolejność priorytetu."""
-    seen: set[tuple[str, str]] = set()
-    unique: list[dict] = []
-    for eng in engines:
-        if not eng:
-            continue
-        key = (
-            (eng.get("api_url") or "").strip().rstrip("/").lower(),
-            (eng.get("model_id") or "").strip().lower(),
-        )
-        if not key[0] or not key[1] or key in seen:
-            continue
-        seen.add(key)
-        unique.append(eng)
-    return unique
+# _dedupe_engines imported from acx_core.llm.router above.
 
 # ============================================================
 # GŁÓWNY SKRYPT

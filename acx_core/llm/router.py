@@ -417,3 +417,21 @@ def wait_for_rate_limit(attempt: int, retry_after=None, context: str = "API", de
     )
     for _ in range(delay):
         time.sleep(1)
+
+
+def _dedupe_engines(engines: list[dict]) -> list[dict]:
+    """Removes duplicate engines (same api_url + model_id), preserving priority order."""
+    seen: set[tuple[str, str]] = set()
+    unique: list[dict] = []
+    for eng in engines:
+        if not eng:
+            continue
+        key = (
+            (eng.get("api_url") or "").strip().rstrip("/").lower(),
+            (eng.get("model_id") or "").strip().lower(),
+        )
+        if not key[0] or not key[1] or key in seen:
+            continue
+        seen.add(key)
+        unique.append(eng)
+    return unique

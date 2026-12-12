@@ -60,3 +60,12 @@ def normalize_text(text: str) -> str:
 def strip_leading_num(norm_text: str) -> str:
     """Removes leading Arabic or Roman chapter numbers from normalized text."""
     return re.sub(r"^(?:\d+(?:\s+\d+)*|[ivxlcdm]{1,5})\s+", "", (norm_text or "").strip()).strip()
+
+
+def _clean_toc_title(title: str) -> str:
+    """Strips dot-leaders, trailing page digits and leading bullets from TOC entries."""
+    t = re.sub(r"[\.\s·•…_]{3,}\d{0,4}\s*$", "", str(title).strip())
+    t = re.sub(r"^\s*[-–—•·]\s+", "", t)
+    t = re.sub(r"\s{2,}", " ", t).strip()
+    t = re.sub(r"^(\d+(?:\.\d+)*)([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 \2", t)
+    return t or str(title).strip()
