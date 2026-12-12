@@ -661,17 +661,126 @@
   }
   function presetTooltipData(el) {
     const t = STATE.i18n || {};
+    const isPL = String(STATE.lang || 'pl').toLowerCase().startsWith('pl');
     const pk = (el && el.value) || '';
     if (pk === 'deepseek') {
       const info = deepseekPeakInfo();
-      const now = info.peak ? (t.tip_preset_now_peak || '🔴 peak (more expensive)') : (t.tip_preset_now_offpeak || '🟢 off-peak (cheaper)');
-      const body = (t.tip_preset_deepseek_body || 'Peak (Mon–Fri, your time): {PEAK} — double price.\nOff-peak: half price.\nNow: {NOW}')
-        .replace('{PEAK}', info.ranges).replace('{NOW}', now);
-      return { title: t.tip_preset_deepseek_title || '💰 DeepSeek — peak hours and prices', body };
+      const now = info.peak
+        ? (t.tip_preset_now_peak || (isPL ? '🔴 SZCZYT (2× drożej)' : '🔴 PEAK (2× price)'))
+        : (t.tip_preset_now_offpeak || (isPL ? '🟢 POZA SZCZYTEM (½ ceny — najtaniej!)' : '🟢 OFF-PEAK (½ price — cheapest!)'));
+      if (isPL) {
+        return {
+          title: '💰 DeepSeek — cennik, godziny szczytu i role modeli',
+          body:
+            `Godziny szczytu (Pn–Pt, Twój czas): ${info.ranges} (2× drożej)\n` +
+            `Teraz: ${now}\n\n` +
+            `⚡ deepseek-flash (1M, Vision ✅ eksp., domyślnie thinking — wyłączany w trybie ⚡):\n` +
+            `  • Najlepszy do: szybkie tłumaczenia, drafty, audyt Vision\n` +
+            `  • Wej. (cache miss): $0.15 poza szczytem / $0.30 szczyt\n` +
+            `  • Wej. (cache hit):  $0.003 poza szczytem / $0.006 szczyt\n` +
+            `  • Wyjście:           $0.60 poza szczytem / $1.20 szczyt\n` +
+            `  • Książka ~200 str.: ${info.peak ? 'TERAZ ~$0.18 | poza szczytem ~$0.09' : 'TERAZ ~$0.09 | w szczycie ~$0.18'}\n\n` +
+            `🎓 deepseek-v4-pro (1M, Vision ❌):\n` +
+            `  • Najlepszy do: korekta literacka, złożone instrukcje, glosariusz\n` +
+            `  • Wej. (miss/hit):   $0.66/$0.022 poza szczytem · $1.32/$0.044 szczyt\n` +
+            `  • Wyjście:           $1.98 poza szczytem / $3.96 szczyt\n` +
+            `  • Korekta ~200 str.: ${info.peak ? 'TERAZ ~$0.58 | poza szczytem ~$0.29' : 'TERAZ ~$0.29 | w szczycie ~$0.58'}`
+        };
+      }
+      return {
+        title: t.tip_preset_deepseek_title || '💰 DeepSeek — peak hours, prices & roles',
+        body:
+          `Peak (Mon–Fri, your time): ${info.ranges} (2× price)\n` +
+          `Now: ${now}\n\n` +
+          `⚡ deepseek-flash (1M, Vision ✅ exp., fast drafts & audit):\n` +
+          `  • Off-peak / Peak per 1M: in $0.15/$0.30 (cache $0.003/$0.006), out $0.60/$1.20\n` +
+          `  • ~200p book: ${info.peak ? 'NOW ~$0.18 | off-peak ~$0.09' : 'NOW ~$0.09 | peak ~$0.18'}\n\n` +
+          `🎓 deepseek-v4-pro (1M, Vision ❌, literary proofreading & glossary):\n` +
+          `  • Off-peak / Peak per 1M: in $0.66/$1.32 (cache $0.022/$0.044), out $1.98/$3.96\n` +
+          `  • ~200p proofread: ${info.peak ? 'NOW ~$0.58 | off-peak ~$0.29' : 'NOW ~$0.29 | peak ~$0.58'}`
+      };
     }
     if (pk === 'gemini') {
-      return { title: t.tip_preset_gemini_title || '💰 Google Gemini — prices',
-               body: t.tip_preset_gemini_body || 'gemini-3.6-flash: $0.75 / $3.75 per 1M tokens until 31.12.2026, then $1.50 / $7.50.' };
+      return {
+        title: t.tip_preset_gemini_title || (isPL ? '💰 Google Gemini — darmowa pula i cennik (24/7)' : '💰 Google Gemini — Free Tier & prices (24/7)'),
+        body: isPL
+          ? 'Godziny pracy: 24/7 (stałe stawki, brak godzin szczytu).\n' +
+            '🆓 Darmowe limity (Free Tier): $0.00 do wyczerpania dziennej puli AI Studio (Vision ✅ — świetny do Audytu Vision i wzorów).\n' +
+            '💳 Płatne API (poza pulą Free): gemini-3.6-flash $0.75 / $3.75 za 1M tokenów (do 31.12.2026, potem $1.50 / $7.50).'
+          : (t.tip_preset_gemini_body || '24/7 flat pricing (no peak hours).\n🆓 Free Tier: $0.00 within daily AI Studio quota (Vision ✅).\n💳 Paid: gemini-3.6-flash $0.75 / $3.75 per 1M tokens until 31.12.2026, then $1.50 / $7.50.')
+      };
+    }
+    if (pk === 'google_translate') {
+      return {
+        title: isPL ? '🆓 Google Translate — 100% darmowe szkice (24/7)' : '🆓 Google Translate — 100% free drafts (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 korzystasz z darmowych limitów ($0.00, bez klucza API).\nGodziny pracy: 24/7, bez godzin szczytu.\nNajlepsze w Hybrydzie jako szkic (#3) + korekta AI przez DeepSeek / lokalny model. Rezerwa Google Cloud Translation: 500 tys. zn./mies. gratis.'
+          : 'Now: 🆓 free limits ($0.00, no API key required), 24/7.\nBest in Hybrid mode as Draft (#3) + AI Proofreading. Optional Google Cloud Translation fallback gives 500k chars/month free.'
+      };
+    }
+    if (pk === 'openrouter') {
+      return {
+        title: isPL ? '🆓 OpenRouter — darmowe modele :free (24/7)' : '🆓 OpenRouter — free :free models (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 modele z dopiskiem „:free” korzystają z darmowych limitów ($0.00).\nGodziny pracy: 24/7 (limity RPM/dzienne, brak godzin szczytu).\nUwaga: modele bez „:free” są rozliczane z salda OpenRouter.'
+          : 'Now: 🆓 models tagged “:free” use free daily limits ($0.00), 24/7 (no peak hours).\nModels without “:free” bill your OpenRouter balance.'
+      };
+    }
+    if (pk === 'groq') {
+      return {
+        title: isPL ? '🆓 Groq — darmowy plan Ultra-Fast (24/7)' : '🆓 Groq — Free Tier Ultra-Fast (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 korzystasz z darmowych limitów Free Tier ($0.00).\nGodziny pracy: 24/7, brak godzin szczytu, bardzo duża szybkość.\nUwaga: limity tokenów/min (TPM) i dzienne — świetny jako szybki zapas.'
+          : 'Now: 🆓 Free Tier ($0.00), 24/7 flat (no peak hours), ultra-fast inference with TPM/daily limits.'
+      };
+    }
+    if (pk === 'cerebras') {
+      return {
+        title: isPL ? '🆓 Cerebras — darmowy plan Ultra-Fast (24/7)' : '🆓 Cerebras — Free Tier Ultra-Fast (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 korzystasz z darmowych limitów Free Tier ($0.00).\nGodziny pracy: 24/7, brak godzin szczytu, błyskawiczne generowanie.'
+          : 'Now: 🆓 Free Tier ($0.00), 24/7 (no peak hours), ultra-fast generation.'
+      };
+    }
+    if (pk === 'cohere') {
+      return {
+        title: isPL ? '🆓 Cohere — darmowy klucz Trial (24/7)' : '🆓 Cohere — Free Trial key (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 darmowy klucz Trial ($0.00, miesięczny limit wywołań).\nGodziny pracy: 24/7, bez godzin szczytu · Vision ❌ (tylko tekst).'
+          : 'Now: 🆓 Free Trial key ($0.00, monthly quota), 24/7, text-only (Vision ❌).'
+      };
+    }
+    if (pk === 'mistral') {
+      return {
+        title: isPL ? '💰 Mistral AI — darmowy Experiment / tanie API (24/7)' : '💰 Mistral AI — Free Experiment / low-cost API (24/7)',
+        body: isPL
+          ? 'Godziny pracy: 24/7 (stałe stawki, brak godzin szczytu).\n🆓 Plan Experiment: $0.00 w darmowych limitach.\n💳 Płatne API: mistral-small ok. $0.10 / $0.30 za 1M tokenów.'
+          : '24/7 flat pricing (no peak hours).\n🆓 Experiment plan: $0.00 within free limits.\n💳 Paid: mistral-small ~$0.10 / $0.30 per 1M tokens.'
+      };
+    }
+    if (pk === 'nvidia') {
+      return {
+        title: isPL ? '🆓 NVIDIA NIM — darmowe Dev API (24/7)' : '🆓 NVIDIA NIM — Free Dev API (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 korzystasz z darmowego Dev API / kredytów ($0.00).\nGodziny pracy: 24/7, brak godzin szczytu, limit RPM.'
+          : 'Now: 🆓 Free Dev API / credits ($0.00), 24/7 (no peak hours), RPM limits apply.'
+      };
+    }
+    if (pk === 'zai') {
+      return {
+        title: isPL ? '🆓 Z.ai (GLM Flash) — darmowe modele Flash (24/7)' : '🆓 Z.ai (GLM Flash) — Free Flash models (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 korzystasz z darmowych limitów modeli GLM Flash ($0.00).\nGodziny pracy: 24/7, bez godzin szczytu · Vision ❌ (tekst).'
+          : 'Now: 🆓 Free GLM Flash limits ($0.00), 24/7, text-only (Vision ❌).'
+      };
+    }
+    if (pk === 'custom') {
+      return {
+        title: isPL ? '🏠 Lokalny GPU / Custom LAN — $0.00 API (24/7)' : '🏠 Local GPU / Custom LAN — $0.00 API (24/7)',
+        body: isPL
+          ? 'Teraz: 🆓 100% lokalnie ($0.00 kosztów API, 24/7 bez limitów i godzin szczytu).\nDla modeli Vision (np. Gemma 4) działa też lokalny Audyt Vision i odczyt wzorów.'
+          : 'Now: 🆓 100% local ($0.00 API cost, 24/7 unlimited). Vision-capable local models (e.g. Gemma 4) also support Vision Audit.'
+      };
     }
     return { title: t.tip_preset_title || 'Provider preset',
              body: t.tip_preset_body || 'Pick an AI provider — the address and model fill in automatically.' };

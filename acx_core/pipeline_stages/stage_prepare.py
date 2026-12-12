@@ -75,12 +75,20 @@ def run_stage_prepare(ctx: dict) -> None:
                       f" | stopka redakcyjna: str. {_profile.get('imprint_pages') or '—'}"
                       f" | model: {_profile.get('engine') or '?'}", flush=True)
                 from acx_core.extractors.vision_audit import estimate_book_run as _estimate_book_run
+                _est_draft = translation_chain[0] if translation_chain else None
+                _est_pr = (
+                    env_proofread_chain[0]
+                    if env_proofread_chain
+                    else (expert_chain[0] if (ai_mode in ("hybrid", "cloud") and expert_chain) else None)
+                )
                 _run_est = _estimate_book_run(
                     total_pages=total_pages,
                     chunk_size=chunk_size,
                     profile=_profile,
                     ai_mode=ai_mode,
                     run_profile=runtime.RUN_PROFILE,
+                    draft_engine=_est_draft,
+                    proofread_engine=_est_pr,
                 )
                 print(f"   ⏱️ Szacunek: {_run_est['summary']}", flush=True)
                 # Zalecenia: klucz → opis do logu. Ustawienia tylko w bezpiecznym kierunku.

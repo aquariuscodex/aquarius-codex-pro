@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timezone
 import difflib
 import io
 import json
@@ -487,14 +488,99 @@ def vision_translate_pdf_pages(
     return "\n\n".join(pages_md).strip()
 
 
+def is_deepseek_peak_utc(now_utc: datetime | None = None) -> bool:
+    """DeepSeek peak pricing windows: Mon-Fri 01:00-04:00 UTC and 06:00-10:00 UTC (2x price)."""
+    dt = now_utc if now_utc is not None else datetime.now(timezone.utc)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    # Python weekday(): 0=Mon .. 4=Fri, 5=Sat, 6=Sun
+    if dt.weekday() > 4:
+        return False
+    h = dt.hour + dt.minute / 60.0
+    return (1.0 <= h < 4.0) or (6.0 <= h < 10.0)
+
+
+def get_engine_pricing(engine: dict | None) -> dict:
+    """Returns per-1M-token USD pricing metadata and free-tier/peak flags for an engine spec."""
+    if not isinstance(engine, dict):
+        return {
+            "tier": "paid_flat",
+            "label": "cloud",
+            "has_free_tier": False,
+            "in_miss_off": 0.25,
+            "in_hit_off": 0.05,
+            "out_off": 1.00,
+            "in_miss_peak": 0.25,
+            "in_hit_peak": 0.05,
+            "out_peak": 1.00,
+        }
+    u = str(engine.get("api_url") or "").strip().lower()
+    m = str(engine.get("model_id") or "").strip().lower()
+
+    if u.startswith("http://"):
+        return {"tier": "free_local", "label": m or "local", "has_free_tier": True,
+                "in_miss_off": 0.0, "in_hit_off": 0.0, "out_off": 0.0,
+                "in_miss_peak": 0.0, "in_hit_peak": 0.0, "out_peak": 0.0}
+    if "translate.googleapis.com" in u or m in ("google-translate", "google_translate", "gtranslate"):
+        return {"tier": "free_tier", "label": "Google Translate", "has_free_tier": True,
+                "in_miss_off": 0.0, "in_hit_off": 0.0, "out_off": 0.0,
+                "in_miss_peak": 0.0, "in_hit_peak": 0.0, "out_peak": 0.0}
+    if (
+        (":free" in m or m == "openrouter/free")
+        or "api.groq.com" in u
+        or "api.cerebras.ai" in u
+        or "integrate.api.nvidia.com" in u
+        or "api.z.ai" in u
+        or "bigmodel.cn" in u
+        or "api.cohere.ai" in u
+    ):
+        return {"tier": "free_tier", "label": m or "free-api", "has_free_tier": True,
+                "in_miss_off": 0.0, "in_hit_off": 0.0, "out_off": 0.0,
+                "in_miss_peak": 0.0, "in_hit_peak": 0.0, "out_peak": 0.0}
+
+    if "api.deepseek.com" in u or m.startswith("deepseek-"):
+        if "v4-pro" in m:
+            return {"tier": "paid_peak_aware", "label": "deepseek-v4-pro", "has_free_tier": False,
+                    "in_miss_off": 0.66, "in_hit_off": 0.022, "out_off": 1.98,
+                    "in_miss_peak": 1.32, "in_hit_peak": 0.044, "out_peak": 3.96}
+        if "flash" in m:
+            return {"tier": "paid_peak_aware", "label": "deepseek-flash", "has_free_tier": False,
+                    "in_miss_off": 0.15, "in_hit_off": 0.003, "out_off": 0.60,
+                    "in_miss_peak": 0.30, "in_hit_peak": 0.006, "out_peak": 1.20}
+        return {"tier": "paid_peak_aware", "label": m or "deepseek", "has_free_tier": False,
+                "in_miss_off": 0.27, "in_hit_off": 0.07, "out_off": 1.10,
+                "in_miss_peak": 0.54, "in_hit_peak": 0.14, "out_peak": 2.20}
+
+    if "generativelanguage.googleapis.com" in u or "gemini" in m:
+        return {"tier": "paid_flat", "label": m or "gemini", "has_free_tier": True,
+                "in_miss_off": 0.75, "in_hit_off": 0.19, "out_off": 3.75,
+                "in_miss_peak": 0.75, "in_hit_peak": 0.19, "out_peak": 3.75}
+
+    if "api.mistral.ai" in u or "mistral" in m:
+        if "medium" in m or "large" in m:
+            return {"tier": "paid_flat", "label": m or "mistral", "has_free_tier": True,
+                    "in_miss_off": 0.40, "in_hit_off": 0.40, "out_off": 2.00,
+                    "in_miss_peak": 0.40, "in_hit_peak": 0.40, "out_peak": 2.00}
+        return {"tier": "paid_flat", "label": m or "mistral-small", "has_free_tier": True,
+                "in_miss_off": 0.10, "in_hit_off": 0.10, "out_off": 0.30,
+                "in_miss_peak": 0.10, "in_hit_peak": 0.10, "out_peak": 0.30}
+
+    return {"tier": "paid_flat", "label": m or "cloud", "has_free_tier": False,
+            "in_miss_off": 0.25, "in_hit_off": 0.05, "out_off": 1.00,
+            "in_miss_peak": 0.25, "in_hit_peak": 0.05, "out_peak": 1.00}
+
+
 def estimate_book_run(
     total_pages: int,
     chunk_size: int,
     profile: dict | None = None,
     ai_mode: str = "hybrid",
     run_profile: str = "std",
+    draft_engine: dict | None = None,
+    proofread_engine: dict | None = None,
+    now_utc: datetime | None = None,
 ) -> dict:
-    """Estymator czasu i kosztów przed uruchomieniem tłumaczenia na podstawie wyniku Audytu Vision."""
+    """Estymator czasu i kosztów (teraz vs poza szczytem vs darmowe limity) dla Hybrydy, Chmury i trybu Lokalnego."""
     prof = profile or {}
     pages = max(1, int(total_pages or 1))
     csize = max(1, int(chunk_size or 5))
@@ -506,26 +592,83 @@ def estimate_book_run(
     body_seen = max(1, int(prof.get("body_pages_seen") or 1))
     scan_ratio = min(1.0, scanned / body_seen)
 
-    # Współczynnik złożoności (wzory, rysunki, skany) oraz profilu pracy (eco/std/premium)
     complexity = 1.0 + 0.45 * formula_share + min(0.25, figures * 0.015) + 0.40 * scan_ratio
     prof_mult = {"eco": 0.75, "std": 1.0, "premium": 1.35}.get(str(run_profile or "std").lower(), 1.0)
+    mode_l = str(ai_mode or "hybrid").lower()
 
-    # Szacunek czasu: lokalnie ~0.85-1.45 min/paczkę, w chmurze ~0.22-0.45 min/paczkę
     loc_min = max(1, int(round(chunks * 0.85 * complexity * prof_mult)))
     loc_max = max(loc_min + 1, int(round(chunks * 1.45 * complexity * prof_mult)))
     cld_min = max(1, int(round(chunks * 0.22 * complexity * prof_mult)))
     cld_max = max(cld_min + 1, int(round(chunks * 0.45 * complexity * prof_mult)))
 
-    # Szacunek kosztu chmury (~$0.004 - $0.009 na paczkę dla lekkich modeli klasy Flash/DeepSeek)
-    cost_min = round(chunks * 0.004 * complexity * prof_mult, 2)
-    cost_max = round(max(cost_min + 0.01, chunks * 0.009 * complexity * prof_mult), 2)
+    # Szacunkowe tokeny na książkę (skalowane liczbą stron i złożonością)
+    scale_tok = (pages / 5.0) * complexity * prof_mult
+    draft_in_m = (scale_tok * 2600.0) / 1_000_000.0
+    draft_out_m = (scale_tok * 2500.0) / 1_000_000.0
+    pr_in_miss_m = (scale_tok * 3600.0) / 1_000_000.0
+    pr_in_hit_m = (scale_tok * 1900.0) / 1_000_000.0
+    pr_out_m = (scale_tok * 2600.0) / 1_000_000.0
 
-    if str(ai_mode or "").lower() == "local":
-        summary = f"~{chunks} paczek · ok. {loc_min}–{loc_max} min lokalnie (koszt API: $0.00)"
-    elif str(ai_mode or "").lower() == "cloud":
-        summary = f"~{chunks} paczek · ok. {cld_min}–{cld_max} min w chmurze (~${cost_min:.2f}–${cost_max:.2f})"
+    peak_now = is_deepseek_peak_utc(now_utc)
+
+    def _stage_cost(pr: dict, in_miss: float, in_hit: float, out_m: float, peak: bool) -> float:
+        if pr["tier"] in ("free_local", "free_tier"):
+            return 0.0
+        if peak:
+            return in_miss * pr["in_miss_peak"] + in_hit * pr["in_hit_peak"] + out_m * pr["out_peak"]
+        return in_miss * pr["in_miss_off"] + in_hit * pr["in_hit_off"] + out_m * pr["out_off"]
+
+    # Jeśli caller nie podał konkretnych silników (wywołania legacy), używamy lekkiej stawki domyślnej
+    if mode_l == "local":
+        d_pr = get_engine_pricing(draft_engine or {"api_url": "http://127.0.0.1:1234/v1", "model_id": "local"})
+        p_pr = get_engine_pricing(proofread_engine) if proofread_engine else d_pr
+    elif draft_engine is not None or proofread_engine is not None:
+        d_pr = get_engine_pricing(draft_engine) if draft_engine else get_engine_pricing({"api_url": "http://127.0.0.1", "model_id": "local"})
+        p_pr = get_engine_pricing(proofread_engine) if proofread_engine else None
     else:
-        summary = f"~{chunks} paczek · ok. {loc_min}–{loc_max} min lokalnie / ~{cld_min}–{cld_max} min i ~${cost_min:.2f}–${cost_max:.2f} w chmurze"
+        d_pr = {"tier": "paid_flat", "label": "cloud", "has_free_tier": False,
+                "in_miss_off": 0.15, "in_hit_off": 0.003, "out_off": 0.60,
+                "in_miss_peak": 0.15, "in_hit_peak": 0.003, "out_peak": 0.60}
+        p_pr = d_pr
+
+    cost_off = _stage_cost(d_pr, draft_in_m, 0.0, draft_out_m, peak=False)
+    cost_peak = _stage_cost(d_pr, draft_in_m, 0.0, draft_out_m, peak=True)
+    if p_pr is not None:
+        cost_off += _stage_cost(p_pr, pr_in_miss_m, pr_in_hit_m, pr_out_m, peak=False)
+        cost_peak += _stage_cost(p_pr, pr_in_miss_m, pr_in_hit_m, pr_out_m, peak=True)
+
+    active_prs = [p for p in (d_pr, p_pr) if p is not None]
+    has_peak = any(p["tier"] == "paid_peak_aware" for p in active_prs)
+    all_free = all(p["tier"] in ("free_local", "free_tier") for p in active_prs)
+    any_free_quota = any(p.get("has_free_tier") and p["tier"] == "paid_flat" for p in active_prs)
+
+    cost_now = cost_peak if peak_now else cost_off
+    cost_min = round(cost_off, 2)
+    cost_max = round(max(cost_min + (0.0 if all_free else 0.01), cost_peak * 1.25), 2)
+
+    if mode_l == "local" and all_free:
+        summary = f"~{chunks} paczek · ok. {loc_min}–{loc_max} min lokalnie · 🆓 $0.00 API (lokalny GPU)"
+    elif all_free:
+        time_txt = f"ok. {cld_min}–{cld_max} min" if mode_l == "cloud" else f"ok. {loc_min}–{loc_max} min lokalnie / {cld_min}–{cld_max} min"
+        summary = f"~{chunks} paczek · {time_txt} · 🆓 korzystasz teraz z darmowych limitów ($0.00)"
+    elif has_peak:
+        time_txt = f"ok. {cld_min}–{cld_max} min w chmurze" if mode_l == "cloud" else f"ok. {loc_min}–{loc_max} min / {cld_min}–{cld_max} min (hybryda)"
+        if peak_now:
+            summary = (
+                f"~{chunks} paczek · {time_txt} · "
+                f"🔴 TERAZ (szczyt 2×): ~${cost_peak:.2f} | 🟢 poza szczytem (½ ceny): ~${cost_off:.2f}"
+            )
+        else:
+            summary = (
+                f"~{chunks} paczek · {time_txt} · "
+                f"🟢 TERAZ (poza szczytem, ½ ceny): ~${cost_off:.2f} | 🔴 w szczycie: ~${cost_peak:.2f}"
+            )
+    elif any_free_quota:
+        time_txt = f"ok. {cld_min}–{cld_max} min" if mode_l == "cloud" else f"ok. {loc_min}–{loc_max} min / {cld_min}–{cld_max} min"
+        summary = f"~{chunks} paczek · {time_txt} · 🆓 darmowe limity (Free Tier) lub ~${cost_now:.2f} poza darmową pulą"
+    else:
+        time_txt = f"ok. {cld_min}–{cld_max} min w chmurze" if mode_l == "cloud" else f"ok. {loc_min}–{loc_max} min lokalnie / ~{cld_min}–{cld_max} min w chmurze"
+        summary = f"~{chunks} paczek · {time_txt} · ~${cost_min:.2f}–${cost_max:.2f} (stała stawka bez godzin szczytu)"
 
     return {
         "chunks": chunks,
@@ -535,5 +678,11 @@ def estimate_book_run(
         "cloud_minutes_max": cld_max,
         "cloud_cost_usd_min": cost_min,
         "cloud_cost_usd_max": cost_max,
+        "cost_now_usd": round(cost_now, 2),
+        "cost_offpeak_usd": round(cost_off, 2),
+        "cost_peak_usd": round(cost_peak, 2),
+        "is_peak_now": peak_now,
+        "has_peak_pricing": has_peak,
+        "using_free_limits": all_free or any_free_quota,
         "summary": summary,
     }

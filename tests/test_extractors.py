@@ -74,6 +74,9 @@ class TestVisionAuditAndLoops:
     def test_vision_engine_filtering(self):
         assert media_extractor._is_likely_vision_engine(
             {"api_url": "https://api.deepseek.com/v1", "api_key": "sk-123456", "model_id": "deepseek-flash"}
+        ) is True
+        assert media_extractor._is_likely_vision_engine(
+            {"api_url": "https://api.deepseek.com/v1", "api_key": "sk-123456", "model_id": "deepseek-v4-pro"}
         ) is False
         assert media_extractor._is_likely_vision_engine(
             {"api_url": "http://127.0.0.1:1234/v1", "api_key": "local", "model_id": "gemma-4-12b"}

@@ -60,6 +60,9 @@ def _apply_llm_controls(payload: dict, api_url: str, model_id: str, apply_temper
         m_low = (model_id or "").lower()
         if "api.z.ai" in u_low or "bigmodel.cn" in u_low:
             payload["thinking"] = {"type": "disabled"}
+        elif "api.deepseek.com" in u_low and "flash" in m_low:
+            # deepseek-flash domyślnie uruchamia thinking mode — wyłączamy przy DISABLE_REASONING (z fallbackiem HTTP 400)
+            payload["thinking"] = {"type": "disabled"}
         elif u_low.startswith("http://") and any(
             k in m_low for k in ("gemma-4", "qwen3", "gpt-oss", "thinking", "reasoner", "-r1", "qwq")
         ):

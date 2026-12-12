@@ -20,7 +20,8 @@ except ImportError:
 
 _NON_VISION_ENGINES: set[tuple[str, str]] = set()
 _TEXT_ONLY_MODEL_HINTS = (
-    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3", "deepseek-flash", "deepseek-v4-pro",
+    # deepseek-flash ma eksperymentalną obsługę obrazów (Vision ✅); deepseek-v4-pro / chat / reasoner — bez Vision ❌
+    "deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v3", "deepseek-v4-pro",
     "command-a", "command-r", "gpt-oss", "qwen3-coder", "codestral",
     "glm-4.5-flash", "glm-4.5-air", "glm-4-flash", "glm-4-plus", "glm-z1", "llama-3.3", "llama-3.1",
 )

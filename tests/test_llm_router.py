@@ -61,3 +61,12 @@ class TestLlmRouterAndClient:
         monkeypatch.setattr(google_client, "_google_translate_segment", lambda seg, tl: f"[{tl}]{seg}")
         assert workers.translate_text_google_free("Hello world.", "pl") == "[pl]Hello world."
         assert toc_extract.translate_text_google_free("Chapter 1", "pl", timeout=15) == "[pl]Chapter 1"
+
+    def test_deepseek_flash_disables_default_thinking_when_disable_reasoning_on(self):
+        client.configure_client(disable_reasoning=True)
+        out = client._apply_llm_controls(
+            {"model": "deepseek-flash", "messages": []},
+            "https://api.deepseek.com/v1",
+            "deepseek-flash",
+        )
+        assert out.get("thinking") == {"type": "disabled"}

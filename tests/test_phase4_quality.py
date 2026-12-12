@@ -173,6 +173,58 @@ class TestBookRunEstimatorAndImageTranslate:
         loc = estimate_book_run(total_pages=50, chunk_size=5, profile={}, ai_mode="local")
         assert "$0.00" in loc["summary"]
 
+    def test_estimate_book_run_deepseek_peak_vs_offpeak_and_free_limits(self):
+        from datetime import datetime, timezone
+        from acx_core.extractors.vision_audit import estimate_book_run
+
+        gt_eng = {"api_url": "https://translate.googleapis.com/translate_a/single", "model_id": "google-translate"}
+        ds_flash = {"api_url": "https://api.deepseek.com/v1", "model_id": "deepseek-flash"}
+        ds_pro = {"api_url": "https://api.deepseek.com/v1", "model_id": "deepseek-v4-pro"}
+        groq_eng = {"api_url": "https://api.groq.com/openai/v1", "model_id": "openai/gpt-oss-120b"}
+
+        # Mon 02:00 UTC -> DeepSeek peak (2x)
+        mon_peak = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
+        # Sat 20:00 UTC -> DeepSeek off-peak (1/2 price)
+        sat_off = datetime(2026, 12, 12, 20, 0, tzinfo=timezone.utc)
+
+        hy_peak = estimate_book_run(
+            total_pages=200, chunk_size=5, profile={}, ai_mode="hybrid",
+            draft_engine=gt_eng, proofread_engine=ds_flash, now_utc=mon_peak,
+        )
+        hy_off = estimate_book_run(
+            total_pages=200, chunk_size=5, profile={}, ai_mode="hybrid",
+            draft_engine=gt_eng, proofread_engine=ds_flash, now_utc=sat_off,
+        )
+        assert hy_peak["is_peak_now"] is True
+        assert hy_off["is_peak_now"] is False
+        assert hy_peak["cost_now_usd"] > hy_off["cost_now_usd"]
+        assert "TERAZ (szczyt" in hy_peak["summary"]
+        assert "poza szczytem" in hy_peak["summary"]
+        assert "TERAZ (poza szczytem" in hy_off["summary"]
+
+        # deepseek-v4-pro is pricier than deepseek-flash
+        pro_off = estimate_book_run(
+            total_pages=200, chunk_size=5, profile={}, ai_mode="cloud",
+            draft_engine=ds_flash, proofread_engine=ds_pro, now_utc=sat_off,
+        )
+        assert pro_off["cost_offpeak_usd"] > hy_off["cost_offpeak_usd"]
+
+        # Free limits (Google Translate + Groq)
+        free_run = estimate_book_run(
+            total_pages=100, chunk_size=5, profile={}, ai_mode="cloud",
+            draft_engine=gt_eng, proofread_engine=groq_eng, now_utc=mon_peak,
+        )
+        assert free_run["using_free_limits"] is True
+        assert free_run["cost_now_usd"] == 0.0
+        assert "darmowych limitów ($0.00)" in free_run["summary"]
+
+    def test_gui_preset_tooltips_cover_all_providers(self):
+        import pathlib
+
+        app_js = (pathlib.Path(__file__).resolve().parent.parent / "acx_gui/ui/translator/app.js").read_text(encoding="utf-8")
+        for key in ("deepseek", "gemini", "google_translate", "openrouter", "groq", "cerebras", "cohere", "mistral", "nvidia", "zai", "custom"):
+            assert f"pk === '{key}'" in app_js, f"Missing tooltip branch for provider {key}"
+
     def test_image_translate_enforces_hard_85_percent_gate(self, tmp_path):
         from acx_core.builders.image_translate import LabelBox, evaluate_image_labels_gate, replace_image_labels_safe
 
