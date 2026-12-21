@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -67,6 +68,8 @@ from acx_gui.translator_config import (
 )
 from acx_gui.ui_loader import load_ui_html
 
+logger = logging.getLogger(__name__)
+
 HTML_UI = load_ui_html("translator")
 
 class HermesAPI:
@@ -97,7 +100,7 @@ class HermesAPI:
         if self._window:
             try:
                 self._window.evaluate_js(code)
-            except Exception:
+            except Exception:  # intentionally silent: evaluate_js is called many times per second by UI refresh
                 pass
 
     def _open_folder_native(self, path: str):
@@ -123,7 +126,7 @@ class HermesAPI:
                 if cand in LANGUAGES_DISPLAY:
                     return cand, True
         except Exception:
-            pass
+            logger.debug("Failed to detect language from parent folder name", exc_info=True)
         return fb, False
 
     def _expand_book_paths(self, paths: list) -> list[str]:
@@ -386,8 +389,8 @@ class HermesAPI:
             self._cfg["first_run_at"] = now.strftime("%Y-%m-%d %H:%M")
             try:
                 save_config(self._cfg)
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się zapisać konfiguracji (data pierwszego uruchomienia): %s", err)
             return int(ACTIVATION_GRACE_DAYS)
         used_days = max(0, (now - first_dt).days)
         return max(0, int(ACTIVATION_GRACE_DAYS) - used_days)
@@ -445,7 +448,7 @@ class HermesAPI:
             else:
                 webbrowser.open("file://" + acx_online.BUG_REPORTS_DIR)
         except Exception:
-            pass
+            logger.debug("Failed to open bug reports folder", exc_info=True)
         return True
 
     # ---- v1.7.9: 🔄 sprawdzanie aktualizacji ----
@@ -461,7 +464,7 @@ class HermesAPI:
                         return dict(cached, update=True, current=APP_VERSION)
                     return {"skipped": True}
             except Exception:
-                pass
+                logger.debug("Failed to parse cached update check", exc_info=True)
         res = acx_online.check_for_update(APP_VERSION, self._lang)
         res["current"] = APP_VERSION
         if res.get("ok"):
@@ -477,14 +480,14 @@ class HermesAPI:
         try:
             webbrowser.open(u)
         except Exception:
-            pass
+            logger.debug("Failed to open download page in browser", exc_info=True)
         return True
 
     def open_free_key_page(self):
         try:
             webbrowser.open(ACTIVATION_FREE_KEY_URL)
         except Exception:
-            pass
+            logger.debug("Failed to open free key page in browser", exc_info=True)
         return True
 
     def activate_license(self, key: str):
@@ -586,8 +589,8 @@ class HermesAPI:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as fh:
                     json.dump(cur, fh, ensure_ascii=False, indent=2)
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się zapisać licznika użycia Google Cloud Translate: %s", err)
             return {"ok": True, "detail": f"Hello → {out}"}
         except urllib.error.HTTPError as e:
             try:
@@ -623,7 +626,7 @@ class HermesAPI:
                     if txt:
                         return txt
                 except Exception:
-                    pass
+                    logger.debug("Failed to read version file", exc_info=True)
         return load_ui_strings(self._lang).get("version_content", "")
 
     def get_manual_info(self):
@@ -638,7 +641,7 @@ class HermesAPI:
                     if txt:
                         return txt
                 except Exception:
-                    pass
+                    logger.debug("Failed to read guide file", exc_info=True)
         return "guide/guide_en.txt — not found."
 
     def get_license_text(self):
@@ -713,8 +716,8 @@ class HermesAPI:
                 if os.path.exists(fpath):
                     try:
                         os.remove(fpath)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.warning("Nie udało się usunąć pliku postępu/okładki przed nowym tłumaczeniem: %s", err)
         with self._queue_lock:
             self._queue_items = []
             self._pdf_queue = []
@@ -853,7 +856,7 @@ class HermesAPI:
                         if (len(orig) >= 2 and (tr or he or ae)) or (tr and (he or ae)):
                             txt_rows.append({"original": orig, "translation": tr, "human_edit": he, "ai_edit": ae})
             except Exception:
-                pass
+                logger.debug("Failed to read glossary file", exc_info=True)
             sources.append((os.path.getmtime(g_path), txt_rows))
 
         sources.sort(key=lambda x: x[0])
@@ -939,12 +942,12 @@ class HermesAPI:
             with open(rules_p, "r", encoding="utf-8", errors="replace") as f:
                 rules_txt = f.read()
         except Exception:
-            pass
+            logger.debug("Failed to read glossary rules file", exc_info=True)
         try:
             with open(prompt_p, "r", encoding="utf-8", errors="replace") as f:
                 prompt_txt = f.read()
         except Exception:
-            pass
+            logger.debug("Failed to read glossary prompt file", exc_info=True)
         rel_prompt = os.path.relpath(prompt_p, SCRIPT_DIR)
         return {
             "profile": prof,
@@ -1613,7 +1616,7 @@ class HermesAPI:
                 img.save(buf, format="JPEG", quality=85)
                 thumb_b64 = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
             except Exception:
-                pass
+                logger.debug("Failed to build custom cover thumbnail", exc_info=True)
             return {"ok": True, "name": os.path.basename(picked), "thumb": thumb_b64}
         return {}
 
@@ -1934,7 +1937,7 @@ class HermesAPI:
                 if js_lang and str(js_lang).strip().lower() in LANGUAGES_DISPLAY:
                     cur_lang = str(js_lang).strip().lower()
             except Exception:
-                pass
+                logger.debug("Failed to read target language from UI", exc_info=True)
         res = self._add_paths_to_queue(paths, default_lang=cur_lang, replace_when_idle=True, allow_same_file_diff_lang=False)
         if res["added"]:
             if res["live_added"]:
@@ -2218,7 +2221,7 @@ class HermesAPI:
                                         daemon=True,
                                     ).start()
                                 except Exception:
-                                    pass
+                                    logger.debug("Failed to start book profile UI thread", exc_info=True)
                                 continue
                             self._js(f"appendLog({json.dumps(line)})")
                             if any(k in line for k in (

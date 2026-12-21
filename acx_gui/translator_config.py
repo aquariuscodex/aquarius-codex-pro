@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import subprocess
@@ -27,6 +28,8 @@ from acx_core.licensing import (
 )
 from acx_core.paths import APP_DIR
 from acx_gui.ui_loader import I18N_DIR
+
+logger = logging.getLogger(__name__)
 
 SCRIPT_DIR = APP_DIR
 TRANSLATOR = os.path.join(SCRIPT_DIR, "aquarius_translator.py")
@@ -87,7 +90,7 @@ def load_models_cache() -> dict:
                 data["expired"] = [str(x) for x in (data.get("expired") or []) if isinstance(x, str)][:1000]
                 return data
     except Exception:
-        pass
+        logger.debug("Failed to load models cache", exc_info=True)
     return {"schema_version": 1, "updated_at": "", "fetched_at": "", "models": [], "expired": []}
 
 
@@ -127,8 +130,8 @@ def fetch_remote_models() -> dict:
     try:
         with open(MODELS_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump(cache, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać pamięci podręcznej modeli: %s", err)
     return {"ok": True, "code": "ok", "added": added, "expired": expired_now, "updated_at": cache["updated_at"], "cache": cache}
 
 
@@ -172,7 +175,7 @@ def load_verified_models() -> dict:
             if isinstance(data, dict) and isinstance(data.get("providers"), dict):
                 return data
         except Exception:
-            pass
+            logger.debug("Failed to load verified models", exc_info=True)
     return {
         "_comment": "Public list of verified free-tier cloud models for Aquarius Codex Pro (no API keys stored here).",
         "updated_at": "",
@@ -203,8 +206,8 @@ def record_verified_model(api_url: str, model_id: str) -> list[str]:
         try:
             with open(VERIFIED_MODELS_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się zapisać listy zweryfikowanych modeli: %s", err)
     return list(models)
 
 
@@ -268,7 +271,7 @@ def _parse_lang_file(path: str) -> dict[str, str]:
                 k, v = line.split("=", 1)
                 data[k.strip()] = v.strip().replace("\\n", "\n")
     except Exception:
-        pass
+        logger.debug("Failed to parse language file", exc_info=True)
     return data
 
 
@@ -411,7 +414,7 @@ def load_config():
                 cfg["cloud_slot1_key"] = cfg["expert_api_key"]
             return cfg
         except Exception:
-            pass
+            logger.debug("Failed to load GUI config, using defaults", exc_info=True)
     return dict(DEFAULT_CONFIG)
 
 
@@ -436,7 +439,7 @@ def kill_process_tree(proc):
     except Exception:
         try:
             proc.kill()
-        except Exception:
+        except Exception:  # intentionally silent: process cleanup (kill) after failed terminate
             pass
 
 
@@ -546,7 +549,7 @@ def fetch_provider_models(url: str, api_key: str, is_local: bool = False) -> dic
         try:
             err_txt = e.read().decode("utf-8", errors="ignore")[:120]
         except Exception:
-            pass
+            logger.debug("Failed to read HTTP error body", exc_info=True)
         return {"ok": False, "models": [], "detail": f"HTTP {e.code}" + (f" ({err_txt[:50]})" if err_txt else "")}
     except Exception as e:
         msg = "timeout" if "timed out" in str(e).lower() else str(e)[:60]
@@ -590,7 +593,7 @@ def test_engine_chat(url: str, api_key: str, model_id: str, is_local: bool = Fal
         try:
             err_body = e.read().decode("utf-8", errors="ignore")
         except Exception:
-            pass
+            logger.debug("Failed to read HTTP error body", exc_info=True)
         hint = ""
         low = err_body.lower()
         if e.code == 402 or "billing" in low:

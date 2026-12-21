@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -22,6 +23,8 @@ from acx_core.paths import APP_DIR
 from acx_core.version import APP_VERSION
 from acx_gui.ui_loader import load_i18n_dict, load_ui_html
 import analiza_backup as analyzer
+
+logger = logging.getLogger(__name__)
 
 SCRIPT_DIR = APP_DIR
 APP_NAME = "Aquarius Codex Pro · Backup Analyzer"
@@ -54,7 +57,7 @@ def load_saved_gui_lang() -> str:
             if lang in GUI_LANGUAGES:
                 return lang
         except Exception:
-            pass
+            logger.debug("Failed to read saved GUI language", exc_info=True)
     return "pl"
 
 
@@ -76,8 +79,8 @@ def save_gui_lang(lang_code: str):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
         os.replace(tmp, CONFIG_FILE)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać języka interfejsu w konfiguracji: %s", err)
 
 
 def get_i18n_bundle(lang_code: str) -> dict:
@@ -88,7 +91,7 @@ def get_i18n_bundle(lang_code: str) -> dict:
         try:
             out.update(acx_online.load_lang_keys(code))
         except Exception:
-            pass
+            logger.debug("Failed to load online language keys", exc_info=True)
     for k, v in list(out.items()):
         if isinstance(v, str) and "__APP_VERSION__" in v:
             out[k] = v.replace("__APP_VERSION__", APP_VERSION)
@@ -142,7 +145,7 @@ class AnalyzerGUIAPI:
         if self._window:
             try:
                 self._window.evaluate_js(code)
-            except Exception:
+            except Exception:  # intentionally silent: evaluate_js is called many times per second by UI refresh
                 pass
 
     def _open_folder_native(self, path: str):
@@ -172,7 +175,7 @@ class AnalyzerGUIAPI:
                         if e.is_file():
                             modified = max(modified, e.stat().st_mtime)
             except Exception:
-                pass
+                logger.debug("Failed to stat backup folder", exc_info=True)
             out.append({"name": os.path.basename(d), "path": d, "created": created, "modified": modified})
         return out
 
@@ -234,8 +237,8 @@ class AnalyzerGUIAPI:
                 for _b in res.get("books") or []:
                     try:
                         analyzer.save_analysis_snapshot(_b, APP_VERSION)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.warning("Nie udało się zapisać migawki analizy książki: %s", err)
                 self._js(f"onAnalysisFinished({json.dumps(res, ensure_ascii=False)})")
             except analyzer.AnalysisCancelled:
                 self._js(f"onAnalysisFinished({json.dumps({'cancelled': True})})")
@@ -423,8 +426,8 @@ class AnalyzerGUIAPI:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(d, f, indent=2, ensure_ascii=False)
             os.replace(tmp, ANALYZER_SETTINGS_FILE)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się zapisać ustawień analizatora: %s", err)
 
     def copy_book_backup(self, book_dir: str) -> dict:
         """Kopia folderu książki obok oryginału: '<nazwa> — kopia 1', '— kopia 2'… (oryginał bez zmian)."""
@@ -781,7 +784,7 @@ class AnalyzerGUIAPI:
                     if txt:
                         return txt
                 except Exception:
-                    pass
+                    logger.debug("Failed to read guide file", exc_info=True)
         return ""
 
     def open_folder(self, which: str):
@@ -823,7 +826,7 @@ class AnalyzerGUIAPI:
                 if sys.platform == "win32":
                     os.startfile(acx_online.BUG_REPORTS_DIR)
             except Exception:
-                pass
+                logger.debug("Failed to open bug reports folder", exc_info=True)
         return True
 
     def check_updates(self, manual: bool = False):
@@ -842,7 +845,7 @@ class AnalyzerGUIAPI:
         try:
             webbrowser.open(u)
         except Exception:
-            pass
+            logger.debug("Failed to open download page in browser", exc_info=True)
         return True
 
     def open_url(self, key: str):
@@ -877,7 +880,7 @@ def bind_native_dnd(window, api: AnalyzerGUIAPI):
 
         window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
     except Exception:
-        pass
+        logger.debug("Failed to bind native drag-and-drop", exc_info=True)
 
 
 
