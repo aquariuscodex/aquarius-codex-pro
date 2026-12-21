@@ -27,6 +27,7 @@ from acx_core.licensing import (
     verify_activation_key_online,
 )
 from acx_core.paths import APP_DIR
+from acx_core.shared.secret_store import protect_config, unprotect_config
 from acx_gui.ui_loader import I18N_DIR
 
 logger = logging.getLogger(__name__)
@@ -401,10 +402,14 @@ DEFAULT_CONFIG = {
 
 
 def load_config():
+    """gui_config.json -> settings. API keys stored as 'dpapi:…' are decrypted (Windows DPAPI, current user);
+    plain-text keys of older configs are accepted as they are. A key that cannot be decrypted becomes ''."""
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 raw = json.load(f)
+            if isinstance(raw, dict):
+                raw = unprotect_config(raw)
             cfg = {**DEFAULT_CONFIG, **raw}
             if "ai_mode" not in raw:
                 cfg["ai_mode"] = "hybrid" if raw.get("use_expert") else "local"
@@ -419,8 +424,9 @@ def load_config():
 
 
 def save_config(cfg):
+    """Writes the settings; API key fields are encrypted with DPAPI on Windows (cfg in memory stays plain)."""
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        json.dump(protect_config(cfg), f, indent=2, ensure_ascii=False)
 
 
 def kill_process_tree(proc):

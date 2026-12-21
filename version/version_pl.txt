@@ -18,6 +18,7 @@ v2.0.0
 + 🔌 Napisy na ilustracjach: punkt podłączenia własnego modułu odczytu AIOCR (bez zmian w działaniu programu).
 + 🧪 Stały zestaw 8 prawdziwych ilustracji do testów napisów (bez instalowania OCR).
 + 🪵 Błędy zapisu plików, cache i ustawień są teraz widoczne w logu programu (wcześniej znikały bez śladu).
++ 🔐 Klucze API w gui_config.json są szyfrowane (Windows DPAPI, konto bieżącego użytkownika); stare ustawienia działają, szyfrowanie włącza się przy pierwszym zapisie.
 
 v1.8.0
 + 🎚️ Profile EKO / STANDARD / PREMIUM, nowe presety Cerebras i DeepSeek, zapasowy klucz Google Cloud Translation (gdy darmowy Google zablokuje się błędem 429).
