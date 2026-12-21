@@ -318,5 +318,11 @@
   "cmp_th_win": "Better",
   "cmp_click_hint": "💡 Click any chunk row below to inspect Text A vs Text B side-by-side.",
   "cmp_diff_modal_t": "⚖️ Chunk #{idx} Side-by-Side (A vs B)",
-  "stat_score_grade": "average score"
+  "stat_score_grade": "average score",
+  "btn_book_images": "🖼️ Illustrations",
+  "tip_image_report_t": "🖼️ Illustration report",
+  "tip_image_report_b": "Creates an HTML report of what happened to every picture of the book (before/after thumbnails, labels, translations, statuses, reasons for keeping the original) and opens it in the browser.",
+  "img_report_t": "🖼️ Illustration report",
+  "img_report_ok_b": "{summary}\n\nSaved and opened in the browser:\n{path}",
+  "img_report_err_t": "❌ Illustration report"
 }

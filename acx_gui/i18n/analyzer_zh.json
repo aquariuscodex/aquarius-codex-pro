@@ -318,5 +318,11 @@
   "cmp_th_win": "更优",
   "cmp_click_hint": "💡 点击下方任意分块行，即可并排对比 A 与 B 的译文内容。",
   "cmp_diff_modal_t": "⚖️ 分块 #{idx} 并排对比 (A vs B)",
-  "stat_score_grade": "平均质量分"
+  "stat_score_grade": "平均质量分",
+  "btn_book_images": "🖼️ 插图",
+  "tip_image_report_t": "🖼️ 插图报告",
+  "tip_image_report_b": "生成 HTML 报告，显示书中每张插图的处理结果（处理前后缩略图、标签、译文、状态、保留原图的原因），并在浏览器中打开。",
+  "img_report_t": "🖼️ 插图报告",
+  "img_report_ok_b": "{summary}\n\n已保存并在浏览器中打开：\n{path}",
+  "img_report_err_t": "❌ 插图报告"
 }

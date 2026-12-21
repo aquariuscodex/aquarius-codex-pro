@@ -318,5 +318,11 @@
   "cmp_th_win": "Lepszy",
   "cmp_click_hint": "💡 Kliknij dowolny wiersz paczki poniżej, aby porównać tekst A i tekst B obok siebie.",
   "cmp_diff_modal_t": "⚖️ Porównanie paczki #{idx} (A vs B)",
-  "stat_score_grade": "średnia ocena"
+  "stat_score_grade": "średnia ocena",
+  "btn_book_images": "🖼️ Ilustracje",
+  "tip_image_report_t": "🖼️ Raport ilustracji",
+  "tip_image_report_b": "Tworzy raport HTML: co stało się z każdą grafiką książki (miniatury przed i po, etykiety, tłumaczenia, statusy, powody zostawienia oryginału) i otwiera go w przeglądarce.",
+  "img_report_t": "🖼️ Raport ilustracji",
+  "img_report_ok_b": "{summary}\n\nZapisano i otwarto w przeglądarce:\n{path}",
+  "img_report_err_t": "❌ Raport ilustracji"
 }

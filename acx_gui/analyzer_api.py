@@ -802,6 +802,25 @@ class AnalyzerGUIAPI:
         if path and os.path.isdir(path):
             self._open_folder_native(path)
 
+    def build_image_report(self, book_dir: str) -> dict:
+        """🖼️ Illustration report (phase 2b): HTML in <book>/_ACX_analizy/, opened in the default browser."""
+        try:
+            from acx_analyzer.image_report import build_image_report
+
+            res = build_image_report(book_dir)
+        except Exception as err:
+            logger.warning("Nie udało się utworzyć raportu ilustracji: %s", err)
+            return {"ok": False, "error": str(err)}
+        if res.get("ok"):
+            try:
+                if sys.platform == "win32":
+                    os.startfile(res["path"])
+                else:
+                    webbrowser.open("file://" + os.path.abspath(res["path"]))
+            except Exception:
+                logger.debug("Failed to open the illustration report", exc_info=True)
+        return res
+
     # ---- v1.7.9: 🐞 raport błędu / 🔄 aktualizacje (wspólny moduł acx_online) ----
     def list_report_logs(self):
         return acx_online.list_recent_logs() if acx_online else []

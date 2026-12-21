@@ -236,6 +236,7 @@
     setTip("btn-book-report", "btn_book_report_tip_t", "btn_book_report_tip_b");
     setTxt("btn-restore-book", tr("btn_book_restore"));
     setTxt("btn-copy-book", tr("btn_book_copy"));
+    setTxt("btn-image-report", tr("btn_book_images"));
     setTxt("m-sync", tr("m_sync"));
     // v1.7.9x: podpowiedzi w chmurce dla każdego przycisku
     [["btn-scan","tip_scan"],["btn-stop","tip_stop"],["btn-save-report","tip_save_report"],["btn-open-reports","tip_open_reports"],
@@ -244,7 +245,7 @@
      ["btn-refresh-sort","tip_refresh_sort"],["btn-sel-all","tip_sel_all"],["btn-sel-none","tip_sel_none"],
      ["tab-table","tip_tab_table"],["tab-final","tip_tab_final"],["tab-compare","tip_tab_compare"],["tab-report","tip_tab_report"],
      ["btn-whole-backup-top","tip_whole_backup_report"],["btn-whole-backup-report","tip_whole_backup_report"],["btn-open-txt-report","tip_open_txt_report"],["btn-copy-report","tip_copy_report"],["btn-report-bug","tip_report_bug"],["btn-book-folder","tip_book_folder"],["btn-reset-book","tip_reset_book"],
-     ["btn-restore-book","tip_restore_book"],["btn-copy-book","tip_copy_book"],["btn-cmp-dir-a","tip_cmp_dir"],["btn-cmp-dir-b","tip_cmp_dir"],
+     ["btn-restore-book","tip_restore_book"],["btn-copy-book","tip_copy_book"],["btn-image-report","tip_image_report"],["btn-cmp-dir-a","tip_cmp_dir"],["btn-cmp-dir-b","tip_cmp_dir"],
      ["btn-cmp-run","tip_cmp_run"],["btn-cmp-save","tip_cmp_save"]]
       .forEach(([id, k]) => setTip(id, k + "_t", k + "_b"));
 
@@ -861,6 +862,20 @@
     }
     if (st) { st.style.whiteSpace = "pre-wrap"; st.textContent = txt; }
     else showInfo(tr("sync_title"), txt);
+  }
+
+  // v2.0: 🖼️ raport ilustracji (Faza 2b) — HTML w <książka>/_ACX_analizy/, otwierany w przeglądarce
+  async function openImageReport() {
+    if (!STATE.lastResult || STATE.selectedBookIdx < 0) return;
+    const book = STATE.lastResult.books[STATE.selectedBookIdx];
+    if (!book || !book.path) return;
+    let res = null;
+    try { res = await pywebview.api.build_image_report(book.path); } catch (e) { res = { ok: false, error: String(e) }; }
+    if (res && res.ok) {
+      showInfo(tr("img_report_t"), tr("img_report_ok_b", { summary: res.summary_text || "", path: res.path || "" }));
+    } else {
+      showInfo(tr("img_report_err_t"), (res && res.error) || "?");
+    }
   }
 
   async function restoreSelectedBook() {
