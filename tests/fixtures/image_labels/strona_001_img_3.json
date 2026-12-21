@@ -1,0 +1,126 @@
+{
+ "image": "strona_001_img_3.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "Firstnonzerot",
+   "box": [
+    147,
+    4,
+    307,
+    25
+   ],
+   "score": 0.961
+  },
+  {
+   "text": "figureontheleft",
+   "box": [
+    297,
+    2,
+    481,
+    26
+   ],
+   "score": 0.995
+  },
+  {
+   "text": "Firstnonzero",
+   "box": [
+    968,
+    4,
+    1125,
+    25
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "figureontheleft",
+   "box": [
+    1118,
+    2,
+    1299,
+    27
+   ],
+   "score": 0.997
+  },
+  {
+   "text": "70.607mL",
+   "box": [
+    3,
+    72,
+    132,
+    93
+   ],
+   "score": 0.992
+  },
+  {
+   "text": "0.00832407mL",
+   "box": [
+    735,
+    73,
+    928,
+    92
+   ],
+   "score": 0.993
+  },
+  {
+   "text": "个",
+   "box": [
+    0,
+    94,
+    93,
+    152
+   ],
+   "score": 0.657
+  },
+  {
+   "text": "Fivesignificantfigures:allfigures",
+   "box": [
+    146,
+    140,
+    516,
+    166
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "Six significant figures",
+   "box": [
+    937,
+    140,
+    1172,
+    166
+   ],
+   "score": 0.959
+  },
+  {
+   "text": "are measured including the two zeros",
+   "box": [
+    146,
+    171,
+    564,
+    195
+   ],
+   "score": 0.967
+  }
+ ],
+ "translations": {
+  "First nonzero tfigure on the left": "Pierwsza niezerowa cyfra z lewej",
+  "Firs tnonzer ofigure on the left": "Pierwsza niezerowa cyfra z lewej",
+  "Five significant figures: all figures are measured including the two zeros": "Pięć cyfr znaczących: wszystkie cyfry są zmierzone, łącznie z dwoma zerami",
+  "Six significant figures": "Sześć cyfr znaczących"
+ },
+ "readback_reject": [
+  "Pięć cyfr znaczących: wszystkie cyfry są zmierzone, łącznie z dwoma zerami"
+ ],
+ "expected": {
+  "status": "kept_original",
+  "reason": "not_all_labels",
+  "labels": 4,
+  "statuses": [
+   "rolled_back",
+   "rolled_back",
+   "verify_failed",
+   "rolled_back"
+  ]
+ }
+}

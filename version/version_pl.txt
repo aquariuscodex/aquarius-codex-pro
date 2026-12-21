@@ -16,6 +16,7 @@ v2.0.0
 + 🖼️ Napisy na ilustracjach: zasada „wszystko albo nic” (ilustracja tłumaczona tylko w całości), dokładniejsza weryfikacja ramek, zdjęcia bez napisów nie przerywają etapu.
 + 🖼️ Napisy na ilustracjach: etykieta, której tłumacz nie przetłumaczył („Molar mass” → „Molar mass”), zostawia cały rysunek w oryginale (wzory, nazwy własne i krótkie słowa nadal mogą zostać bez zmian).
 + 🔌 Napisy na ilustracjach: punkt podłączenia własnego modułu odczytu AIOCR (bez zmian w działaniu programu).
++ 🧪 Stały zestaw 8 prawdziwych ilustracji do testów napisów (bez instalowania OCR).
 
 v1.8.0
 + 🎚️ Profile EKO / STANDARD / PREMIUM, nowe presety Cerebras i DeepSeek, zapasowy klucz Google Cloud Translation (gdy darmowy Google zablokuje się błędem 429).

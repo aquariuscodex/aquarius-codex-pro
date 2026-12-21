@@ -1,0 +1,67 @@
+{
+ "image": "strona_008_img_3.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "Solvatedcation",
+   "box": [
+    11,
+    76,
+    181,
+    98
+   ],
+   "score": 0.995
+  },
+  {
+   "text": "lonic end",
+   "box": [
+    10,
+    188,
+    114,
+    214
+   ],
+   "score": 0.959
+  },
+  {
+   "text": "Hydrocarbon tail",
+   "box": [
+    9,
+    233,
+    196,
+    259
+   ],
+   "score": 0.988
+  },
+  {
+   "text": "Drop of oil",
+   "box": [
+    9,
+    299,
+    129,
+    325
+   ],
+   "score": 0.869
+  }
+ ],
+ "translations": {
+  "Solvated cation": "Kation solwatowany",
+  "lonic end": "Koniec jonowy",
+  "Hydrocarbon tail": "Łańcuch węglowodorowy",
+  "Drop of oil": "Kropla oleju"
+ },
+ "readback_reject": [
+  "Kation solwatowany",
+  "Kropla oleju"
+ ],
+ "expected": {
+  "status": "kept_original",
+  "reason": "not_all_labels",
+  "labels": 4,
+  "statuses": [
+   "verify_failed",
+   "rolled_back",
+   "rolled_back",
+   "verify_failed"
+  ]
+ }
+}

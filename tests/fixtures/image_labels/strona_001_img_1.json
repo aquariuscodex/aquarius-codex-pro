@@ -1,0 +1,104 @@
+{
+ "image": "strona_001_img_1.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "Captive",
+   "box": [
+    165,
+    17,
+    250,
+    41
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "Leading",
+   "box": [
+    499,
+    14,
+    590,
+    42
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "个个",
+   "box": [
+    374,
+    58,
+    407,
+    77
+   ],
+   "score": 0.829
+  },
+  {
+   "text": "3090",
+   "box": [
+    4,
+    86,
+    65,
+    107
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "0.008020",
+   "box": [
+    355,
+    87,
+    471,
+    106
+   ],
+   "score": 0.998
+  },
+  {
+   "text": "Trailing",
+   "box": [
+    149,
+    152,
+    232,
+    180
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "Trailing",
+   "box": [
+    561,
+    152,
+    645,
+    180
+   ],
+   "score": 0.992
+  },
+  {
+   "text": "Captive",
+   "box": [
+    564,
+    189,
+    648,
+    211
+   ],
+   "score": 0.997
+  }
+ ],
+ "translations": {
+  "Leading": "Wiodące",
+  "Captive": "Uwięzione",
+  "Trailing": "Końcowe"
+ },
+ "readback_reject": [],
+ "expected": {
+  "status": "applied",
+  "reason": "ok",
+  "labels": 5,
+  "statuses": [
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced"
+  ]
+ }
+}

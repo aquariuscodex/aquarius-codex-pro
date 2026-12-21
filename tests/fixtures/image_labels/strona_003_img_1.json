@@ -1,0 +1,129 @@
+{
+ "image": "strona_003_img_1.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "Massof",
+   "box": [
+    184,
+    37,
+    277,
+    63
+   ],
+   "score": 0.991
+  },
+  {
+   "text": "Molesof",
+   "box": [
+    599,
+    38,
+    697,
+    63
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "CgH18",
+   "box": [
+    183,
+    65,
+    260,
+    101
+   ],
+   "score": 0.893
+  },
+  {
+   "text": "CgH18",
+   "box": [
+    596,
+    65,
+    672,
+    101
+   ],
+   "score": 0.928
+  },
+  {
+   "text": "Molarmass",
+   "box": [
+    403,
+    86,
+    536,
+    111
+   ],
+   "score": 0.997
+  },
+  {
+   "text": "Stoichiometric",
+   "box": [
+    697,
+    195,
+    853,
+    218
+   ],
+   "score": 0.997
+  },
+  {
+   "text": "factor",
+   "box": [
+    740,
+    223,
+    809,
+    250
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "Mass of O2",
+   "box": [
+    184,
+    361,
+    313,
+    393
+   ],
+   "score": 0.92
+  },
+  {
+   "text": "Molesof O2",
+   "box": [
+    598,
+    361,
+    733,
+    392
+   ],
+   "score": 0.96
+  },
+  {
+   "text": "Molarmass",
+   "box": [
+    403,
+    398,
+    536,
+    422
+   ],
+   "score": 0.997
+  }
+ ],
+ "translations": {
+  "Mass of": "Masa",
+  "Moles of": "Mole",
+  "Molar mass": "Masa molowa",
+  "Stoichiometric factor": "Współczynnik stechiometryczny",
+  "Mass of O2": "Masa O₂",
+  "Moles of O2": "Mole O₂"
+ },
+ "readback_reject": [],
+ "expected": {
+  "status": "applied",
+  "reason": "ok",
+  "labels": 7,
+  "statuses": [
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced",
+   "replaced"
+  ]
+ }
+}

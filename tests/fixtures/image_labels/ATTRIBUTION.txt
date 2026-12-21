@@ -1,0 +1,10 @@
+Golden test illustrations (tests/fixtures/image_labels/*.png)
+
+Source: OpenStax, "Chemistry 2e" (Paul Flowers, Klaus Theopold, Richard Langley, William R. Robinson),
+https://openstax.org/details/books/chemistry-2e
+License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Access for free at https://openstax.org/books/chemistry-2e/pages/1-introduction
+
+The images are unmodified originals extracted from a 15-page excerpt of the book (Aquarius Codex Pro test
+sample "K7"). The JSON files next to them contain raw RapidOCR text lines and Polish test translations of the
+labels; they are test data of Aquarius Codex Pro and are not part of the OpenStax work.

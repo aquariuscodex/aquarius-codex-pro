@@ -1,0 +1,82 @@
+{
+ "image": "strona_007_img_1.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "ethanol",
+   "box": [
+    162,
+    579,
+    250,
+    609
+   ],
+   "score": 0.998
+  },
+  {
+   "text": "KCI",
+   "box": [
+    643,
+    581,
+    689,
+    607
+   ],
+   "score": 0.974
+  },
+  {
+   "text": "acetic acid solution",
+   "box": [
+    1018,
+    583,
+    1230,
+    607
+   ],
+   "score": 0.976
+  },
+  {
+   "text": "No conductivity",
+   "box": [
+    117,
+    609,
+    292,
+    641
+   ],
+   "score": 0.987
+  },
+  {
+   "text": "High conductivity",
+   "box": [
+    569,
+    610,
+    762,
+    641
+   ],
+   "score": 0.998
+  },
+  {
+   "text": "Low conductivity",
+   "box": [
+    1027,
+    609,
+    1218,
+    641
+   ],
+   "score": 0.999
+  }
+ ],
+ "translations": {
+  "ethanol No conductivity": "etanol Brak przewodności",
+  "acetic acid solution Low conductivity": "roztwór kwasu octowego Niska przewodność",
+  "High conductivity": "Wysoka przewodność"
+ },
+ "readback_reject": [],
+ "expected": {
+  "status": "applied",
+  "reason": "ok",
+  "labels": 3,
+  "statuses": [
+   "replaced",
+   "replaced",
+   "replaced"
+  ]
+ }
+}

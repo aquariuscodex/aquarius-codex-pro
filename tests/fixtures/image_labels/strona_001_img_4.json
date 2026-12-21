@@ -1,0 +1,82 @@
+{
+ "image": "strona_001_img_4.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "-Significantfigures:clearlyresultofmeasurement",
+   "box": [
+    122,
+    6,
+    683,
+    30
+   ],
+   "score": 0.989
+  },
+  {
+   "text": "1300",
+   "box": [
+    2,
+    77,
+    64,
+    97
+   ],
+   "score": 0.998
+  },
+  {
+   "text": "0g",
+   "box": [
+    57,
+    80,
+    85,
+    98
+   ],
+   "score": 0.565
+  },
+  {
+   "text": "个个",
+   "box": [
+    34,
+    106,
+    61,
+    130
+   ],
+   "score": 0.9
+  },
+  {
+   "text": "-Thesezeroscouldbesignificant",
+   "box": [
+    119,
+    145,
+    503,
+    168
+   ],
+   "score": 0.986
+  },
+  {
+   "text": "t(measured),ortheycouldbeplaceholders",
+   "box": [
+    494,
+    145,
+    974,
+    169
+   ],
+   "score": 0.982
+  }
+ ],
+ "translations": {
+  "Significant figures: clearly result of measurement": "Cyfry znaczące: wyraźny wynik pomiaru",
+  "These zeros could be significant (measured), or they could be placeholders": "Te zera mogą być znaczące (zmierzone) lub mogą być zastępcze"
+ },
+ "readback_reject": [
+  "Te zera mogą być znaczące (zmierzone) lub mogą być zastępcze"
+ ],
+ "expected": {
+  "status": "kept_original",
+  "reason": "not_all_labels",
+  "labels": 2,
+  "statuses": [
+   "rolled_back",
+   "verify_failed"
+  ]
+ }
+}

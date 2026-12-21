@@ -1,0 +1,96 @@
+{
+ "image": "strona_002_img_2.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "Molesof",
+   "box": [
+    203,
+    48,
+    299,
+    70
+   ],
+   "score": 0.995
+  },
+  {
+   "text": "Massof",
+   "box": [
+    652,
+    47,
+    742,
+    71
+   ],
+   "score": 0.994
+  },
+  {
+   "text": "vitamin C (mol)",
+   "box": [
+    200,
+    77,
+    371,
+    105
+   ],
+   "score": 0.995
+  },
+  {
+   "text": "Multiply by molar",
+   "box": [
+    399,
+    75,
+    592,
+    104
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "vitamin C (g)",
+   "box": [
+    649,
+    75,
+    795,
+    107
+   ],
+   "score": 0.961
+  },
+  {
+   "text": "mass",
+   "box": [
+    423,
+    111,
+    482,
+    128
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "(g/mol)",
+   "box": [
+    489,
+    106,
+    567,
+    134
+   ],
+   "score": 0.962
+  }
+ ],
+ "translations": {
+  "Mass of vitamin C (g)": "Masa witaminy C (g)",
+  "Moles of vitamin C (mol)": "Mole witaminy C (mol)",
+  "Multiply by molar": "Pomnóż przez masę",
+  "mass": "molową"
+ },
+ "readback_reject": [
+  "Pomnóż przez masę"
+ ],
+ "expected": {
+  "status": "kept_original",
+  "reason": "not_all_labels",
+  "labels": 4,
+  "statuses": [
+   "rolled_back",
+   "rolled_back",
+   "verify_failed",
+   "rolled_back"
+  ]
+ }
+}
