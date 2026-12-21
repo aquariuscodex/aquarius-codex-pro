@@ -18,6 +18,7 @@ v2.0.0
 + 🧪 新增 8 张真实插图组成的固定测试集，用于插图文字回归测试（无需安装 OCR）。
 + 🪵 文件、缓存和设置的写入错误现在会显示在程序日志中（以前会悄无声息地消失）。
 + 🔐 gui_config.json 中的 API 密钥已加密（Windows DPAPI，当前用户账户）；旧设置仍可使用，首次保存时自动加密。
++ 🧰 安装程序会修复损坏的 venv，并询问是否安装可选软件包（RapidOCR——插图文字）。
 
 v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM 配置，新增 Cerebras 与 DeepSeek 预设，Google Cloud Translation 备用密钥（免费 Google 因 429 错误被封时使用）。

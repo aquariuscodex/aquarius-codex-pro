@@ -1,5 +1,5 @@
 # ============================================================================
-# Aquarius Codex Pro v1.8.0 | Hybrid AI Book Translator
+# Aquarius Codex Pro v2.0.0 | Hybrid AI Book Translator
 # Python 3.10-3.13 required (3.12 recommended)
 # Install:  Install.bat   (or: python -m pip install -r requirements.txt)
 # ============================================================================
@@ -26,6 +26,9 @@ docling
 
 # --- Hot-Reload of glossary / rules.txt (Apache-2.0) - optional, app works without it ---
 watchdog>=4.0.0
+
+# --- OPTIONAL: RapidOCR (local OCR for text on illustrations) is listed in requirements-optional.txt;
+#     Install.bat asks for it (or: python -m pip install -r requirements-optional.txt) ---
 
 # --- OPTIONAL: DocuTranslate CLI - backup translation engine for AI models (Hybrid/Cloud) ---
 # The app detects 'doctranslate' on PATH or in a separate local venv if installed.

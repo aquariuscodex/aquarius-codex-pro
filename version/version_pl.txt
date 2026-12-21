@@ -19,6 +19,7 @@ v2.0.0
 + 🧪 Stały zestaw 8 prawdziwych ilustracji do testów napisów (bez instalowania OCR).
 + 🪵 Błędy zapisu plików, cache i ustawień są teraz widoczne w logu programu (wcześniej znikały bez śladu).
 + 🔐 Klucze API w gui_config.json są szyfrowane (Windows DPAPI, konto bieżącego użytkownika); stare ustawienia działają, szyfrowanie włącza się przy pierwszym zapisie.
++ 🧰 Instalator naprawia uszkodzony venv i pyta o pakiety opcjonalne (RapidOCR — napisy na ilustracjach).
 
 v1.8.0
 + 🎚️ Profile EKO / STANDARD / PREMIUM, nowe presety Cerebras i DeepSeek, zapasowy klucz Google Cloud Translation (gdy darmowy Google zablokuje się błędem 429).

@@ -1,0 +1,9 @@
+# ============================================================================
+# Aquarius Codex Pro v2.0.0 | OPTIONAL packages - the program works without them
+# Install.bat asks for them (Install.bat /optional = without asking),
+# or manually:  venv\Scripts\python.exe -m pip install -r requirements-optional.txt
+# ============================================================================
+
+# --- Text on illustrations: "RapidOCR" button - local OCR, exact line boxes, 0 tokens (Apache-2.0) ---
+# Pulls onnxruntime + opencv (about 50 MB). The 1.x package ships its models (no download at first start).
+rapidocr_onnxruntime>=1.3.0,<2

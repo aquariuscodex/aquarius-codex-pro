@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   AQUARIUS CODEX PRO v1.8.0 ^| HYBRID AI BOOK TRANSLATOR - INSTALATOR (Win)
+echo   AQUARIUS CODEX PRO v2.0.0 ^| HYBRID AI BOOK TRANSLATOR - INSTALATOR (Win)
 echo ============================================================================
 echo.
 
@@ -80,10 +80,22 @@ rem ---------------------------------------------------------------------------
 rem [4/5] Wirtualne srodowisko venv (odtwarzane, jesli jest uszkodzone)
 rem ---------------------------------------------------------------------------
 echo [4/5] Konfiguracja wirtualnego srodowiska (venv)...
-if exist "venv" if not exist "venv\Scripts\python.exe" (
+rem venv jest uszkodzony, gdy brak python.exe albo interpreter nie startuje (np. usuniety/przeniesiony Python bazowy)
+set "VBROKEN=0"
+if exist "venv" if not exist "venv\Scripts\python.exe" set "VBROKEN=1"
+if exist "venv\Scripts\python.exe" (
+    "venv\Scripts\python.exe" -c "import sys" >nul 2>&1
+    if errorlevel 1 set "VBROKEN=1"
+)
+if "!VBROKEN!"=="1" (
     set "VBAD=venv_uszkodzony_!RANDOM!"
-    echo       venv jest niekompletny - odkladam go jako !VBAD! i tworze nowy...
+    echo       venv jest uszkodzony ^(brak lub niedzialajacy python.exe^) - odkladam go jako !VBAD! i tworze nowy...
     ren "venv" "!VBAD!"
+    if exist "venv" (
+        echo [BLAD] Nie udalo sie odlozyc folderu venv - zamknij program Aquarius Codex Pro i uruchom Install.bat ponownie.
+        pause
+        exit /b 1
+    )
 )
 if not exist "venv\Scripts\python.exe" (
     !PY! -m venv venv
@@ -94,6 +106,12 @@ if not exist "venv\Scripts\python.exe" (
     )
 )
 set "VPY=%~dp0venv\Scripts\python.exe"
+"%VPY%" -c "import PIL, bs4" >nul 2>&1
+if errorlevel 1 (
+    echo       venv niekompletny ^(brak bibliotek PIL / bs4^) - zostana zainstalowane w kroku 5.
+) else (
+    echo       OK - venv dziala ^(PIL, bs4^); krok 5 sprawdzi i uzupelni pozostale biblioteki.
+)
 
 rem ---------------------------------------------------------------------------
 rem [5/5] Zaleznosci z requirements.txt (Docling pobiera PyTorch - to moze potrwac kilka-kilkanascie minut)
@@ -116,6 +134,31 @@ if errorlevel 1 (
     exit /b 1
 )
 "%VPY%" -c "import docling; print('      OK - Docling')" 2>nul || echo [OSTRZEZENIE] Docling nie zaimportowal sie - analiza ukladu PDF bedzie ograniczona.
+
+rem ---------------------------------------------------------------------------
+rem Pakiety opcjonalne (requirements-optional.txt) - program dziala bez nich.
+rem Install.bat /optional = instaluj bez pytania, Install.bat /nooptional = pomin bez pytania.
+rem ---------------------------------------------------------------------------
+echo.
+set "OPT=ASK"
+if /i "%~1"=="/optional" set "OPT=T"
+if /i "%~1"=="/nooptional" set "OPT=N"
+if not exist "requirements-optional.txt" set "OPT=N"
+if "!OPT!"=="ASK" (
+    echo Pakiety opcjonalne: RapidOCR - lokalny OCR napisow na ilustracjach, przycisk "RapidOCR" ^(ok. 50 MB^).
+    choice /c TN /t 30 /d N /m "Zainstalowac pakiety opcjonalne? T = tak, N = nie (domyslnie N po 30 s)"
+    if errorlevel 2 (set "OPT=N") else (set "OPT=T")
+)
+if "!OPT!"=="T" (
+    "%VPY%" -m pip install -r requirements-optional.txt
+    if errorlevel 1 (
+        echo [OSTRZEZENIE] Pakiety opcjonalne nie zainstalowaly sie - program dziala bez nich ^(bez przycisku RapidOCR^).
+    ) else (
+        echo       OK - pakiety opcjonalne zainstalowane.
+    )
+) else (
+    echo       Pominieto pakiety opcjonalne. Pozniej: venv\Scripts\python.exe -m pip install -r requirements-optional.txt
+)
 
 echo.
 echo ============================================================================
