@@ -283,3 +283,38 @@ class TestAiocrExportIntegration1B:
         )
         assert stats["engine_used"] == "aiocr_v2_legacy"
         assert stats["kept_original"] == 1
+
+
+class TestAiocrRobustness:
+    def test_translate_images_exception_keeps_originals_and_caches_nothing(self, tmp_path):
+        img_dir = tmp_path / "imgs"
+        for n in ("strona_001_img_1.png", "strona_002_img_1.png"):
+            _make_png(str(img_dir / n))
+        orig_bytes = (img_dir / "strona_001_img_1.png").read_bytes()
+
+        def _boom(paths, work_out, cfg, log=None, progress=None, stop=None):
+            raise ConnectionError("LM Studio is not running")
+
+        api = types.SimpleNamespace(AIOCR_API_VERSION="1", audit_images=lambda paths, cfg: [], translate_images=_boom)
+        progress: dict = {}
+        sections = ['<img src="imgs/strona_001_img_1.png"/><img src="imgs/strona_002_img_1.png"/>']
+        st = translate_book_images_aiocr(sections, str(img_dir), "pl", "Polish", [], progress=progress,
+                                         api_module=api, artifact_dir=str(tmp_path / "out"))
+        assert st["errors"] == 2 and st["applied"] == 0
+        assert (img_dir / "strona_001_img_1.png").read_bytes() == orig_bytes
+        assert not any(k.endswith(f"|{AIOCR_CACHE_VERSION}|ai") for k in progress.get("translated_images", {}))
+        assert progress["aiocr_images"]["strona_001_img_1.png"]["status"] == "blad"
+        assert not (img_dir / "_aiocr_work").exists()
+
+    def test_translation_model_never_taken_from_another_server(self):
+        vision = [{"name": "LM", "api_url": "http://127.0.0.1:1234/v1", "api_key": "local", "model_id": "qwen/qwen3-vl-4b"}]
+        text = [{"name": "DS", "api_url": "https://api.deepseek.com/v1", "api_key": "k", "model_id": "deepseek-chat"}]
+        cfg = build_aiocr_cfg(vision_chain=vision, text_chain=text)
+        assert cfg["api_url"] == "http://127.0.0.1:1234/v1"
+        assert cfg["translate_model"] != "deepseek-chat"  # would be requested from LM Studio
+        cloud_v = [{"name": "Gem", "api_url": "https://generativelanguage.googleapis.com/v1beta/openai", "api_key": "k",
+                    "model_id": "gemini-2.5-flash"}]
+        cfg2 = build_aiocr_cfg(vision_chain=cloud_v, text_chain=text)
+        assert cfg2["translate_model"] == "gemini-2.5-flash"  # the Vision model also translates on its server
+        cfg3 = build_aiocr_cfg(vision_chain=[], text_chain=text)
+        assert cfg3["api_url"] == "http://127.0.0.1:1234/v1" and cfg3["translate_model"] != "deepseek-chat"

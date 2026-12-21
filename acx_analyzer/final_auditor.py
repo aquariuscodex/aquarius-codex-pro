@@ -1257,8 +1257,10 @@ def audit_final_book_files(
 
     # v2.0: ilustracje oddalone od podpisu (w gotowym HTML)
     try:
-        if res.get("has_final_html") and final_html_path and os.path.isfile(final_html_path):
-            with open(final_html_path, "r", encoding="utf-8", errors="ignore") as _fh_cap:
+        # (fhtml_path exists whenever has_final_html is True; the old name final_html_path was never defined,
+        # so this check silently never ran)
+        if res.get("has_final_html") and fhtml_path and os.path.isfile(fhtml_path):
+            with open(fhtml_path, "r", encoding="utf-8", errors="ignore") as _fh_cap:
                 _cap_soup = BeautifulSoup(_fh_cap.read(), "html.parser")
             detached_caps = detect_detached_figure_captions(_cap_soup)
             res["detached_captions"] = detached_caps

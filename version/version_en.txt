@@ -11,6 +11,7 @@ KEY FEATURES (v2.0.0)
 • Text on illustrations: RapidOCR button (local OCR, exact boxes, 0 tokens — the AI model only translates) or AIOCR button (vision model reads); turning one on turns the other off. “All or nothing” per illustration.
 • RapidOCR made more precise: glued words, leader lines, split lines, arrows read as glyphs and formulas handled safely; formulas with subscripts (O₂), no erase “patches”.
 • Text on illustrations: spaces restored from the pixels, uniform size and bold as in the original, centring kept.
+• Aquarius icon in the window and on the taskbar (Backup Analyzer: icon with a magnifier); an AIOCR failure no longer aborts the book export.
 • Backup Analyzer with 0–100 quality score, PDF blank-page & detached-caption audits, A vs B comparison, targeted chunk reset, backup copies and cloud sync.
 • 29 target languages (including RTL) and 4 GUI languages (EN, PL, ZH, RU) + safe pause/resume & email delivery.
 

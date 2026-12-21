@@ -9,7 +9,7 @@ import io
 import json
 import logging
 import re
-from typing import Callable
+from typing import Any, Callable
 
 from bs4 import BeautifulSoup
 

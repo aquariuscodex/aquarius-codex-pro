@@ -2589,4 +2589,7 @@ def launch_translator_gui() -> None:
 
     window.events.closing += on_closing
     window.events.loaded += lambda: bind_native_dnd(window, api)
-    webview.start()
+    from acx_gui.win_icon import prepare_app_window
+
+    # own taskbar entry + Aquarius icon in the title bar / taskbar (instead of the Python icon)
+    webview.start(**prepare_app_window("translator", window, f"{APP_NAME} v{APP_VERSION}"))

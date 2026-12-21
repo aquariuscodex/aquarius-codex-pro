@@ -261,10 +261,14 @@ def build_aiocr_cfg(
     v_eng = v_clean[0] if v_clean else None
     t_eng = None
     if v_eng and t_clean:
+        # AIOCR API v1 talks to ONE server (api_url): the translation model must live on the same server as
+        # the Vision model. A text engine from another server (e.g. deepseek-chat in the cloud while Vision is
+        # LM Studio) would be requested from the wrong server -> no translation. Then the fallback below decides.
         v_url_low = v_eng["api_url"].lower()
-        t_eng = next((e for e in t_clean if e["api_url"].lower() == v_url_low), None) or t_clean[0]
+        t_eng = next((e for e in t_clean if e["api_url"].lower() == v_url_low), None)
     elif t_clean:
-        t_eng = t_clean[0]
+        # no Vision engine: only a local text server can also hold the default Vision model
+        t_eng = next((e for e in t_clean if e["api_url"].lower().startswith("http://")), None)
 
     if v_eng:
         api_url = v_eng["api_url"]
@@ -585,18 +589,24 @@ def translate_book_images_aiocr(
         if text:
             print(f"   [AIOCR] {text}", flush=True)
 
+    _last_prog_save = [0.0]
+
     def _prog_cb(*args: Any, **kwargs: Any) -> None:
         if isinstance(progress, dict):
             done_val = kwargs.get("done", args[0] if len(args) >= 1 else None)
             tot_val = kwargs.get("total", args[1] if len(args) >= 2 else len(todo_src_paths))
             cur_file = kwargs.get("file") or kwargs.get("plik") or (args[2] if len(args) >= 3 else "")
+            now = time.time()
             progress["aiocr_progress"] = {
                 "done": done_val,
                 "total": tot_val,
                 "current": str(cur_file or ""),
-                "updated_at": round(time.time(), 2),
+                "updated_at": round(now, 2),
             }
-            _save_prog()
+            # progress.json is written at most every ~2 s (AIOCR may report many sub-steps per image)
+            if now - _last_prog_save[0] >= 2.0 or (done_val is not None and done_val == tot_val):
+                _last_prog_save[0] = now
+                _save_prog()
 
     call_kwargs: dict[str, Any] = {
         "log": _log_cb,
@@ -607,10 +617,36 @@ def translate_book_images_aiocr(
         call_kwargs["ai"] = ai_mock
 
     try:
-        results = list(api.translate_images(todo_src_paths, work_dir, cfg, **call_kwargs) or [])
-    except TypeError:
-        call_kwargs.pop("ai", None)
-        results = list(api.translate_images(todo_src_paths, work_dir, cfg, **call_kwargs) or [])
+        try:
+            results = list(api.translate_images(todo_src_paths, work_dir, cfg, **call_kwargs) or [])
+        except TypeError:
+            if "ai" not in call_kwargs:
+                raise  # a real error inside AIOCR, not an older signature without ai=
+            call_kwargs.pop("ai", None)
+            results = list(api.translate_images(todo_src_paths, work_dir, cfg, **call_kwargs) or [])
+    except Exception as exc:
+        # AIOCR failed as a whole (LM Studio down, model not loaded, ...): the book must still be exported.
+        # All illustrations stay original, nothing is cached -> the next rebuild tries again.
+        err_txt = f"{type(exc).__name__}: {str(exc)[:200]}"
+        print(f"   ⚠️ AIOCR: błąd przetwarzania ({err_txt}) — {len(todo_files)} grafik zostaje w oryginale "
+              f"(bez zapisu w cache, następna przebudowa spróbuje ponownie).", flush=True)
+        logger.warning("AIOCR translate_images failed: %s", err_txt, exc_info=True)
+        for fname in todo_files:
+            orig_p = os.path.join(orig_dir, fname)
+            cur_p = os.path.join(images_dir, fname)
+            try:
+                if os.path.isfile(orig_p):
+                    shutil.copy2(orig_p, cur_p)
+            except OSError as cp_err:
+                logger.warning("Nie udało się przywrócić oryginału %s: %s", fname, cp_err)
+            stats["checked"] += 1
+            stats["errors"] += 1
+            aiocr_map[fname] = {"status": "blad", "bledy": [err_txt]}
+        _save_prog()
+        shutil.rmtree(work_dir, ignore_errors=True)
+        print(f"   ✓ Ilustracje (AIOCR): przetłumaczono {stats['applied']} szt. ({stats['labels']} napisów) | "
+              f"w oryginale: {stats['kept_original']} (z cache: {stats['cached']}) | błędy: {stats['errors']}", flush=True)
+        return stats
 
     result_by_name: dict[str, dict] = {}
     report_dirs: list[str] = []

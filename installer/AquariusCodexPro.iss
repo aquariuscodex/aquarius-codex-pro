@@ -161,6 +161,7 @@ Source: "lang\int_*.txt";           DestDir: "{app}\lang";    Flags: ignoreversi
 Source: "guide\guide_*.txt";        DestDir: "{app}\guide";   Flags: ignoreversion
 Source: "version\version_*.txt";    DestDir: "{app}\version"; Flags: ignoreversion
 Source: "assets\aquarius.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
+Source: "assets\analyzer.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
 Source: "assets\*_README.md";       DestDir: "{app}\assets";  Flags: ignoreversion
 ; --- glosariusz domyślny: nie nadpisuj, jeśli użytkownik go zmienił ---
 Source: "glossary\glossary.json";        DestDir: "{app}\glossary"; Flags: onlyifdoesntexist
@@ -176,12 +177,12 @@ Name: "{app}\samples"
 
 [Icons]
 Name: "{group}\{#AppName}";            Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"
-Name: "{group}\{cm:Analyzer}";         Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"
+Name: "{group}\{cm:Analyzer}";         Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"
 Name: "{group}\{cm:RepairLibs}"; Filename: "{app}\Install.bat"; WorkingDir: "{app}"
 Name: "{group}\aquariuscodex.com";     Filename: "{#AppURL}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\{#AppName}";      Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Install.bat"; Parameters: "/optional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr

@@ -918,4 +918,7 @@ def launch_analyzer_gui(initial_target: str = "") -> None:
     )
     api._window = window
     window.events.loaded += lambda: bind_native_dnd(window, api)
-    webview.start()
+    from acx_gui.win_icon import prepare_app_window
+
+    # own taskbar entry + Aquarius icon with a magnifier (Backup Analyzer) instead of the Python icon
+    webview.start(**prepare_app_window("analyzer", window, f"{APP_NAME} v{APP_VERSION}"))
