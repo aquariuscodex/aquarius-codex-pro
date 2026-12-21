@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import queue
 import re
@@ -29,6 +30,8 @@ from acx_core.shared.glossary import (
 from acx_core.shared.sqlite_store import TerminologyVersionStore
 from acx_core.state import load_progress, save_progress
 
+logger = logging.getLogger(__name__)
+
 _GUARDIAN_OFFLINE = False
 
 # DEFAULT_RULES_TEMPLATE, DEFAULT_PROMPT_TEMPLATE imported from acx_core.llm.prompts above.
@@ -51,20 +54,20 @@ def ensure_glossary_workspace(script_dir: str) -> dict[str, str]:
         try:
             with open(default_shared_json, "w", encoding="utf-8") as f:
                 json.dump({"_info": "Wspólna baza terminologiczna (Hot-Reload). Dopisuj pary: 'Termin': 'tłumaczenie'.", "entries": []}, f, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się utworzyć domyślnego pliku glossary.json: %s", err)
     if not os.path.exists(default_rules):
         try:
             with open(default_rules, "w", encoding="utf-8") as f:
                 f.write(DEFAULT_RULES_TEMPLATE)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się utworzyć domyślnego pliku rules.txt: %s", err)
     if not os.path.exists(default_prompt):
         try:
             with open(default_prompt, "w", encoding="utf-8") as f:
                 f.write(DEFAULT_PROMPT_TEMPLATE)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się utworzyć domyślnego pliku prompt_template.txt: %s", err)
 
     profile = os.environ.get("AQUARIUS_GLOSSARY_PROFILE", "").strip()
     if profile and profile.lower() not in ("default", "domyślny", "domyslny"):
@@ -190,7 +193,7 @@ class TerminologyHotReloader:
             try:
                 self._observer.stop()
                 self._observer.join(timeout=2)
-            except Exception:
+            except Exception:  # intentionally silent: stopping file watcher during cleanup
                 pass
             self._observer = None
 
@@ -491,7 +494,7 @@ def extract_ai_glossary_updates_from_response(raw_html: str) -> tuple[str, dict[
                         if 2 <= len(ks) <= 80 and 1 <= len(vs) <= 120:
                             updates[ks] = vs
             except Exception:
-                pass
+                logger.debug("Failed to parse glossary JSON from response", exc_info=True)
         return ""
 
     cleaned = re.sub(r"<GLOSSARY_UPDATES>(.*?)</GLOSSARY_UPDATES>", _strip_cb, raw_html, flags=re.DOTALL | re.IGNORECASE).strip()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import time
@@ -58,6 +59,8 @@ from acx_core.shared.terminology_runtime import (
     format_human_corrections_prompt,
 )
 from acx_core.state import _PROGRESS_LOCK, save_progress
+
+logger = logging.getLogger(__name__)
 
 def run_quality_gate_and_heal(
     html_files: dict[int, str],
@@ -130,7 +133,7 @@ def run_quality_gate_and_heal(
                         _b.decompose()
                     soups_map[c_i] = BeautifulSoup(_sp_raw.body.decode_contents(), "html.parser") if _sp_raw.body else _sp_raw
                 except Exception:
-                    pass
+                    logger.debug("Failed to parse chunk HTML for TOC check", exc_info=True)
         missing_toc = _qg_check_toc_missing(soups_map, chunk_page_ranges, toc_translated, skipped_toc_pages, running_headers=running_headers)
         results: dict[int, dict] = {}
         _a_total = len(html_files)
@@ -305,7 +308,7 @@ def run_quality_gate_and_heal(
                         if chunk_pdf not in chunk_pdfs:
                             chunk_pdfs.append(chunk_pdf)
                     except Exception:
-                        pass
+                        logger.debug("Failed to write chunk PDF slice", exc_info=True)
 
                 # v1.7.9zq: zgubione wzory → najpierw strony obrazem przez model Vision (wzory w LaTeX)
                 if (not proofread_only and vision_audit._FORMULA_VISION_CHAIN
@@ -365,7 +368,7 @@ def run_quality_gate_and_heal(
                             draft_txt = fh_r.read()
                         h_prompt = format_human_corrections_prompt(live_ent, (src_txt or "") + "\n" + draft_txt)
                     except Exception:
-                        pass
+                        logger.debug("Failed to build human corrections prompt", exc_info=True)
                 proofread_html_chunk(
                     heal_html,
                     target_lang_name,
@@ -485,14 +488,14 @@ def run_quality_gate_and_heal(
                     try:
                         with open(old_path, "w", encoding="utf-8") as f_rest:
                             f_rest.write(prev_content)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.warning("Nie udało się przywrócić poprzedniej wersji paczki: %s", err)
                 try:
                     with _PROGRESS_LOCK:
                         _qg_mem[str(idx)] = _qg_sig(idx)
                     save_progress(progress_file, progress)
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.warning("Nie udało się zapisać pliku postępu (progress.json): %s", err)
 
         # Ponowny pełny audyt (razem z TOC) po rundzie naprawczej
         audit = _audit_all()

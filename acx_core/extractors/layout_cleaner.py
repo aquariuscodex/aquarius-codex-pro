@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import html as html_lib
+import logging
 import os
 import re
 from bs4 import BeautifulSoup
@@ -32,6 +33,8 @@ from acx_core.quality.text_cleaner import (
 from acx_core.shared.html_utils import _heading_match_score, _normalize_text
 from acx_core.shared.lang_detect import _CONT_END_EXT_RE, _SENT_END_EXT_RE
 from acx_core.shared.latex import repair_latex_control_chars
+
+logger = logging.getLogger(__name__)
 
 _COPYRIGHT_LINE_RE = re.compile(
     r"^(?:copyright|prawa\s+autorskie|©)\s*(?:©|\(c\)|[\x00\uf6d9])?\s*[^\n]{2,60}?(?:\b(?:19|20)\d{2}\b)?\s*\d{0,4}\s*$",
@@ -210,8 +213,8 @@ def _normalize_dialogue_lists_file(html_path: str) -> bool:
             with open(html_path, "w", encoding="utf-8") as f:
                 f.write(fixed)
             return True
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się znormalizować list dialogowych w pliku HTML: %s", err)
     return False
 
 
@@ -733,11 +736,11 @@ def clean_and_convert_chunk(
             _heal_split_paragraphs_soup(soup.body)
             _merge_restarted_paragraphs_soup(soup.body)  # v1.7.6 (T3)
         except Exception:
-            pass
+            logger.debug("Healing split paragraphs failed", exc_info=True)
         try:
             _unwrap_single_item_quote_lists(soup.body)  # v1.7.9 (T1)
         except Exception:
-            pass
+            logger.debug("Unwrapping single-item quote lists failed", exc_info=True)
         for ul in list(soup.body.find_all("ul")):
             lis = ul.find_all("li", recursive=False)
             if not lis or ul.find("a"):
@@ -761,7 +764,7 @@ def clean_and_convert_chunk(
             _fix_dangling_open_quotes(soup.body)  # v1.7.9 (T3)
             _strip_trailing_page_numbers(soup.body, page_range)  # v1.7.9 (T2)
         except Exception:
-            pass
+            logger.debug("Fixing dangling quotes / trailing page numbers failed", exc_info=True)
         body_html = soup.body.decode_contents()
         body_html = re.sub(
             r"<!--\s*image\s*-->",

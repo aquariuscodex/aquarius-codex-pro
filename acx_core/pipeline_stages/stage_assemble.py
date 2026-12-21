@@ -1,7 +1,10 @@
 """Pipeline stage: stage_assemble."""
 from __future__ import annotations
+import logging
 
 from acx_core._compat_exports import *  # noqa: F401, F403
+
+logger = logging.getLogger(__name__)
 
 
 def run_stage_assemble(ctx: dict) -> None:
@@ -97,7 +100,7 @@ def run_stage_assemble(ctx: dict) -> None:
                         if matched_pr:
                             print(f"  📖 Glosariusz (korekta, {seq_bundle['bundle_version']}): przekazano {len(matched_pr)} pojęć ze źródła.")
                     except Exception:
-                        pass
+                        logger.debug("Failed to build glossary prompt for proofreading", exc_info=True)
 
                 h_prompt_seq = ""
                 if use_glossary:
@@ -107,7 +110,7 @@ def run_stage_assemble(ctx: dict) -> None:
                             draft_basis_seq = fg_s.read()
                         h_prompt_seq = format_human_corrections_prompt(live_entries_seq, (src_chunk_txt or "") + "\n" + draft_basis_seq)
                     except Exception:
-                        pass
+                        logger.debug("Failed to build human corrections prompt", exc_info=True)
 
                 pr_expected_headings = []
                 if toc_translated and idx in chunk_page_ranges:
@@ -649,7 +652,7 @@ def run_stage_assemble(ctx: dict) -> None:
             cleaned_html, _n_wall = split_wall_paragraphs(cleaned_html)
             total_wall_split += _n_wall
         except Exception:
-            pass
+            logger.debug("Failed to split wall paragraphs", exc_info=True)
         _pics = None
         if not is_epub:
             _cpdf = next((cp for cp in chunk_pdfs if cp.endswith(f"_chunk_{idx}.pdf")), "")
@@ -677,7 +680,7 @@ def run_stage_assemble(ctx: dict) -> None:
                 cleaned_html, _n_mt = display_math_arrays_to_tables(cleaned_html)
                 total_math_tables += _n_mt
         except Exception:
-            pass
+            logger.debug("Failed to merge split display math", exc_info=True)
         # v2.0: sanityzacja tabel (obce znaki CJK w tabelach, uszkodzone colspan/rowspan, puste wiersze)
         # oraz samotnych śmieci OCR CJK / doklejonych pagin podręcznikowych (np. <p>米</p>, '1000 20 • Ćwiczenia')
         try:
@@ -686,7 +689,7 @@ def run_stage_assemble(ctx: dict) -> None:
                 cleaned_html, _ = sanitize_tables_html(cleaned_html, target_lang=target_lang)
             cleaned_html, _ = clean_docling_ocr_artifacts(cleaned_html, target_lang=target_lang)
         except Exception:
-            pass
+            logger.debug("Failed to sanitize tables / OCR artifacts", exc_info=True)
         # v1.8.1: resztki znacznika akapitu jako tekst („p>„Dzisiaj…”)
         cleaned_html = re.sub(r"(<p\b[^>]*>)(\s*)(?:&lt;)?/?p&gt;", r"\1\2", cleaned_html)
         if runtime.FIX_SPURIOUS_LATEX:
@@ -703,7 +706,7 @@ def run_stage_assemble(ctx: dict) -> None:
                 cleaned_html, _n_rd = latex_to_readable_html(cleaned_html)
                 total_latex_readable += _n_rd
             except Exception:
-                pass
+                logger.debug("Failed to convert LaTeX to readable HTML", exc_info=True)
         _n_raw = count_raw_latex(cleaned_html)
         if _n_raw:
             raw_latex_report.append((idx, _n_raw))
@@ -760,7 +763,7 @@ def run_stage_assemble(ctx: dict) -> None:
                     _flag = "  ⚠️ DUŻO" if _tot and _lost / _tot > 0.25 else ""
                     print(f"   ✂️ Paczka #{_cidx}: −{_lost} zn. z {_tot}{_flag}")
             except Exception:
-                pass
+                logger.debug("Failed to build stripped-text report", exc_info=True)
 
     if total_merged_heads:
         print(f"🧩 Sklejono {total_merged_heads} nagłówków rozdziałów rozbitych na numer i kawałki tytułu.")

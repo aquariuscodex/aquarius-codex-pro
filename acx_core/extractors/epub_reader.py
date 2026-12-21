@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import posixpath
 import re
@@ -12,6 +13,8 @@ from urllib.parse import unquote
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from acx_core.shared.html_utils import _clean_toc_title
+
+logger = logging.getLogger(__name__)
 
 _FN_SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _FN_HREF_RE = re.compile(r"#(?:link)?(?:note|fn|footnote|endnote|ftn)|noteref|footnote", flags=re.IGNORECASE)
@@ -33,7 +36,7 @@ def _find_epub_opf_path(zf: zipfile.ZipFile, name_map: dict[str, str]) -> str:
                 if found:
                     return found
         except Exception:
-            pass
+            logger.debug("Parsing EPUB container.xml failed", exc_info=True)
     for n in zf.namelist():
         if n.lower().endswith(".opf"):
             return n
@@ -351,7 +354,7 @@ def parse_epub_book(
             try:
                 _epub_normalize_footnotes(body)
             except Exception:
-                pass
+                logger.debug("EPUB footnote normalization failed", exc_info=True)
             blocks: list[str] = []
             _collect_blocks(body, chap_dir, blocks)
             if not blocks:

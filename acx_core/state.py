@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _PROGRESS_LOCK = threading.Lock()
 
@@ -21,8 +24,8 @@ def load_progress(progress_file: str) -> dict[str, Any]:
                 data = json.load(f)
                 if isinstance(data, dict):
                     return data
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się wczytać pliku postępu (progress.json), używam pustego stanu: %s", err)
     return {"completed": {}, "failed": []}
 
 

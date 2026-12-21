@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import logging
 import os
 import re
 from bs4 import BeautifulSoup, NavigableString
@@ -14,6 +15,8 @@ from acx_core.shared.latex import (
     _is_valid_inline_math,
     normalize_spaced_docling_latex,
 )
+
+logger = logging.getLogger(__name__)
 
 WATERMARK_EVERY_N_PAGES = 10
 WATERMARK_OPACITY = 0.04
@@ -113,7 +116,7 @@ def _latex_to_native_html(expr: str, display: bool) -> str:
     except ImportError:
         pass
     except Exception:
-        pass
+        logger.debug("SVG rendering of LaTeX failed", exc_info=True)
 
     # 2. Zapas: latex2mathml (MIT) -> natywny MathML (obsługiwany przez Chrome/Edge PDF i EPUB 3)
     try:
@@ -124,7 +127,7 @@ def _latex_to_native_html(expr: str, display: bool) -> str:
     except ImportError:
         pass
     except Exception:
-        pass
+        logger.debug("MathML conversion of LaTeX failed", exc_info=True)
 
     # 3. Ostateczny fallback: estetyczny zapis wzoru bez utraty treści
     return f'<{wrapper_tag} class="{wrapper_cls} math-fallback">{html_lib.escape(clean_expr)}</{wrapper_tag}>'
@@ -351,7 +354,7 @@ def init_ui_log_strings(script_dir: str, ui_lang: str):
                     if k.startswith("log_"):
                         merged[k] = v.strip().replace("\\n", "\n")
         except Exception:
-            pass
+            logger.debug("Failed to read UI log strings from language file", exc_info=True)
     _UI_LOG_STRINGS = merged
 
 

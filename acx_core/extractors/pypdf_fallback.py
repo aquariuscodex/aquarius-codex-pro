@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import re
 from bs4 import BeautifulSoup
@@ -12,6 +13,8 @@ try:
     import pypdfium2 as pdfium
 except ImportError:
     pdfium = None  # type: ignore[assignment]
+
+logger = logging.getLogger(__name__)
 
 _SCRIPT_SUP = dict(zip("0123456789+-−–=()niaxyzlhk", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᶻˡʰᵏ"))
 _SCRIPT_SUB = dict(zip("0123456789+-−–=()aeioxnmsthklpj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₋₌₍₎ₐₑᵢₒₓₙₘₛₜₕₖₗₚⱼ"))
@@ -155,7 +158,7 @@ def page_script_tokens(pdf_doc, page_index: int) -> dict[str, str]:
         try:
             tp.close()
         except Exception:
-            pass
+            logger.debug("Closing pdfium text page failed", exc_info=True)
     return out
 
 
@@ -180,7 +183,7 @@ def pdf_script_map(pdf_path: str, start_page_1based: int, end_page_1based: int) 
         try:
             doc.close()
         except Exception:
-            pass
+            logger.debug("Closing pdfium document failed", exc_info=True)
     return m
 
 

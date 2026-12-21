@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -11,6 +12,8 @@ import time
 from datetime import datetime
 
 from acx_core.paths import model_cooldown_state_path, quota_state_path
+
+logger = logging.getLogger(__name__)
 
 _DEAD_API_KEYS: set[tuple[str, str]] = set()
 _DEAD_MODELS: set[tuple[str, str]] = set()
@@ -95,8 +98,8 @@ def _remember_quota_exhausted(api_url: str, api_key: str, err_body: str) -> None
         st[f"{u}|{_key_hash(api_key)}"] = until
         with open(_QUOTA_STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(st, f, indent=1)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać stanu limitów API: %s", err)
 
 
 def _load_quota_state() -> None:
@@ -150,8 +153,8 @@ def _save_model_cooldown_state(sig: tuple[str, str], cooldown_sec: int, streak: 
         }
         with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
             json.dump(st, fh, indent=1, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać stanu wstrzymania modelu: %s", err)
 
 
 def _clear_model_cooldown_state(sig: tuple[str, str]) -> None:
@@ -170,8 +173,8 @@ def _clear_model_cooldown_state(sig: tuple[str, str]) -> None:
         st = {k: v for k, v in st.items() if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now}
         with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
             json.dump(st, fh, indent=1, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zaktualizować stanu wstrzymania modelu: %s", err)
 
 
 def _load_model_cooldown_state() -> None:

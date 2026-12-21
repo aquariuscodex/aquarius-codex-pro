@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -22,6 +23,8 @@ from acx_core.quality.response_guard import (
     clean_spurious_latex_quotes as _core_clean_spurious_latex_quotes,
 )
 from acx_core.shared.latex import _protect_latex_tokens, _restore_latex_tokens
+
+logger = logging.getLogger(__name__)
 
 # ============================================================
 # USTAWIENIA FORMATOWANIA
@@ -265,7 +268,7 @@ def detect_doctranslate_prompt_flag(doctranslate_exe: str) -> str | None:
             if candidate in help_text:
                 return candidate
     except Exception:
-        pass
+        logger.debug("Failed to detect doctranslate prompt flag", exc_info=True)
     return None
 
 def detect_doctranslate_thinking_args(doctranslate_exe: str) -> list[str]:
@@ -290,7 +293,7 @@ def detect_doctranslate_thinking_args(doctranslate_exe: str) -> list[str]:
                 if re.search(rf"\b{val}\b", seg, flags=re.IGNORECASE):
                     return [flag, val]
     except Exception:
-        pass
+        logger.debug("Failed to detect doctranslate thinking args", exc_info=True)
     return []
 
 
@@ -320,7 +323,7 @@ def detect_doctranslate_temp_flag(doctranslate_exe: str) -> str | None:
             if candidate in help_text:
                 return candidate
     except Exception:
-        pass
+        logger.debug("Failed to detect doctranslate temperature flag", exc_info=True)
     return None
 
 
@@ -366,7 +369,7 @@ def _parse_cloud_slots_from_env() -> list[dict]:
                         "api_key": k or "free",
                     })
         except Exception:
-            pass
+            logger.debug("Failed to build cloud engine slots", exc_info=True)
     return slots
 
 def _parse_engine_chain_env(env_var: str) -> list[dict] | None:

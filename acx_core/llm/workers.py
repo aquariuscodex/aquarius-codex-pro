@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import logging
 import os
 import re
 import time
@@ -53,6 +54,8 @@ from acx_core.shared.terminology_runtime import (
     format_glossary_prompt,
     format_human_corrections_prompt,
 )
+
+logger = logging.getLogger(__name__)
 
 def translate_text_google_free(text: str, target_lang: str, timeout: int = 20) -> str:
     return _core_translate_text_google_free(text, target_lang, scientific_mode=runtime.SCIENTIFIC_MODE)
@@ -136,7 +139,7 @@ def translate_chunk_fallback_llm(
                                     _fd.write(_vision_md)
                                 print(f"     (odrzucony odczyt zapisany do diagnostyki: {os.path.basename(_diag)})", flush=True)
                             except Exception:
-                                pass
+                                logger.debug("Failed to write rejected vision output diagnostics", exc_info=True)
                             _vision_md = ""
                     _VISION_MD_CACHE[_v_key] = _vision_md
                     if len(_VISION_MD_CACHE) > 16:
@@ -150,7 +153,7 @@ def translate_chunk_fallback_llm(
                     if _dl_key:
                         _DOCLING_MD_CACHE[_dl_key] = raw_text
         except Exception:
-            pass
+            logger.debug("Failed to compare Docling output with PDF text layer", exc_info=True)
     if not raw_text:
         raw_text = extract_pages_raw_text(
             pdf_path, start_page_1based, end_page_1based,

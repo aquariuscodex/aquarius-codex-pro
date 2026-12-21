@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from typing import Any
 
@@ -11,6 +12,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject
 
 from acx_core.paths import page_cache_path
+
+logger = logging.getLogger(__name__)
 
 _PDF_SLICE_STRIP_KEYS = ("/Annots", "/StructParents", "/B", "/Beads")
 
@@ -25,9 +28,9 @@ def _compress_pdf_writer_objects(writer: PdfWriter) -> None:
         try:
             writer.compress_identical_objects(remove_identicals=True, remove_orphans=False)
         except Exception:
-            pass
+            logger.debug("compress_identical_objects (legacy signature) failed", exc_info=True)
     except Exception:
-        pass
+        logger.debug("compress_identical_objects failed", exc_info=True)
 
 
 def write_clean_pdf_slice(reader: PdfReader, page_indices: list[int], out_path: str) -> None:
@@ -56,7 +59,7 @@ def compute_pdf_page_hash(page) -> str:
         mb = tuple(float(v) for v in page.mediabox)
         h.update(repr(mb).encode("ascii"))
     except Exception:
-        pass
+        logger.debug("Hashing page mediabox failed", exc_info=True)
     try:
         contents = page.get_contents()
         if contents is not None:
@@ -64,12 +67,12 @@ def compute_pdf_page_hash(page) -> str:
             if data:
                 h.update(data)
     except Exception:
-        pass
+        logger.debug("Hashing page content stream failed", exc_info=True)
     try:
         txt = (page.extract_text() or "").encode("utf-8", errors="ignore")
         h.update(txt)
     except Exception:
-        pass
+        logger.debug("Hashing page text failed", exc_info=True)
     return h.hexdigest()[:24]
 
 

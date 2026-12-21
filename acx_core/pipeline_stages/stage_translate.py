@@ -1,7 +1,10 @@
 """Pipeline stage: stage_translate."""
 from __future__ import annotations
+import logging
 
 from acx_core._compat_exports import *  # noqa: F401, F403
+
+logger = logging.getLogger(__name__)
 
 
 def run_stage_translate(ctx: dict) -> None:
@@ -152,7 +155,7 @@ def run_stage_translate(ctx: dict) -> None:
                                     if matched_pr:
                                         print(f"  📖 Glosariusz (korekta {idx_c}, {pr_bundle['bundle_version']}): przekazano {len(matched_pr)} pojęć.")
                                 except Exception:
-                                    pass
+                                    logger.debug("Failed to build glossary prompt for proofreading", exc_info=True)
 
                         h_prompt = ""
                         if use_glossary:
@@ -164,7 +167,7 @@ def run_stage_translate(ctx: dict) -> None:
                                 if h_prompt:
                                     print(f"  ✍️ Korekta człowieka (paczka {idx_c}): przekazano priorytetowe poprawki do Nauczyciela AI.")
                             except Exception:
-                                pass
+                                logger.debug("Failed to build human corrections prompt", exc_info=True)
 
                         pr_expected_headings = []
                         if toc_translated and idx_c in chunk_page_ranges:
@@ -409,7 +412,7 @@ def run_stage_translate(ctx: dict) -> None:
                                 save_progress(progress_file, progress)
                                 print(f"[Paczka {idx_chunk}/{total_chunks}] ⚠ Zapętlony szkic z poprzedniej sesji — tłumaczę paczkę od nowa.")
                         except Exception:
-                            pass
+                            logger.debug("Failed to check cached draft for runaway output", exc_info=True)
                 if str(idx_chunk) in completed:
                     cached_path = completed[str(idx_chunk)]
                     if os.path.exists(cached_path):
@@ -482,7 +485,7 @@ def run_stage_translate(ctx: dict) -> None:
                             write_clean_pdf_slice(reader, n_pages, n_pdf)
                             _docling_prefetch(n_pdf, doctranslate_exe)
                     except Exception:
-                        pass
+                        logger.debug("Failed to prefetch next chunk for Docling", exc_info=True)
                 if runtime.PROOFREAD_ONLY:
                     print(f"\n[Paczka {idx_chunk}/{total_chunks}] Ekstrakcja tekstu do korekty (str. {i + 1}-{end_page}, {lang_upper})...")
                     pr_chunk_html = os.path.join(output_dir, f"{chunk_prefix}_extracted.html")

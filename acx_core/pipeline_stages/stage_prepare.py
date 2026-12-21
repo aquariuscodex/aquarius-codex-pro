@@ -1,7 +1,10 @@
 """Pipeline stage: stage_prepare."""
 from __future__ import annotations
+import logging
 
 from acx_core._compat_exports import *  # noqa: F401, F403
+
+logger = logging.getLogger(__name__)
 
 
 def run_stage_prepare(ctx: dict) -> None:
@@ -130,7 +133,7 @@ def run_stage_prepare(ctx: dict) -> None:
                     try:
                         if os.path.exists(_ans_path):
                             os.remove(_ans_path)
-                    except Exception:
+                    except Exception:  # intentionally silent: cleanup of stale answer file
                         pass
                     _msg = {k: _profile.get(k) for k in ("kind", "has_cover", "formula_share", "figures", "toc_pages",
                                                          "imprint_pages", "engine", "scanned_pages", "two_column_pages")}
@@ -149,10 +152,10 @@ def run_stage_prepare(ctx: dict) -> None:
                                 _accepted = [k for k in (_ans.get("accept") or []) if k in _recs]
                                 print("   ✅ Profil książki potwierdzony w oknie programu.", flush=True)
                             except Exception:
-                                pass
+                                logger.debug("Failed to read book profile answer file", exc_info=True)
                             try:
                                 os.remove(_ans_path)
-                            except Exception:
+                            except Exception:  # intentionally silent: cleanup of answer file
                                 pass
                             break
                         time.sleep(0.5)
@@ -205,8 +208,8 @@ def run_stage_prepare(ctx: dict) -> None:
             progress["start_page"] = start_page
             try:
                 save_progress(progress_file, progress)
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się zapisać pliku postępu (progress.json): %s", err)
 
     # Lokalny CPU (grafiki, okładka, żywe paginy) startuje w tle równolegle ze skanowaniem AI
     def _prep_pdf_assets():
@@ -392,7 +395,7 @@ def run_stage_prepare(ctx: dict) -> None:
                         progress["text_toc_pages"] = sorted(_toc_extract._TEXT_TOC_PAGES)
                         save_progress(progress_file, progress)
                     except Exception:
-                        pass
+                        logger.debug("Failed to detect text TOC pages", exc_info=True)
                 try:
                     _txt_toc_p = {int(x) for x in (progress.get("text_toc_pages") or []) if int(x) > 0}
                 except Exception:

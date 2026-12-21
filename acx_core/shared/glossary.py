@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 _GLOSSARY_IO_LOCK = threading.Lock()
 
@@ -170,8 +173,8 @@ def _read_txt_glossary_file(txt_path: str) -> list[dict]:
                 parsed = _parse_glossary_txt_line(raw_ln)
                 if parsed:
                     rows.append(parsed)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się wczytać glosariusza TXT: %s", err)
     return rows
 
 

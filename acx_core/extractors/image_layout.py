@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import html as html_lib
+import logging
 import math
 import os
 import re
@@ -19,6 +20,8 @@ from acx_core.extractors.media_extractor import (
 )
 from acx_core.shared.html_utils import _normalize_text
 from acx_core.state import _PROGRESS_LOCK, save_progress
+
+logger = logging.getLogger(__name__)
 
 def _compute_image_sig(img_path: str) -> tuple[int, int, tuple[float, ...], float] | None:
     """Oblicza podpis wizualny: full dHash + center dHash + siatka jasności 16x16 (do korelacji z przesunięciem ±1 px) + proporcje."""
@@ -251,8 +254,8 @@ def relocate_html_images(
                     new_name = f"img_paczka_{chunk_idx:02d}_nr_{img_idx:02d}.{ext}"
                     with open(os.path.join(images_dir, new_name), "wb") as f:
                         f.write(image_bytes)
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.warning("Nie udało się zapisać obrazu osadzonego w HTML: %s", err)
         elif not src.startswith(("http://", "https://")):
             if fallback_queue:
                 new_name = fallback_queue.pop(0)

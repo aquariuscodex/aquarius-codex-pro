@@ -1,7 +1,10 @@
 """Pipeline stage: stage_setup."""
 from __future__ import annotations
+import logging
 
 from acx_core._compat_exports import *  # noqa: F401, F403
+
+logger = logging.getLogger(__name__)
 
 
 def run_stage_setup(ctx: dict) -> None:
@@ -38,8 +41,8 @@ def run_stage_setup(ctx: dict) -> None:
                 loaded_custom = load_glossary_entries(custom_gloss_env)
                 if loaded_custom:
                     save_glossary_entries(glossary_file, loaded_custom)
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się skopiować własnego glosariusza do glosariusza książki: %s", err)
 
     api_url = os.environ.get("AQUARIUS_API_URL", "http://127.0.0.1:1234/v1").strip()
     api_key = os.environ.get("AQUARIUS_API_KEY", "local").strip()

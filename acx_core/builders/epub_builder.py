@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import io
+import logging
 import mimetypes
 import os
 import re
@@ -11,6 +12,8 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
 
 
 def _optimize_epub_image(
@@ -59,7 +62,7 @@ def _optimize_epub_image(
                 if len(cand) < int(len(raw) * 0.90) or (resized and len(cand) < len(raw)):
                     return cand, ".png", "image/png"
     except Exception:
-        pass
+        logger.debug("EPUB image optimization failed; keeping original bytes", exc_info=True)
     return raw, ext or ".png", mtype
 
 from acx_core.builders.html_builder import (

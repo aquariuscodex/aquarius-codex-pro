@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import re
 from collections import Counter
 from bs4 import BeautifulSoup, NavigableString
@@ -17,6 +18,8 @@ from acx_core.shared.lang_detect import (
     get_script_profile,
 )
 from acx_core.shared.latex import _escape_latex_in_json_text
+
+logger = logging.getLogger(__name__)
 
 
 _SPURIOUS_LATEX_QUOTE_RE = re.compile(
@@ -271,7 +274,7 @@ def _unwrap_llm_json_response(text: str) -> str:
                 if parts:
                     return "\n\n".join(parts).strip()
         except Exception:
-            pass
+            logger.debug("Failed to parse JSON output", exc_info=True)
     parts = _extract_json_outputs_robust(s)
     if parts:
         # Podmień tylko jeśli odpowiedź jest faktycznie zdominowana przez opakowanie JSON

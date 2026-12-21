@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import logging
 import os
 import re
 import threading
@@ -16,6 +17,8 @@ from datetime import datetime
 from acx_core.llm.client import _ORIG_URLOPEN, safe_urlopen
 from acx_core.paths import gct_usage_path, gt_cooldown_state_path
 from acx_core.shared.latex import _protect_latex_tokens, _restore_latex_tokens
+
+logger = logging.getLogger(__name__)
 
 _GT_URL = "https://translate.googleapis.com/translate_a/single"
 _GT_POST_OK: bool | None = None
@@ -90,7 +93,7 @@ def _gt_load_cooldown() -> None:
                 _GT_STATE["blocked"] = True
                 _GT_STATE["gentle"] = True
     except Exception:
-        pass
+        logger.debug("Failed to load Google Translate cooldown state", exc_info=True)
 
 
 def _gt_save_cooldown() -> None:
@@ -104,8 +107,8 @@ def _gt_save_cooldown() -> None:
                 },
                 fh,
             )
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać stanu blokady Google Translate: %s", err)
 
 
 def _gt_cooldown_remaining() -> float:
@@ -208,8 +211,8 @@ def _gct_save_usage(d: dict) -> None:
         except PermissionError:
             with open(_GCT_USAGE_FILE, "w", encoding="utf-8") as fh:
                 json.dump(d, fh, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać licznika użycia Google Cloud Translate: %s", err)
 
 
 def gct_available() -> bool:

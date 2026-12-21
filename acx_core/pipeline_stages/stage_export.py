@@ -1,7 +1,10 @@
 """Pipeline stage: stage_export."""
 from __future__ import annotations
+import logging
 
 from acx_core._compat_exports import *  # noqa: F401, F403
+
+logger = logging.getLogger(__name__)
 
 
 def run_stage_export(ctx: dict) -> None:
@@ -315,8 +318,8 @@ def run_stage_export(ctx: dict) -> None:
         if snap_src and os.path.isfile(snap_src):
             try:
                 shutil.copy2(snap_src, os.path.join(book_backup_dir, snap_name))
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się skopiować pliku %s do kopii zapasowej książki: %s", snap_name, err)
 
     raw_backup = [
         final_html,

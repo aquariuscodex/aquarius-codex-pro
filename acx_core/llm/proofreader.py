@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import logging
 import os
 import re
 import time
@@ -62,6 +63,8 @@ from acx_core.shared.terminology_runtime import (
     format_human_corrections_prompt,
 )
 
+logger = logging.getLogger(__name__)
+
 def _trim_to_sentence_boundary(text: str, max_chars: int) -> str:
     """Ucina tekst źródłowy wyłącznie na granicy akapitu/zdania, nigdy w pół wyrazu."""
     if len(text) <= max_chars:
@@ -105,8 +108,8 @@ def proofread_html_chunk(
         try:
             with open(html_path, "w", encoding="utf-8") as f_clean:
                 f_clean.write(f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{body_html}\n</body></html>")
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się zapisać oczyszczonego pliku HTML: %s", err)
     if len(body_html) < 20:
         return False
 
@@ -131,7 +134,7 @@ def proofread_html_chunk(
             body_html = str(body_soup)
             print(f"  🩹 Szkic: sklejono {n_heal_pr} akapit(ów) rozciętych granicą strony przed korektą.")
     except Exception:
-        pass
+        logger.debug("Failed to heal split paragraphs before proofreading", exc_info=True)
     orig_txt_len = len(body_soup.get_text(" ", strip=True))
     if orig_txt_len < 15:
         return False
@@ -174,7 +177,7 @@ def proofread_html_chunk(
     try:
         src_clean = reflow_pdf_source_text(src_clean)  # v1.7.6 (T1): akapity zamiast linii druku
     except Exception:
-        pass
+        logger.debug("Failed to reflow PDF source text", exc_info=True)
     has_source = len(src_clean) >= 20
 
     gloss_rule = f"\n6. GLOSSARY ENFORCEMENT (HIGHEST PRIORITY): {glossary_prompt}" if glossary_prompt else ""
@@ -485,7 +488,7 @@ def proofread_html_chunk(
                 final_blocks[k_b] = trimmed
                 print(f"  ✂️ Usunięto powtórzony fragment zdania na styku bloków {k_b}/{k_b + 1}.")
         except Exception:
-            pass
+            logger.debug("Failed to trim block boundary overlap", exc_info=True)
 
     merged_corrected = "\n".join(final_blocks)
     try:
@@ -495,7 +498,7 @@ def proofread_html_chunk(
             merged_corrected = str(mc_soup)
             print(f"  🧵 Scalono {n_rs} akapit(ów) z powtórzonym/urwanym zdaniem.")
     except Exception:
-        pass
+        logger.debug("Failed to merge restarted paragraphs", exc_info=True)
     for tok, orig_b64 in b64_map.items():
         merged_corrected = re.sub(re.escape(tok), lambda _, v=orig_b64: v, merged_corrected, flags=re.IGNORECASE)
     for tok, orig_slot in slot_map.items():
@@ -519,7 +522,7 @@ def proofread_html_chunk(
         if os.path.exists(tmp_pr):
             try:
                 os.remove(tmp_pr)
-            except Exception:
+            except Exception:  # intentionally silent: cleanup of temporary file
                 pass
         return False
 

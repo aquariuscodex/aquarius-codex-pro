@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import math
 import os
 import re
@@ -48,6 +49,8 @@ from acx_core.shared.lang_detect import detect_text_script_share, get_script_pro
 from acx_core.shared.latex import _escape_latex_in_json_text
 from acx_core.shared.terminology_runtime import filter_glossary_for_text, format_glossary_prompt
 from acx_core.state import save_progress
+
+logger = logging.getLogger(__name__)
 
 def translate_text_google_free(text: str, target_lang: str, timeout: int = 20) -> str:
     return _core_translate_text_google_free(text, target_lang, scientific_mode=runtime.SCIENTIFIC_MODE)
@@ -497,7 +500,7 @@ def _extract_pypdf_toc(reader: PdfReader) -> list[list]:
         if reader.outline:
             _walk(reader.outline, 1)
     except Exception:
-        pass
+        logger.debug("Reading pypdf outline failed", exc_info=True)
     return toc
 
 
@@ -521,7 +524,7 @@ def _extract_pdfium_toc(pdf_path: str) -> list[list]:
             try:
                 pdf_doc.close()
             except Exception:
-                pass
+                logger.debug("Closing pdfium document failed", exc_info=True)
     return toc
 
 
@@ -656,7 +659,7 @@ def extract_and_translate_toc(
                         print(f"⚠️ Wbudowane zakładki PDF mają uszkodzone numery stron ({m_p}/{s_p}) — pomijam je; Spis treści powstanie z rzeczywistych nagłówków książki.")
                         pdf_outline_corrupted = True
             except Exception:
-                pass
+                logger.debug("Checking embedded PDF bookmarks failed", exc_info=True)
 
     if raw_toc:
         src_label = "EPUB" if is_epub else "PDF"
@@ -733,7 +736,7 @@ def detect_original_chapter_numbers(pdf_path: str, toc_translated: list[list], _
             try:
                 it2[2] = int(it2[2]) + shift
             except Exception:
-                pass
+                logger.debug("Shifting TOC page number failed", exc_info=True)
             shifted.append(it2)
         res = _detect_original_chapter_numbers_at(pdf_path, shifted)
         if res:
@@ -834,7 +837,7 @@ def extract_source_book_title(file_path: str, epub_meta_title: str = "") -> str:
             if _is_meaningful_title(meta_t):
                 return meta_t
         except Exception:
-            pass
+            logger.debug("Reading PDF metadata title failed", exc_info=True)
 
     base = os.path.splitext(os.path.basename(file_path))[0]
     # v1.8.1: znaczniki generatora próbek i kopii („K5_…_15str_OCR300”, „_3rozdz”, „(1)”) nie są częścią tytułu

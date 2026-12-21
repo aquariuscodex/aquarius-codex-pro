@@ -22,11 +22,14 @@ import base64
 import difflib
 import io
 import json
+import logging
 import os
 import re
 import shutil
 import unicodedata
 from typing import Callable, Sequence
+
+logger = logging.getLogger(__name__)
 
 CACHE_VERSION = "v6"  # v6: spaces from pixel gaps, uniform label size, isolated read-back; v5: OCR clean-up (CJK artefacts, leader dashes, row fragments), exact bg colour; v4: engine in the key (…|v4|ocr = RapidOCR, …|v4|ai = AIOCR); v3: box snapping + second look
 MIN_IMAGE_CONFIDENCE_RATIO = 1.0   # "all or nothing": every word label of an illustration must be replaceable
@@ -1744,7 +1747,7 @@ def translate_label_texts(
                     res[i] = (google_fn(t, target_lang) or "").strip()
                     used = used or "google-translate"
                 except Exception:
-                    pass
+                    logger.debug("Google Translate fallback failed for an image label", exc_info=True)
     return res, used
 
 
@@ -1930,14 +1933,14 @@ def translate_book_images_safe(
             try:
                 save_progress_fn(progress_file, progress)
                 dirty = False
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning("Nie udało się zapisać postępu tłumaczenia ilustracji: %s", err)
 
     if dirty and progress_file and save_progress_fn and isinstance(progress, dict):
         try:
             save_progress_fn(progress_file, progress)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się zapisać postępu tłumaczenia ilustracji: %s", err)
     print(f"   ✓ Ilustracje: przetłumaczono {stats['applied']} szt. ({stats['labels']} napisów; mieszane: {stats['mixed']}) | "
           f"w oryginale: {stats['kept_original']} (bez napisów: {stats['no_text']}, z cache: {stats['cached']}) | "
           f"błędy odczytu: {stats['errors']} (nie zapisane w cache)", flush=True)

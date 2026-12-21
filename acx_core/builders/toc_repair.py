@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 import difflib
 import html as html_lib
+import logging
 import os
 import re
 from bs4 import BeautifulSoup
@@ -42,6 +43,8 @@ from acx_core.shared.html_utils import (
 )
 from acx_core.shared.lang_detect import get_length_thresholds
 from acx_core.state import save_progress
+
+logger = logging.getLogger(__name__)
 
 def source_chapter_heads(pdf_path: str, skip_pages: set[int] | None = None) -> list[dict]:
     """v1.7.9c: początki rozdziałów w oryginale: {n, page (1-based), title, off (znak na stronie)}.
@@ -201,7 +204,7 @@ def repair_missing_chapter_headings(
             try:
                 acc += len(reader.pages[pg - 1].extract_text() or "") + 1
             except Exception:
-                pass
+                logger.debug("Extracting page text for heading offsets failed", exc_info=True)
         plan.append((idx, h_path, soup, blocks, ch_heads, missing, base, max(1, acc), present))
         for c in missing:
             if c["title"]:
@@ -882,7 +885,7 @@ def audit_and_repair_toc(
                         if _on:
                             runtime._TOC_NUMBERS_FROM_ORIGINAL = True
                     except Exception:
-                        pass
+                        logger.debug("Original chapter numbering detection failed", exc_info=True)
         if len(toc) < int(expected * 0.85):
             print(f"   ⚠️ Nadal {len(toc)} z ~{expected} — sprawdź książkę w Analizatorze.", flush=True)
 

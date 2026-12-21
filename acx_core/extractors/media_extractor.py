@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import logging
 import os
 import re
 from bs4 import Tag
@@ -17,6 +18,8 @@ try:
     import pypdfium2 as pdfium
 except ImportError:
     pdfium = None  # type: ignore[assignment]
+
+logger = logging.getLogger(__name__)
 
 _NON_VISION_ENGINES: set[tuple[str, str]] = set()
 _TEXT_ONLY_MODEL_HINTS = (
@@ -106,8 +109,8 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
                     bitmap.to_pil().save(os.path.join(target_dir, schemat_name), format="PNG")
                     saved_count += 1
                     page_images_map.setdefault(page_num, []).append(schemat_name)
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.warning("Nie udało się zapisać renderu strony jako schematu: %s", err)
 
     pdf_doc.close()
 
@@ -207,7 +210,7 @@ def extract_vector_figures(
                             if m:
                                 fig_no = m.group(1)
                         except Exception:
-                            pass
+                            logger.debug("Reading figure caption text failed", exc_info=True)
                         _cut = cb[3] + 1.1 * max(4.0, cb[3] - cb[1]) + 2
                         if bo <= cb[3] <= t and _cut < t - 20:
                             bo = _cut
@@ -232,7 +235,7 @@ def extract_vector_figures(
                                 min(crop.height, _bb[3] + m_px),
                             ))
                     except Exception:
-                        pass
+                        logger.debug("Trimming vector figure crop failed", exc_info=True)
                     if crop.width < 40 or crop.height < 40:
                         continue
                     if crop.convert("L").getextrema()[0] > 235:
@@ -245,14 +248,14 @@ def extract_vector_figures(
                     try:
                         tp.close()
                     except Exception:
-                        pass
+                        logger.debug("Closing pdfium text page failed", exc_info=True)
             except Exception:
                 continue
     finally:
         try:
             doc.close()
         except Exception:
-            pass
+            logger.debug("Closing pdfium document failed", exc_info=True)
     return added
 
 

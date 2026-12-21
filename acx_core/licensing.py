@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -9,6 +10,8 @@ import urllib.request
 
 from acx_core.paths import APP_DIR
 from acx_core.version import APP_VERSION
+
+logger = logging.getLogger(__name__)
 
 try:
     import acx_online
@@ -81,7 +84,7 @@ def load_license_text():
                 with open(fpath, "r", encoding="utf-8") as f:
                     return f.read()
             except Exception:
-                pass
+                logger.debug("Failed to read license file", exc_info=True)
     return (
         "Aquarius Codex Pro — Non-Commercial License\n"
         "Copyright (c) 2026 Michał Chałupczak (@jogin87)."

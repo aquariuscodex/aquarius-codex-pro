@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -36,6 +37,8 @@ from acx_core.shared.html_utils import (
     _strip_running_header_digits,
 )
 from acx_core.shared.latex import repair_latex_control_chars
+
+logger = logging.getLogger(__name__)
 
 _DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False, "timed_out_hashes": set()}
 _DOCLING_LOCK = threading.Lock()
@@ -78,15 +81,15 @@ def _docling_state_load(chunk_pdf_path: str) -> None:
         elif _DOCLING_STATE["formula_off"]:
             print("  🧪 Docling bez rozpoznawania wzorów dla tej książki (zapamiętane z poprzedniej sesji).", flush=True)
     except Exception:
-        pass
+        logger.debug("Loading Docling state file failed", exc_info=True)
 
 
 def _docling_state_save(chunk_pdf_path: str) -> None:
     try:
         with open(_docling_state_path(chunk_pdf_path), "w", encoding="utf-8") as fh:
             json.dump({"formula_off": _DOCLING_STATE["formula_off"], "off": _DOCLING_STATE["off"]}, fh)
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się zapisać stanu Docling dla książki: %s", err)
 
 
 def _docling_pics_cache_path(chunk_pdf_path: str, scientific_mode: bool = False) -> str:
@@ -107,7 +110,7 @@ def load_docling_pics(chunk_pdf_path: str, scientific_mode: bool = False) -> lis
         if isinstance(data, list) and all(isinstance(d, dict) for d in data):
             return data
     except Exception:
-        pass
+        logger.debug("Loading cached Docling pictures failed", exc_info=True)
     return None
 
 def is_index_text(text: str) -> bool:
@@ -349,7 +352,7 @@ def extract_pages_raw_text(
                     try:
                         raw_p, _ = restore_scripts_in_text(raw_p, pdf_script_map(pdf_path, p_num, p_num))
                     except Exception:
-                        pass
+                        logger.debug("Restoring super/subscripts in raw page text failed", exc_info=True)
                 pages_text.append(raw_p)
         return "\n\n".join(pages_text).strip()
     except Exception:
@@ -547,7 +550,7 @@ def extract_pdf_markdown_docling(
             try:
                 fut.result(timeout=900)  # czekamy na konwersję z tła zamiast liczyć drugi raz
             except Exception:
-                pass
+                logger.debug("Background Docling prefetch failed", exc_info=True)
     elif os.path.exists(cache_md) and os.path.getsize(cache_md) > 0:
         return ""
 
@@ -569,16 +572,16 @@ def extract_pdf_markdown_docling(
                 try:
                     with open(cache_md, "w", encoding="utf-8") as fc:
                         fc.write(md_out)
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.warning("Nie udało się zapisać pliku cache Markdown Docling: %s", err)
                 cached_pics = cached_payload.get("pics")
                 if isinstance(cached_pics, list):
                     try:
                         pics_cache_p = _docling_pics_cache_path(chunk_pdf_path, scientific_mode=runtime.SCIENTIFIC_MODE)
                         with open(pics_cache_p, "w", encoding="utf-8") as fp:
                             json.dump(cached_pics, fp)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.warning("Nie udało się zapisać cache obrazów Docling: %s", err)
                 if not _prefetch:
                     print(f"  ⚡ Cache stron SHA-256 ({chunk_hash[:8]}): wczytano wynik Doclinga bez ponownego skanowania.")
 
@@ -665,8 +668,8 @@ def extract_pdf_markdown_docling(
                     try:
                         with open(cache_md, "w", encoding="utf-8") as fc:
                             fc.write(md_out)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.warning("Nie udało się zapisać pliku cache Markdown Docling: %s", err)
                     pics_saved = None
                     if os.path.exists(pics_tmp):
                         try:
@@ -689,8 +692,8 @@ def extract_pdf_markdown_docling(
                                 },
                                 kind=cache_kind,
                             )
-                        except Exception:
-                            pass
+                        except Exception as err:
+                            logger.warning("Nie udało się zapisać wyniku Docling w cache: %s", err)
             with _DOCLING_LOCK:
                 _DOCLING_STATE["timeouts"] = 0
         except subprocess.TimeoutExpired:
@@ -728,7 +731,7 @@ def extract_pdf_markdown_docling(
                 if os.path.exists(_tmp):
                     try:
                         os.remove(_tmp)
-                    except Exception:
+                    except Exception:  # intentionally silent: best-effort temp file cleanup
                         pass
 
     # v1.7.9zs: indeksy górne/dolne także w Markdownie Doclinga (chemia „H2O”, „Sm3+”, „1s22s22p6”)
@@ -740,7 +743,7 @@ def extract_pdf_markdown_docling(
                 if _n_sc:
                     print(f"  ⁿ Odtworzono indeksy górne/dolne z układu PDF: {_n_sc} (np. „1s²2s²”, „H₂O”, „x¹²”).", flush=True)
         except Exception:
-            pass
+            logger.debug("Restoring super/subscripts in Docling markdown failed", exc_info=True)
     if running_headers and md_out:
         kept_lines = []
         for ln in md_out.splitlines():

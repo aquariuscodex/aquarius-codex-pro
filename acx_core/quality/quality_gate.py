@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import os
 import re
 from bs4 import BeautifulSoup
@@ -32,6 +33,8 @@ from acx_core.shared.lang_detect import (
     get_script_profile,
 )
 from acx_core.shared.latex import _escape_latex_in_json_text
+
+logger = logging.getLogger(__name__)
 
 
 _QG_PT_UNIQUE_MARKERS = {
@@ -873,7 +876,7 @@ def _qg_try_instant_dedupe_file(html_path: str) -> int:
                 deduped_list = [_para_html]
                 removed += _para_n
         except Exception:
-            pass
+            logger.debug("Failed to remove paraphrased repeats", exc_info=True)
         if removed > 0:
             out_full = f"<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body>\n{deduped_list[0]}\n</body></html>"
             with open(html_path, "w", encoding="utf-8") as f:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import html as html_lib
 import io
+import logging
 import os
 import re
 import subprocess
@@ -21,6 +22,8 @@ from acx_core.builders.html_builder import (
     WATERMARK_EVERY_N_PAGES,
     WATERMARK_OPACITY,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_annot_target_page(reader: PdfReader, annot_obj) -> int | None:
@@ -58,7 +61,7 @@ def _pdf_open_with_bookmarks_panel(writer) -> None:
         if "/Outlines" in root:
             root[NameObject("/PageMode")] = NameObject("/UseOutlines")
     except Exception:
-        pass
+        logger.debug("Could not set PDF PageMode to UseOutlines", exc_info=True)
 
 
 def inject_pdf_bookmarks(pdf_path: str, toc_meta: list[tuple[int, str, str]], has_cover: bool) -> bool:
@@ -343,7 +346,7 @@ img {{ width: 58%; height: auto; opacity: {opacity}; }}
             if os.path.exists(tmp_f):
                 try:
                     os.remove(tmp_f)
-                except Exception:
+                except Exception:  # intentionally silent: best-effort temp file cleanup
                     pass
 
 
@@ -422,7 +425,7 @@ def compress_pdf_images(pdf_path: str, quality: int = PDF_IMAGE_JPEG_QUALITY, mi
             try:
                 page.compress_content_streams()
             except Exception:
-                pass
+                logger.debug("Compressing PDF page content stream failed", exc_info=True)
         # podmienione grafiki i stare strumienie zostają w pliku jako „sieroty” — usuń je przed zapisem
         import io
         buf = io.BytesIO()
@@ -442,7 +445,7 @@ def compress_pdf_images(pdf_path: str, quality: int = PDF_IMAGE_JPEG_QUALITY, mi
         try:
             if os.path.exists(tmp_out):
                 os.remove(tmp_out)
-        except Exception:
+        except Exception:  # intentionally silent: best-effort temp file cleanup
             pass
         return 0, before, before
 
@@ -498,7 +501,7 @@ html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; background: tran
             if os.path.exists(tmp_f):
                 try:
                     os.remove(tmp_f)
-                except Exception:
+                except Exception:  # intentionally silent: best-effort temp file cleanup
                     pass
 
 
@@ -538,5 +541,5 @@ def apply_pdf_invisible_signature(pdf_path: str, tag: str = FINGERPRINT_TAG) -> 
         if os.path.exists(tmp_out):
             try:
                 os.remove(tmp_out)
-            except Exception:
+            except Exception:  # intentionally silent: best-effort temp file cleanup
                 pass

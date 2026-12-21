@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import re
 import socket
@@ -22,6 +23,8 @@ from acx_core.llm.router import (
     is_rate_limit_error,
     wait_for_rate_limit,
 )
+
+logger = logging.getLogger(__name__)
 
 _ORIG_URLOPEN = urllib.request.urlopen
 
@@ -282,7 +285,7 @@ def _read_sse_chat_response(
                         elapsed_s = time.monotonic() - t_stream_start
                         try:
                             resp.close()
-                        except Exception:
+                        except Exception:  # intentionally silent: closing aborted stream
                             pass
                         print(
                             f"  🛑 Przerwano strumień SSE w locie: przekroczony limit ×{max_char_mult:.1f} "
@@ -297,7 +300,7 @@ def _read_sse_chat_response(
                             elapsed_s = time.monotonic() - t_stream_start
                             try:
                                 resp.close()
-                            except Exception:
+                            except Exception:  # intentionally silent: closing aborted stream
                                 pass
                             print(
                                 f"  🛑 Przerwano strumień SSE w locie: wykryto zapętlenie ({total_chars} zn.) po {elapsed_s:.0f} s",
@@ -339,7 +342,7 @@ def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: li
             try:
                 err_body = e.read().decode("utf-8", errors="ignore")
             except Exception:
-                pass
+                logger.debug("Failed to read HTTP error body", exc_info=True)
             if err_body.lstrip().lower().startswith(("<!doctype", "<html")):
                 _t = re.search(r"<title>(.*?)</title>", err_body, flags=re.IGNORECASE | re.DOTALL)
                 err_body = re.sub(r"\s+", " ", _t.group(1)).strip() if _t else "HTML error page"
@@ -366,7 +369,7 @@ def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: li
                     if req.data:
                         req_model = str(json.loads(req.data.decode("utf-8")).get("model") or "")
                 except Exception:
-                    pass
+                    logger.debug("Failed to read model name from request", exc_info=True)
                 if req_model:
                     _mark_model_dead(base_u, req_model, "HTTP 404 model_not_found")
             raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
@@ -451,7 +454,7 @@ def safe_chat_completion(
             try:
                 err_body = e.read().decode("utf-8", errors="ignore")
             except Exception:
-                pass
+                logger.debug("Failed to read HTTP error body", exc_info=True)
             low_body = err_body.lower()
 
             if e.code == 400 and not fallback_stripped:

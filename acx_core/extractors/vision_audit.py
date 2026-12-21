@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import difflib
 import io
 import json
+import logging
 import re
 from typing import Callable
 
@@ -19,6 +20,8 @@ try:
     import pypdfium2 as pdfium
 except ImportError:
     pdfium = None  # type: ignore[assignment]
+
+logger = logging.getLogger(__name__)
 
 _FORMULA_VISION_CHAIN: list[dict] = []
 
@@ -101,7 +104,7 @@ def _audit_render_pages(pdf_path: str, pages: list[int], max_side: int = 900) ->
         try:
             doc.close()
         except Exception:
-            pass
+            logger.debug("Closing pdfium document failed", exc_info=True)
     return out
 
 
@@ -140,7 +143,7 @@ def _audit_parse(raw: str) -> dict | None:
                 if isinstance(data, dict) and isinstance(data.get("pages"), list) and data["pages"]:
                     return data
             except Exception:
-                pass
+                logger.debug("Parsing audit JSON failed", exc_info=True)
         return None
     return {"pages": pages, "kind": kind, "chapter_numbering": numbering}
 
@@ -484,7 +487,7 @@ def vision_translate_pdf_pages(
         try:
             doc.close()
         except Exception:
-            pass
+            logger.debug("Closing pdfium document failed", exc_info=True)
     return "\n\n".join(pages_md).strip()
 
 

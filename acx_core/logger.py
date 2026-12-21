@@ -50,7 +50,7 @@ class TeeLogger:
         self._term_thread.start()
         try:
             atexit.register(self._drain_quick)
-        except Exception:
+        except Exception:  # intentionally silent: logger internals; atexit registration is best-effort
             pass
 
     def _drain_quick(self) -> None:
@@ -116,7 +116,7 @@ class TeeLogger:
                 if not self.log_file.closed:
                     self.log_file.flush()
                     self.log_file.close()
-            except Exception:
+            except Exception:  # intentionally silent: closing log file at shutdown (logging from logger risks recursion)
                 pass
 
 
