@@ -25,6 +25,7 @@ v2.0.0 (Current)
 + ⏱️ Time/cost estimator in the Book Profile window, beta illustration label translation module (≥ 85% confidence gate), Quick Start 3-page sample button, Free/Pro licensing flags, and 92 automated `pytest` tests.
 + 🖼️ Illustration labels (beta) fixed: proven read protocol with box verification, glossary-aware translation, only letter pixels replaced (leader lines kept), read errors no longer poison the cache.
 + 🖼️ Illustration labels: “all or nothing” (an illustration is translated only as a whole), more accurate box verification, photos without text no longer stop the stage.
++ 🖼️ Illustration labels: a label the translator left untranslated (“Molar mass” → “Molar mass”) keeps the whole illustration original (formulas, proper names and short words may still stay unchanged).
 
 v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).

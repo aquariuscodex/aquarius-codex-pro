@@ -357,6 +357,36 @@ class TestImageLabelsV2:
         res2 = replace_image_labels_safe(str(src), str(tmp_path / "fig2.png"), labels2, target_lang="pl")
         assert res2["applied"] is False
 
+    def test_untranslated_label_keeps_whole_illustration_original(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, replace_image_labels_safe, same_text_allowed
+
+        src = tmp_path / "fig.png"
+        boxes = _label_image(src, ["Drop of oil", "Molar mass"])
+        out = tmp_path / "fig_pl.png"
+        labels = [LabelBox("Drop of oil", "Kropla oleju", tuple(boxes[0]), 0.95),
+                  LabelBox("Molar mass", "Molar mass", tuple(boxes[1]), 0.95)]  # translator returned the input
+        res = replace_image_labels_safe(str(src), str(out), labels, target_lang="pl")
+        assert res["applied"] is False and res["reason"] == "not_all_labels"
+        assert labels[1].status == "untranslated" and "Molar mass: untranslated" in res["failed"]
+        assert out.read_bytes() == src.read_bytes()
+        for t in ("Gas", "KCl", "Tucson", "NASA", "H2O"):
+            assert same_text_allowed(t), t
+        for t in ("Molar mass", "Temperature change", "pressure"):
+            assert not same_text_allowed(t), t
+
+    def test_same_short_words_names_and_formulas_do_not_block(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, replace_image_labels_safe
+
+        src = tmp_path / "fig.png"
+        texts = ["Drop of oil", "Gas", "KCl", "Tucson"]
+        boxes = _label_image(src, texts)
+        out = tmp_path / "fig_pl.png"
+        trs = ["Kropla oleju", "Gas", "KCl", "Tucson"]
+        labels = [LabelBox(t, tr, tuple(b), 0.95) for t, tr, b in zip(texts, trs, boxes)]
+        res = replace_image_labels_safe(str(src), str(out), labels, target_lang="pl")
+        assert res["applied"] is True and res["replaced"] == 1
+        assert [lb.status for lb in labels] == ["replaced", "same", "same", "same"]
+
     def test_second_look_snaps_offset_model_box(self):
         from acx_core.builders import image_translate as it
 

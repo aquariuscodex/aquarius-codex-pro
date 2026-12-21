@@ -880,6 +880,25 @@ def subscript_formulas(text: str) -> str:
     return re.sub(r"[A-Za-z0-9]+", fix, text or "")
 
 
+def same_text_allowed(text: str) -> bool:
+    """True when a label may legitimately stay identical in the translation: formulas / symbols ('KCl'),
+    one proper name or acronym ('Tucson', 'NASA') and one short word of up to 4 letters ('Gas').
+    Any other label returned unchanged by the translator ('Molar mass' -> 'Molar mass') is 'untranslated',
+    which keeps the whole illustration original (all or nothing)."""
+    t = (text or "").strip()
+    if not t or _formula_like(t):
+        return True
+    toks = t.split()
+    words = re.findall(r"[^\W\d_]+", t)
+    if len(toks) != 1 or len(words) != 1:
+        return False
+    w = words[0]
+    if len(w) <= 4:
+        return True
+    # proper name / acronym; a long capitalised "word" is more likely OCR-glued words ('Molarmass')
+    return (w.isupper() or w[0].isupper()) and len(w) <= 14
+
+
 def replace_image_labels_safe(
     src_image_path: str,
     out_image_path: str,
@@ -917,13 +936,14 @@ def replace_image_labels_safe(
         taken: list = []
         replaced = 0
         for lb in sorted(labels, key=lambda x: (x.bbox[1], x.bbox[0])):
-            if lb.status in ("replaced", "verify_failed", "skip_space", "box_mismatch", "rolled_back"):
+            if lb.status in ("replaced", "verify_failed", "skip_space", "box_mismatch", "rolled_back", "untranslated"):
                 lb.status = ""  # a second pass starts again from the same labels
             if not _is_label_ready(lb, min_confidence=min_confidence):
                 lb.status = lb.status or "not_ready"
                 continue
             if _norm_txt(lb.translation) == _norm_txt(lb.text):
-                lb.status = "same"
+                # 'same' only for texts identical in both languages; anything else was not translated
+                lb.status = "same" if same_text_allowed(lb.text) else "untranslated"
                 continue
             lb.translation = subscript_formulas(lb.translation)
             if re.search(r"\S{25,}", lb.translation or ""):
