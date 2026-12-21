@@ -14,7 +14,14 @@ from typing import Callable
 from bs4 import BeautifulSoup
 
 from acx_core.extractors.media_extractor import _NON_VISION_ENGINES, _is_likely_vision_engine
+from acx_core.extractors.page_scan import (
+    layout_hash_distance,
+    load_page_audit_json,
+    save_page_audit_json,
+    scan_all_pages,
+)
 from acx_core.llm.client import safe_chat_completion
+from acx_core.logger import emit_progress
 
 try:
     import pypdfium2 as pdfium
@@ -181,10 +188,58 @@ def _audit_call_batch(chain: list[dict], items: list[tuple[int, str]]) -> dict |
     return None
 
 
-def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict]) -> dict:
+def vision_book_audit(
+    pdf_path: str,
+    total_pages: int,
+    vision_chain: list[dict],
+    audit_file: str = "",
+    progress: dict | None = None,
+    progress_file: str = "",
+    save_progress_fn: Callable | None = None,
+    mode: str = "",
+    call_batch_fn: Callable | None = None,
+) -> dict:
+    """Audit book pages with Vision: 'full' mode (all pages via mosaic sheets + contradiction check + ranges)
+    or 'fast' mode (~21 sampled pages)."""
+    from acx_core import runtime
+
+    resolved_mode = (mode or getattr(runtime, "VISION_AUDIT_MODE", "full") or "full").strip().lower()
+    if resolved_mode not in ("full", "fast"):
+        resolved_mode = "full"
+
     chain = [e for e in (vision_chain or []) if _is_likely_vision_engine(e)]
-    if not chain or not pdf_path.lower().endswith(".pdf"):
+    if (not chain and call_batch_fn is None) or not pdf_path.lower().endswith(".pdf"):
         return {}
+
+    if resolved_mode == "fast":
+        return _vision_book_audit_fast(
+            pdf_path=pdf_path,
+            total_pages=total_pages,
+            chain=chain,
+            audit_file=audit_file,
+            call_batch_fn=call_batch_fn,
+        )
+
+    return _vision_book_audit_full(
+        pdf_path=pdf_path,
+        total_pages=total_pages,
+        chain=chain,
+        audit_file=audit_file,
+        progress=progress,
+        progress_file=progress_file,
+        save_progress_fn=save_progress_fn,
+        call_batch_fn=call_batch_fn,
+    )
+
+
+def _vision_book_audit_fast(
+    pdf_path: str,
+    total_pages: int,
+    chain: list[dict],
+    audit_file: str = "",
+    call_batch_fn: Callable | None = None,
+) -> dict:
+    batch_caller = call_batch_fn or _audit_call_batch
     pages = _audit_sample_pages(total_pages)
     rendered = _audit_render_pages(pdf_path, pages, max_side=768)
     if not rendered:
@@ -195,10 +250,10 @@ def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict])
     notes: list[str] = []
     engine = ""
     order = sorted(rendered)
-    step = 2 if (chain[0].get("api_url") or "").lower().startswith("http://") else 4
+    step = 2 if (chain and (chain[0].get("api_url") or "").lower().startswith("http://")) else 4
     for i in range(0, len(order), step):
         batch = [(pg, rendered[pg][0]) for pg in order[i:i + step]]
-        data = _audit_call_batch(chain, batch)
+        data = batch_caller(chain, batch)
         if not data:
             continue
         engine = engine or data.get("_engine", "")
@@ -220,30 +275,561 @@ def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict])
     if not page_info:
         return {}
 
-    def _ptype(pg: int) -> str:
-        t = str((page_info.get(pg) or {}).get("type") or "").strip().lower()
-        return t if t in _AUDIT_PAGE_TYPES else ""
+    scan_stub = [
+        {
+            "page": pg,
+            "char_count": rendered.get(pg, ("", 100))[1],
+            "image_count": int((page_info.get(pg) or {}).get("figures") or 0),
+            "image_area_share": 0.8 if rendered.get(pg, ("", 100))[1] < 40 else 0.0,
+            "vector_count": 0,
+            "is_scan": rendered.get(pg, ("", 100))[1] < 40 and pg > 1,
+            "text_density": 10.0,
+            "layout_hash": "0000000000000000",
+            "formula_char_count": 2 if (page_info.get(pg) or {}).get("formulas") else 0,
+            "has_formula_chars": bool((page_info.get(pg) or {}).get("formulas")),
+            "table_count": 1 if (page_info.get(pg) or {}).get("tables") else 0,
+        }
+        for pg in sorted(page_info)
+    ]
+    prof = build_book_profile_from_audit(
+        total_pages=total_pages,
+        scan_pages=scan_stub,
+        vision_pages=page_info,
+        kinds=kinds,
+        numbering=numbering,
+        notes=notes,
+        engine=engine,
+        audit_mode="fast",
+    )
+    if audit_file:
+        ad = load_page_audit_json(audit_file)
+        for pg, info in page_info.items():
+            ad.setdefault("vision", {})[str(pg)] = info
+        ad["zakresy"] = prof.get("zakresy") or []
+        save_page_audit_json(audit_file, ad)
+    return prof
 
-    body = [pg for pg in page_info if _ptype(pg) == "body"]
-    formula_pages = [pg for pg in body if bool((page_info[pg] or {}).get("formulas"))]
-    figures = sum(int((page_info[pg] or {}).get("figures") or 0) for pg in page_info if str((page_info[pg] or {}).get("figures") or "0").isdigit())
-    captioned = sum(1 for pg in page_info if (page_info[pg] or {}).get("captions"))
-    two_cols = sum(1 for pg in body if int((page_info[pg] or {}).get("columns") or 1) == 2)
-    lists = sum(1 for pg in body if (page_info[pg] or {}).get("numbered_lists"))
-    scanned = sum(1 for pg in body if rendered.get(pg, ("", 0))[1] < 40)
-    p1_text = rendered.get(1, ("", 0))[1]
-    has_cover = _ptype(1) == "cover" or (_ptype(1) in ("", "other", "title") and p1_text < 40 and total_pages > 4)
-    kind = max(set(kinds), key=kinds.count) if kinds else "unknown"
+
+def is_complex_scan_page(scan_entry: dict) -> bool:
+    """True when page has images, formulas, dense vectors, tables, scan, or front-matter pages 1..4."""
+    pg = int(scan_entry.get("page") or 0)
+    if 1 <= pg <= 4:
+        return True
+    if scan_entry.get("is_scan"):
+        return True
+    if int(scan_entry.get("image_count") or 0) > 0 or float(scan_entry.get("image_area_share") or 0.0) >= 0.06:
+        return True
+    if bool(scan_entry.get("has_formula_chars")) or int(scan_entry.get("formula_char_count") or 0) >= 2:
+        return True
+    if int(scan_entry.get("table_count") or 0) > 0:
+        return True
+    if int(scan_entry.get("vector_count") or 0) >= 18:
+        return True
+    return False
+
+
+def plan_audit_sheets(
+    scan_pages: list[dict],
+    done_pages: set[int] | None = None,
+    text_per_sheet: int = 8,
+    complex_per_sheet: int = 2,
+    max_hash_dist: int = 22,
+) -> list[dict]:
+    """Group unaudited pages into mosaic sheets:
+    - plain-text pages of similar layout_hash: 6-8 per sheet (4 cols)
+    - complex pages (images/formulas/tables/scans/front-matter): 2 per sheet at higher resolution (2 cols)
+    """
+    done = done_pages or set()
+    text_cap = max(6, min(8, int(text_per_sheet or 8)))
+    comp_cap = max(1, min(2, int(complex_per_sheet or 2)))
+
+    complex_pages: list[int] = []
+    plain_entries: list[dict] = []
+    for entry in sorted(scan_pages, key=lambda x: int(x.get("page") or 0)):
+        pg = int(entry.get("page") or 0)
+        if pg <= 0 or pg in done:
+            continue
+        if is_complex_scan_page(entry):
+            complex_pages.append(pg)
+        else:
+            plain_entries.append(entry)
+
+    sheets: list[dict] = []
+    for i in range(0, len(complex_pages), comp_cap):
+        chunk = complex_pages[i:i + comp_cap]
+        sheets.append({
+            "pages": chunk,
+            "mode": "complex",
+            "cols": min(2, len(chunk)),
+            "tile_side": 880,
+        })
+
+    # Cluster plain-text pages by similar layout_hash while preserving page locality
+    plain_buckets: list[list[dict]] = []
+    for entry in plain_entries:
+        h = str(entry.get("layout_hash") or "0000000000000000")
+        placed = False
+        for bucket in plain_buckets:
+            if len(bucket) >= text_cap:
+                continue
+            ref_h = str(bucket[0].get("layout_hash") or "0000000000000000")
+            if layout_hash_distance(h, ref_h) <= max_hash_dist:
+                bucket.append(entry)
+                placed = True
+                break
+        if not placed:
+            plain_buckets.append([entry])
+
+    # Merge tiny leftover plain buckets (< 4 pages) together so we do not waste Vision calls on 1-page text sheets
+    full_buckets: list[list[int]] = []
+    small_tail: list[int] = []
+    for bucket in plain_buckets:
+        pgs = [int(e["page"]) for e in bucket]
+        if len(pgs) >= 6:
+            full_buckets.append(pgs)
+        else:
+            small_tail.extend(pgs)
+            while len(small_tail) >= text_cap:
+                full_buckets.append(sorted(small_tail[:text_cap]))
+                small_tail = small_tail[text_cap:]
+    if small_tail:
+        full_buckets.append(sorted(small_tail))
+
+    for pgs in full_buckets:
+        sheets.append({
+            "pages": pgs,
+            "mode": "text",
+            "cols": min(4, max(1, len(pgs))),
+            "tile_side": 480,
+        })
+
+    sheets.sort(key=lambda s: s["pages"][0] if s["pages"] else 0)
+    return sheets
+
+
+def estimate_full_audit_time(
+    sheets: list[dict],
+    is_local: bool = False,
+    avg_sheet_sec: float | None = None,
+) -> dict:
+    """Estimate duration of full Vision mosaic audit before start."""
+    sec_per_sheet = avg_sheet_sec if avg_sheet_sec is not None else (9.0 if is_local else 3.5)
+    total_sheets = len(sheets)
+    total_pages = sum(len(s.get("pages") or []) for s in sheets)
+    est_sec = int(round(total_sheets * sec_per_sheet))
+    if est_sec < 60:
+        human = f"ok. {max(1, est_sec)} s ({total_sheets} arkuszy Vision)"
+    else:
+        mins = max(1, int(round(est_sec / 60.0)))
+        human = f"ok. {mins} min ({total_sheets} arkuszy Vision)"
+    return {
+        "sheets": total_sheets,
+        "pages": total_pages,
+        "seconds": est_sec,
+        "summary": human,
+    }
+
+
+def render_audit_sheet_uri(pdf_path: str, sheet: dict, doc=None) -> str:
+    """Render a numbered mosaic sheet image (JPEG base64 data URI) for a list of page numbers."""
+    if pdfium is None:
+        return ""
+    from PIL import Image, ImageDraw
+
+    pages = [int(p) for p in (sheet.get("pages") or []) if int(p) > 0]
+    if not pages:
+        return ""
+    is_complex = sheet.get("mode") == "complex"
+    tile_side = int(sheet.get("tile_side") or (880 if is_complex else 480))
+    cols = max(1, int(sheet.get("cols") or (2 if is_complex else 4)))
+    scale = 1.65 if is_complex else 0.95
+    header_h = 28
+    pad = 10
+
+    own_doc = False
+    if doc is None:
+        try:
+            doc = pdfium.PdfDocument(pdf_path)
+            own_doc = True
+        except Exception:
+            return ""
+
+    tiles: list[tuple[int, Any]] = []
+    try:
+        for pg in pages:
+            if pg - 1 >= len(doc):
+                continue
+            try:
+                pil = doc[pg - 1].render(scale=scale).to_pil().convert("RGB")
+                pil.thumbnail((tile_side, tile_side))
+                tiles.append((pg, pil))
+            except Exception:
+                continue
+    finally:
+        if own_doc:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+    if not tiles:
+        return ""
+
+    cell_w = max(im.width for _, im in tiles) + 4
+    cell_h = max(im.height for _, im in tiles) + header_h + 4
+    rows = (len(tiles) + cols - 1) // cols
+    canvas_w = pad + cols * (cell_w + pad)
+    canvas_h = pad + rows * (cell_h + pad)
+
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (226, 232, 240))
+    draw = ImageDraw.Draw(canvas)
+
+    for idx, (pg, im) in enumerate(tiles):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (cell_w + pad)
+        y0 = pad + r * (cell_h + pad)
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + cell_h], fill=(255, 255, 255), outline=(51, 65, 85), width=2)
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h], fill=(15, 23, 42))
+        draw.text((x0 + 8, y0 + 6), f"PAGE P{pg}", fill=(255, 255, 255))
+        img_x = x0 + (cell_w - im.width) // 2
+        img_y = y0 + header_h + 2
+        canvas.paste(im, (img_x, img_y))
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=80 if is_complex else 72)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _audit_call_sheet(chain: list[dict], pages: list[int], sheet_uri: str) -> dict | None:
+    """Call Vision chain with a single mosaic sheet containing numbered tiles P<page>."""
+    pages_csv = ", ".join(f"P{p}" for p in pages)
+    prompt_text = (
+        _AUDIT_PROMPT
+        + f"\nThis image is a mosaic grid of {len(pages)} numbered book page tiles ({pages_csv}). "
+        "Each tile has a dark top bar labeled 'PAGE P<number>'. "
+        f"Write exactly one P<page>|... line for EVERY tile shown: {', '.join(str(p) for p in pages)}."
+    )
+    content = [
+        {"type": "text", "text": prompt_text},
+        {"type": "image_url", "image_url": {"url": sheet_uri}},
+    ]
+    for eng in chain:
+        u, k, m = eng["api_url"], eng["api_key"], eng["model_id"]
+        if (u.rstrip("/").lower(), m.lower()) in _NON_VISION_ENGINES:
+            continue
+        is_local = u.lower().startswith("http://")
+        payload = {"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 2500, "temperature": 0.0}
+        try:
+            raw = safe_chat_completion(
+                u, k, payload,
+                idle_timeout=180 if is_local else 90,
+                total_timeout=420 if is_local else 180,
+                max_retries=1, use_stream=False, apply_controls=True, apply_temperature=False,
+            ) or ""
+        except Exception as exc:
+            low_e = str(exc).lower()
+            if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "unsupported",
+                                            "content.type", '"1210"', "404", "model_not_found", "does not exist")):
+                _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
+            print(f"   ↪ Audyt (arkusz): {m} — błąd: {str(exc)[:90]}", flush=True)
+            continue
+        data = _audit_parse(raw)
+        if data:
+            data["_engine"] = m
+            return data
+    return None
+
+
+def find_audit_contradictions(scan_pages: list[dict], vision_pages: dict[int, dict]) -> list[dict]:
+    """Compare fast scan (2A) vs Vision results (2B) without AI to select pages needing single high-res re-read (2C)."""
+    contradictions: list[dict] = []
+    for scan in sorted(scan_pages, key=lambda s: int(s.get("page") or 0)):
+        pg = int(scan.get("page") or 0)
+        if pg <= 0:
+            continue
+        vis = vision_pages.get(pg)
+        if not isinstance(vis, dict):
+            contradictions.append({"page": pg, "reasons": ["missing_vision"]})
+            continue
+
+        reasons: list[str] = []
+        v_type = str(vis.get("type") or "").strip().lower()
+        v_figs = int(vis.get("figures") or 0)
+        v_formulas = bool(vis.get("formulas"))
+
+        img_share = float(scan.get("image_area_share") or 0.0)
+        char_count = int(scan.get("char_count") or 0)
+        is_scan = bool(scan.get("is_scan"))
+        has_f_chars = bool(scan.get("has_formula_chars")) or int(scan.get("formula_char_count") or 0) >= 3
+
+        # 1. Vision says 0 pictures, while non-scan page has an image covering > 10% of page area
+        if v_figs == 0 and img_share > 0.10 and not is_scan and v_type not in ("cover", "blank"):
+            reasons.append("image_over_10pct_but_vision_0_figures")
+
+        # 2. Vision says 'body', while page has neither text nor scan/image
+        if v_type == "body" and char_count < 20 and not is_scan and img_share < 0.10:
+            reasons.append("vision_body_on_empty_page")
+
+        # 3. Text layer has clear formula symbols, while Vision says 0 formulas
+        if has_f_chars and not v_formulas and v_type in ("body", "notes", "other", ""):
+            reasons.append("formula_chars_in_text_but_vision_0_formulas")
+
+        # 4. Page is a full-page scan, while Vision classified it as 'blank'
+        if is_scan and v_type == "blank":
+            reasons.append("scanned_page_marked_blank")
+
+        if reasons:
+            contradictions.append({"page": pg, "reasons": reasons})
+    return contradictions
+
+
+def build_homogeneous_ranges(scan_pages: list[dict], vision_pages: dict[int, dict]) -> list[dict]:
+    """Segment the book into homogeneous page ranges based on page types, formula/table/image density, columns & scans (2D)."""
+    if not scan_pages:
+        return []
+    ordered_scans = sorted(scan_pages, key=lambda s: int(s.get("page") or 0))
+    total = len(ordered_scans)
+
+    page_rows: list[dict] = []
+    for idx, sc in enumerate(ordered_scans):
+        pg = int(sc.get("page") or (idx + 1))
+        vis = vision_pages.get(pg) or {}
+        ptype = str(vis.get("type") or "").strip().lower()
+        if ptype not in _AUDIT_PAGE_TYPES:
+            if pg == 1 and (sc.get("is_scan") or float(sc.get("image_area_share") or 0) > 0.5):
+                ptype = "cover"
+            elif int(sc.get("char_count") or 0) < 15 and not sc.get("is_scan") and float(sc.get("image_area_share") or 0) < 0.05:
+                ptype = "blank"
+            else:
+                ptype = "body"
+        has_form = bool(vis.get("formulas")) or bool(sc.get("has_formula_chars"))
+        has_tab = bool(vis.get("tables")) or int(sc.get("table_count") or 0) > 0
+        figs = max(int(vis.get("figures") or 0), 1 if (not sc.get("is_scan") and float(sc.get("image_area_share") or 0) > 0.10) else 0)
+        cols = int(vis.get("columns") or 1) or 1
+        lists = bool(vis.get("numbered_lists"))
+        is_scan = bool(sc.get("is_scan"))
+        page_rows.append({
+            "page": pg,
+            "type": ptype,
+            "formulas": has_form,
+            "tables": has_tab,
+            "figures": figs,
+            "columns": cols,
+            "numbered_lists": lists,
+            "is_scan": is_scan,
+        })
+
+    # Determine page regimes with local density smoothing for body pages
+    regimes: list[str] = []
+    front_cutoff = min(total, max(8, int(total * 0.12)))
+    in_leading_front = True
+    for i, row in enumerate(page_rows):
+        pt = row["type"]
+        if in_leading_front and i < front_cutoff and pt in ("cover", "title", "imprint", "toc", "blank"):
+            regimes.append("front_matter")
+            continue
+        if pt in ("body", "index", "bibliography", "notes"):
+            in_leading_front = False
+
+        if pt == "toc" and i < front_cutoff:
+            regimes.append("front_matter")
+        elif pt == "index":
+            regimes.append("index")
+        elif pt == "bibliography":
+            regimes.append("bibliography")
+        elif pt == "notes":
+            regimes.append("notes")
+        else:
+            w_lo = max(0, i - 3)
+            w_hi = min(total, i + 4)
+            win = [r for r in page_rows[w_lo:w_hi] if r["type"] not in ("cover", "title", "imprint", "toc", "index", "bibliography")]
+            w_len = max(1, len(win))
+            ft_rate = sum(1 for r in win if r["formulas"] or r["tables"]) / w_len
+            fig_rate = sum(1 for r in win if r["figures"] > 0) / w_len
+            scan_rate = sum(1 for r in win if r["is_scan"]) / w_len
+            col2_rate = sum(1 for r in win if r["columns"] == 2) / w_len
+
+            if scan_rate >= 0.6:
+                regimes.append("scanned")
+            elif ft_rate >= 0.45:
+                regimes.append("formulas_tables")
+            elif col2_rate >= 0.6:
+                regimes.append("two_column")
+            elif fig_rate >= 0.14:
+                regimes.append("illustrated_text")
+            else:
+                regimes.append("plain_text")
+
+    # Smooth isolated 1-2 page body regime blips between identical neighbors
+    for _ in range(2):
+        i = 1
+        while i < len(regimes) - 1:
+            if regimes[i] not in ("front_matter", "index", "bibliography", "notes"):
+                if regimes[i - 1] == regimes[i + 1] and regimes[i] != regimes[i - 1]:
+                    regimes[i] = regimes[i - 1]
+                elif (
+                    i + 2 < len(regimes)
+                    and regimes[i] == regimes[i + 1]
+                    and regimes[i - 1] == regimes[i + 2]
+                    and regimes[i] != regimes[i - 1]
+                    and regimes[i + 1] not in ("front_matter", "index", "bibliography", "notes")
+                ):
+                    regimes[i] = regimes[i - 1]
+                    regimes[i + 1] = regimes[i - 1]
+            i += 1
+
+    raw_spans: list[tuple[str, list[dict]]] = []
+    for reg, row in zip(regimes, page_rows):
+        if raw_spans and raw_spans[-1][0] == reg:
+            raw_spans[-1][1].append(row)
+        else:
+            raw_spans.append((reg, [row]))
+
+    zakresy: list[dict] = []
+    for reg, rows in raw_spans:
+        p_start = rows[0]["page"]
+        p_end = rows[-1]["page"]
+        span_len = max(1, len(rows))
+        f_pages = sum(1 for r in rows if r["formulas"])
+        t_pages = sum(1 for r in rows if r["tables"])
+        figs_total = sum(int(r["figures"]) for r in rows)
+        fig_pages = sum(1 for r in rows if r["figures"] > 0)
+        scan_pages_cnt = sum(1 for r in rows if r["is_scan"])
+        col2_cnt = sum(1 for r in rows if r["columns"] == 2)
+        lists_cnt = sum(1 for r in rows if r["numbered_lists"])
+
+        types_present = {r["type"] for r in rows}
+        if reg == "front_matter":
+            parts = []
+            if "cover" in types_present or "title" in types_present:
+                parts.append("okładka")
+            if "imprint" in types_present:
+                parts.append("metryka")
+            if "toc" in types_present:
+                parts.append("spis treści")
+            desc = "+".join(parts) if parts else "strony wstępne"
+        elif reg == "index":
+            desc = "indeks"
+        elif reg == "bibliography":
+            desc = "bibliografia"
+        elif reg == "notes":
+            desc = "przypisy"
+        elif reg == "scanned":
+            desc = "skany stron (OCR/Vision)"
+        elif reg == "formulas_tables":
+            if f_pages and t_pages:
+                desc = "tabele i wzory"
+            elif f_pages:
+                desc = "tekst ze wzorami"
+            else:
+                desc = "tabele i zestawienia"
+        elif reg == "two_column":
+            desc = "układ dwukolumnowy"
+        elif reg == "illustrated_text":
+            every_n = max(1, round(span_len / max(1, fig_pages)))
+            desc = "tekst z ilustracjami" if every_n <= 1 else f"tekst z ilustracjami co ~{every_n} stron"
+        else:
+            desc = "tekst"
+
+        sci_rec = bool(f_pages / span_len >= 0.25 or reg == "formulas_tables" and f_pages > 0)
+        careful_rec = bool(sci_rec or t_pages / span_len >= 0.20 or lists_cnt / span_len >= 0.35)
+        recs_local: list[str] = []
+        if sci_rec:
+            recs_local.append("scientific")
+        if careful_rec:
+            recs_local.append("careful_filters")
+        if figs_total > 0:
+            recs_local.append("translate_image_labels")
+
+        p_lbl = f"s. {p_start}" if p_start == p_end else f"s. {p_start}–{p_end}"
+        zakresy.append({
+            "start_page": p_start,
+            "end_page": p_end,
+            "pages_count": span_len,
+            "kind": reg,
+            "description": desc,
+            "label": f"{p_lbl} {desc}",
+            "formulas_pages": f_pages,
+            "tables_pages": t_pages,
+            "figures": figs_total,
+            "scanned_pages": scan_pages_cnt,
+            "two_column_pages": col2_cnt,
+            "numbered_list_pages": lists_cnt,
+            "scientific": sci_rec,
+            "careful_filters": careful_rec,
+            "recommendations": recs_local,
+        })
+    return zakresy
+
+
+def build_book_profile_from_audit(
+    total_pages: int,
+    scan_pages: list[dict],
+    vision_pages: dict[int, dict],
+    kinds: list[str] | None = None,
+    numbering: list[str] | None = None,
+    notes: list[str] | None = None,
+    engine: str = "",
+    audit_mode: str = "full",
+    contradictions_fixed: int = 0,
+    audit_time_estimate: str = "",
+) -> dict:
+    """Compute backward-compatible book_profile dict from full (or fast) page audit + homogeneous ranges (2D)."""
+    scan_by_p = {int(s["page"]): s for s in (scan_pages or []) if int(s.get("page") or 0) > 0}
+    all_seen = sorted(set(vision_pages.keys()) | (set(scan_by_p.keys()) if audit_mode == "full" else set()))
+
+    def _ptype(pg: int) -> str:
+        t = str((vision_pages.get(pg) or {}).get("type") or "").strip().lower()
+        return t if t in _AUDIT_PAGE_TYPES else ("body" if pg in scan_by_p and pg > 1 else "")
+
+    body = [pg for pg in all_seen if _ptype(pg) == "body"]
+    formula_pages = [
+        pg for pg in body
+        if bool((vision_pages.get(pg) or {}).get("formulas")) or bool((scan_by_p.get(pg) or {}).get("has_formula_chars"))
+    ]
+    figures = 0
+    for pg in all_seen:
+        v_fig = (vision_pages.get(pg) or {}).get("figures")
+        if str(v_fig or "0").isdigit() and int(v_fig or 0) > 0:
+            figures += int(v_fig)
+        elif pg not in vision_pages and pg in scan_by_p and not scan_by_p[pg].get("is_scan"):
+            figures += int(scan_by_p[pg].get("image_count") or 0)
+
+    captioned = sum(1 for pg in all_seen if (vision_pages.get(pg) or {}).get("captions"))
+    two_cols = sum(1 for pg in body if int((vision_pages.get(pg) or {}).get("columns") or 1) == 2)
+    lists = sum(1 for pg in body if (vision_pages.get(pg) or {}).get("numbered_lists"))
+    scanned = sum(
+        1 for pg in body
+        if bool((scan_by_p.get(pg) or {}).get("is_scan"))
+        or (pg not in scan_by_p and int((vision_pages.get(pg) or {}).get("_txt_len", 100)) < 40)
+    )
+    p1_chars = int((scan_by_p.get(1) or {}).get("char_count", 100))
+    has_cover = _ptype(1) == "cover" or (_ptype(1) in ("", "other", "title") and p1_chars < 40 and total_pages > 4)
+
+    clean_kinds = [k for k in (kinds or []) if k in _AUDIT_KINDS]
+    kind = max(set(clean_kinds), key=clean_kinds.count) if clean_kinds else "unknown"
     if formula_pages and len(formula_pages) >= max(2, int(len(body) * 0.25)):
         kind = "scientific"
+
+    clean_num = [n for n in (numbering or []) if n in ("word", "digits", "none")]
+    zakresy = build_homogeneous_ranges(list(scan_by_p.values()), vision_pages) if scan_by_p else []
+
+    range_recs: list[str] = []
+    sci_ranges = [z for z in zakresy if z.get("scientific")]
+    if sci_ranges and kind != "scientific":
+        spans_txt = ", ".join(f"s. {z['start_page']}–{z['end_page']}" for z in sci_ranges[:4])
+        range_recs.append(f"tryb naukowy dla zakresów: {spans_txt}")
+
     return {
         "version": _AUDIT_PROFILE_VERSION,
+        "audit_mode": audit_mode,
         "engine": engine,
-        "pages_seen": sorted(page_info),
+        "pages_seen": all_seen,
         "kind": kind,
         "has_cover": bool(has_cover),
-        "imprint_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "imprint"],
-        "toc_pages": [pg for pg in sorted(page_info) if _ptype(pg) == "toc"],
+        "imprint_pages": [pg for pg in all_seen if _ptype(pg) == "imprint"],
+        "toc_pages": [pg for pg in all_seen if _ptype(pg) == "toc"],
         "formula_share": round(len(formula_pages) / max(1, len(body)), 2),
         "figures": figures,
         "captioned_pages": captioned,
@@ -251,9 +837,199 @@ def vision_book_audit(pdf_path: str, total_pages: int, vision_chain: list[dict])
         "numbered_list_pages": lists,
         "scanned_pages": scanned,
         "body_pages_seen": len(body),
-        "chapter_numbering": (max(set(numbering), key=numbering.count) if numbering else ""),
-        "notes": notes[:3],
+        "chapter_numbering": (max(set(clean_num), key=clean_num.count) if clean_num else ""),
+        "notes": list(notes or [])[:3],
+        "zakresy": zakresy,
+        "range_recommendations": range_recs,
+        "contradictions_fixed": contradictions_fixed,
+        "audit_time_estimate": audit_time_estimate,
     }
+
+
+def _vision_book_audit_full(
+    pdf_path: str,
+    total_pages: int,
+    chain: list[dict],
+    audit_file: str = "",
+    progress: dict | None = None,
+    progress_file: str = "",
+    save_progress_fn: Callable | None = None,
+    call_batch_fn: Callable | None = None,
+) -> dict:
+    """4-step full book audit (2A scan -> 2B mosaic Vision -> 2C contradiction re-read -> 2D ranges & profile)."""
+    audit_data = load_page_audit_json(audit_file) if audit_file else {
+        "pages": {}, "vision": {}, "contradictions": {}, "reread_attempted": [], "reread_fixed_count": 0, "zakresy": []
+    }
+
+    # Step 2A: fast scan of ALL pages without AI (resumable every 50 pages)
+    scan_pages = scan_all_pages(pdf_path, audit_file=audit_file, save_every=50)
+    if not scan_pages:
+        return {}
+    audit_data = load_page_audit_json(audit_file) if audit_file else audit_data
+    for sc in scan_pages:
+        audit_data.setdefault("pages", {})[str(sc["page"])] = sc
+
+    # Load previously completed Vision pages (resumable)
+    vision_pages: dict[int, dict] = {}
+    for k_str, v_item in (audit_data.get("vision") or {}).items():
+        if str(k_str).isdigit() and isinstance(v_item, dict):
+            vision_pages[int(k_str)] = v_item
+
+    done_pages: set[int] = set(vision_pages.keys())
+    if isinstance(progress, dict) and isinstance(progress.get("audit_done_pages"), list):
+        # Only mark done if vision data is actually present in audit_data
+        done_pages = {int(p) for p in progress["audit_done_pages"] if int(p) in vision_pages} | set(vision_pages.keys())
+
+    sheets = plan_audit_sheets(scan_pages, done_pages=done_pages)
+    is_local = bool(chain and (chain[0].get("api_url") or "").lower().startswith("http://"))
+    est = estimate_full_audit_time(sheets, is_local=is_local)
+    if sheets:
+        print(
+            f"   🗺️ Pełny audyt Vision: do sprawdzenia {est['pages']}/{total_pages} str. "
+            f"na {est['sheets']} arkuszach ({est['summary']})…",
+            flush=True,
+        )
+
+    kinds: list[str] = list(audit_data.get("kinds") or [])
+    numbering: list[str] = list(audit_data.get("numbering") or [])
+    notes: list[str] = list(audit_data.get("notes") or [])
+    engine = str(audit_data.get("engine") or "")
+
+    doc = None
+    if sheets and call_batch_fn is None and pdfium is not None:
+        try:
+            doc = pdfium.PdfDocument(pdf_path)
+        except Exception:
+            doc = None
+
+    try:
+        for sheet in sheets:
+            sheet_pages = sheet["pages"]
+            if call_batch_fn is not None:
+                # Test hook: passes [(pg, f"sheet:{mode}")] or rendered sheet URI
+                data = call_batch_fn(chain, [(pg, f"sheet:{sheet['mode']}") for pg in sheet_pages])
+            else:
+                uri = render_audit_sheet_uri(pdf_path, sheet, doc=doc)
+                if not uri:
+                    continue
+                data = _audit_call_sheet(chain, sheet_pages, uri)
+            if not data:
+                continue
+
+            engine = engine or str(data.get("_engine") or "")
+            for it in data.get("pages") or []:
+                try:
+                    pg = int(it.get("p"))
+                except Exception:
+                    continue
+                if 1 <= pg <= total_pages:
+                    vision_pages[pg] = it
+                    audit_data.setdefault("vision", {})[str(pg)] = it
+                    done_pages.add(pg)
+
+            k = str(data.get("kind") or "").strip().lower()
+            if k in _AUDIT_KINDS:
+                kinds.append(k)
+            cn = str(data.get("chapter_numbering") or "").strip().lower()
+            if cn in ("word", "digits", "none"):
+                numbering.append(cn)
+            if data.get("notes"):
+                notes.append(str(data["notes"])[:200])
+
+            audit_data["engine"] = engine
+            audit_data["kinds"] = kinds[-30:]
+            audit_data["numbering"] = numbering[-30:]
+            audit_data["notes"] = notes[:5]
+            if audit_file:
+                save_page_audit_json(audit_file, audit_data)
+            if isinstance(progress, dict):
+                progress["audit_done_pages"] = sorted(done_pages)
+                if progress_file and save_progress_fn:
+                    try:
+                        save_progress_fn(progress_file, progress)
+                    except Exception:
+                        logger.debug("Zapis postępu audytu w progress.json nie powiódł się", exc_info=True)
+
+            pct = min(5, max(2, int(2 + 3 * (len(done_pages) / max(1, total_pages)))))
+            emit_progress(pct, f"Audyt: strony {len(done_pages)}/{total_pages}")
+            print(f"   🔍 Audyt: strony {len(done_pages)}/{total_pages}", flush=True)
+    finally:
+        if doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+    if not vision_pages:
+        return {}
+
+    # Step 2C: Contradiction check (scan vs Vision) and max 1 single-page high-res re-read
+    contradictions = find_audit_contradictions(scan_pages, vision_pages)
+    already_retried = {int(p) for p in (audit_data.get("reread_attempted") or []) if str(p).isdigit()}
+    to_reread = [c for c in contradictions if c["page"] not in already_retried]
+    fixed_count = int(audit_data.get("reread_fixed_count") or 0)
+
+    if to_reread:
+        reread_pages = [c["page"] for c in to_reread]
+        hi_rendered = (
+            {pg: (f"hires:{pg}", 100) for pg in reread_pages}
+            if call_batch_fn is not None
+            else _audit_render_pages(pdf_path, reread_pages, max_side=1350)
+        )
+        single_caller = call_batch_fn or _audit_call_batch
+        newly_fixed = 0
+        for item_c in to_reread:
+            pg = item_c["page"]
+            already_retried.add(pg)
+            audit_data.setdefault("contradictions", {})[str(pg)] = item_c["reasons"]
+            if pg not in hi_rendered:
+                continue
+            old_entry = dict(vision_pages.get(pg) or {})
+            res_single = single_caller(chain, [(pg, hi_rendered[pg][0])])
+            if res_single and res_single.get("pages"):
+                matched = next(
+                    (it for it in res_single["pages"] if str(it.get("p") or "").isdigit() and int(it["p"]) == pg),
+                    res_single["pages"][0],
+                )
+                matched["p"] = pg
+                vision_pages[pg] = matched
+                audit_data.setdefault("vision", {})[str(pg)] = matched
+                done_pages.add(pg)
+                if matched != old_entry:
+                    newly_fixed += 1
+
+        fixed_count += newly_fixed
+        audit_data["reread_attempted"] = sorted(already_retried)
+        audit_data["reread_fixed_count"] = fixed_count
+        print(
+            f"   🔎 Kontrola sprzeczności audytu: doczytano pojedynczo {len(to_reread)} str., skorygowano {newly_fixed}.",
+            flush=True,
+        )
+
+    # Step 2D: Homogeneous ranges and full-book profile
+    prof = build_book_profile_from_audit(
+        total_pages=total_pages,
+        scan_pages=scan_pages,
+        vision_pages=vision_pages,
+        kinds=kinds,
+        numbering=numbering,
+        notes=notes,
+        engine=engine,
+        audit_mode="full",
+        contradictions_fixed=fixed_count,
+        audit_time_estimate=est["summary"],
+    )
+    audit_data["zakresy"] = prof.get("zakresy") or []
+    if audit_file:
+        save_page_audit_json(audit_file, audit_data)
+    if isinstance(progress, dict):
+        progress["audit_done_pages"] = sorted(done_pages)
+        if progress_file and save_progress_fn:
+            try:
+                save_progress_fn(progress_file, progress)
+            except Exception:
+                pass
+    return prof
 
 
 def _vision_block_sig(b: str) -> tuple[list[str], set[str], str]:

@@ -398,6 +398,8 @@ DEFAULT_CONFIG = {
     "ai_image_captioning": True,
     "vision_audit": True,
     "image_ocr_engine": "off",  # rapidocr | aiocr | off — napisy na ilustracjach (przyciski RapidOCR / AIOCR)
+    "autopilot": True,
+    "aiocr_dir": "",
 }
 
 

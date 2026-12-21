@@ -1,5 +1,9 @@
-Aquarius Codex Pro v2.0.0
+Aquarius Codex Pro v2.1.0
 ════════════════════════════════════════════════════════════
+
+v2.1.0
++ 🎬 导演模式与全书审计：无 AI 快速扫描全部页面、支持断点续跑的 Vision 拼图页、矛盾复核、同质区间划分，以及带分块提示的 `plan_ksiazki_etapy.md` 阶段计划。
++ 🤖 自动驾驶、零 token 阶段质量门禁（关键分块自动重试 1 次）、0–100 评分报告（`plan_ksiazki_raport.md`）、GUI“🎬 书籍计划”面板及 AIOCR 插图引擎（API v1）集成。
 
 v2.0.0
 + 🏗️ 全新模块化架构：拆分为 `acx_core/` 核心、`acx_analyzer/` 诊断器与独立的 `acx_gui/` 前端（HTML/CSS/JS 与 JSON 多语言），保持 100% 向后兼容。

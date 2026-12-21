@@ -98,12 +98,25 @@ BOOK_KIND = "unknown"  # ustawia audyt: fiction | nonfiction | scientific | manu
 CAREFUL_FILTERS = False  # v1.8.1: ostrożne filtry składu (książki naukowe / instrukcje) — z audytu Vision
 # v2.0 (Faza 2b): tłumaczenie napisów na ilustracjach przez Vision (twardy próg >=85% pewności)
 TRANSLATE_IMAGE_LABELS = os.environ.get("AQUARIUS_TRANSLATE_IMAGE_LABELS", "0").strip() == "1"
-# v2.0 (12.12.2026): kto czyta napisy na ilustracjach — przyciski GUI „RapidOCR” / „AIOCR” (wzajemnie wyłączne):
-# rapidocr = lokalny OCR (dokładne ramki, 0 tokenów; model AI tylko tłumaczy), aiocr = model Vision czyta i lokalizuje
+# v2.0 / PRO 6: silnik napisów na ilustracjach — „rapidocr” | „aiocr” (AIOCR API v1) | „aiocr_v2_legacy” | „off”
 _IMG_OCR_ENV = os.environ.get("AQUARIUS_IMAGE_OCR", "").strip().lower()
-IMAGE_OCR_ENGINE = _IMG_OCR_ENV if _IMG_OCR_ENV in ("rapidocr", "aiocr", "off") else ("aiocr" if TRANSLATE_IMAGE_LABELS else "off")
+IMAGE_OCR_ENGINE = (
+    _IMG_OCR_ENV
+    if _IMG_OCR_ENV in ("rapidocr", "aiocr", "aiocr_v2_legacy", "off")
+    else ("aiocr" if TRANSLATE_IMAGE_LABELS else "off")
+)
 if IMAGE_OCR_ENGINE == "off":
     TRANSLATE_IMAGE_LABELS = False
+AIOCR_DIR = (os.environ.get("AQUARIUS_AIOCR_DIR") or os.environ.get("AIOCR_DIR") or "").strip()
+# PRO 6: tryb audytu Vision („full” = wszystkie strony na arkuszach; „fast” = szybka próbka ~21 stron)
+_AUDIT_MODE_ENV = os.environ.get("AQUARIUS_VISION_AUDIT_MODE", "full").strip().lower()
+VISION_AUDIT_MODE = "fast" if _AUDIT_MODE_ENV in ("fast", "szybki", "sample") else "full"
+try:
+    VISION_AUDIT_LARGE_BOOK_PAGES = max(100, int(os.environ.get("AQUARIUS_AUDIT_LARGE_PAGES", "800")))
+except (TypeError, ValueError):
+    VISION_AUDIT_LARGE_BOOK_PAGES = 800
+# PRO 6: Autopilot wykonania planu książki (1 = bez pauz między etapami, 0 = pauza po każdym etapie)
+AUTOPILOT = os.environ.get("AQUARIUS_AUTOPILOT", os.environ.get("AUTOPILOT", "1")).strip() != "0"
 # GUI pokazuje okno „Profil książki” i odsyła wybór plikiem; bez GUI zalecenia stosowane od razu
 VISION_AUDIT_CONFIRM = os.environ.get("AQUARIUS_VISION_AUDIT_CONFIRM", "0").strip() == "1"
 VISION_AUDIT_CONFIRM_TIMEOUT = 120

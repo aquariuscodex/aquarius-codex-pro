@@ -15,7 +15,7 @@
 ; =============================================================================
 
 #define AppName "Aquarius Codex Pro"
-#define AppVersion "2.0.0"
+#define AppVersion "2.1.0"
 #define AppPublisher "jogin87 (Michał Chałupczak)"
 #define AppURL "https://www.aquariuscodex.com"
 #define PyVersion "3.12.10"

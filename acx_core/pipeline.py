@@ -27,7 +27,32 @@ def main(argv: list[str] | None = None, script_dir: str | None = None) -> dict:
         run_stage_setup(ctx)
         run_stage_prepare(ctx)
         run_stage_translate(ctx)
-        if ctx.get("html_files"):
+        if ctx.get("autopilot_stopped"):
+            stop_info = ctx["autopilot_stopped"]
+            print(
+                f"\n🛑 Autopilot zatrzymany na etapie {stop_info.get('stopped_stage', '?')}: "
+                f"{stop_info.get('reason', 'błędy krytyczne')}. "
+                "Popraw wskazane paczki lub ponów etap z panelu Planu książki.",
+                flush=True,
+            )
+        elif ctx.get("autopilot_paused"):
+            pause_info = ctx["autopilot_paused"]
+            print(
+                f"\n⏸️ Plan książki wstrzymany po etapie {pause_info.get('paused_after_stage', '?')} (tryb ręczny AUTOPILOT=0).",
+                flush=True,
+            )
+        elif ctx.get("html_files"):
+            book_plan = ctx.get("book_plan")
+            if book_plan is not None:
+                from acx_core.shared.book_plan import update_stage_status
+
+                update_stage_status(
+                    book_plan,
+                    "4",
+                    ">",
+                    md_path=ctx.get("book_plan_md_path") or "",
+                    json_path=ctx.get("book_plan_json_path") or "",
+                )
             run_stage_assemble(ctx)
             run_stage_export(ctx)
         else:

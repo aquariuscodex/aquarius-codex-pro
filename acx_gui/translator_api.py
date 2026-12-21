@@ -1000,7 +1000,7 @@ class HermesAPI:
             ap = os.path.abspath(str(answer_path or ""))
             if not ap.endswith("_profile_answer.json") or not os.path.isdir(os.path.dirname(ap)):
                 return {"ok": False}
-            allowed = {"start_p1", "start_p2", "scientific", "no_toc_numbers", "careful_filters"}
+            allowed = {"start_p1", "start_p2", "scientific", "no_toc_numbers", "careful_filters", "translate_image_labels"}
             keys = [str(k) for k in (accept or []) if str(k) in allowed]
             tmp = ap + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -1009,6 +1009,247 @@ class HermesAPI:
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    def answer_audit_mode(self, answer_path: str, mode: str) -> dict:
+        """PRO 6: wybór trybu audytu (full / fast) dla dużych książek (> 800 stron)."""
+        try:
+            ap = os.path.abspath(str(answer_path or ""))
+            if not ap.endswith("_audit_mode_answer.json") or not os.path.isdir(os.path.dirname(ap)):
+                return {"ok": False}
+            chosen = "fast" if str(mode or "").strip().lower() == "fast" else "full"
+            tmp = ap + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"mode": chosen}, f)
+            os.replace(tmp, ap)
+            return {"ok": True, "mode": chosen}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _find_book_plan_dir(self, target_lang: str = "") -> str:
+        last_md = getattr(self, "_last_plan_md_path", "") or ""
+        if last_md and os.path.isfile(last_md):
+            return os.path.dirname(os.path.abspath(last_md))
+
+        rb_dir = getattr(self, "_rebuild_backup_dir", "") or ""
+        if rb_dir and os.path.isfile(os.path.join(rb_dir, "plan_ksiazki_etapy.md")):
+            return os.path.abspath(rb_dir)
+
+        backup_root = os.path.join(SCRIPT_DIR, "backup")
+        if not os.path.isdir(backup_root):
+            return ""
+
+        lang_up = (target_lang or self._cfg.get("target_lang") or "pl").strip().upper()
+        cands: list[tuple[float, str]] = []
+        selected_stem = ""
+        if getattr(self, "_pdf_queue", None):
+            first_pdf = self._pdf_queue[0]
+            base_n = os.path.splitext(os.path.basename(first_pdf))[0]
+            selected_stem = re.sub(r'[\\/*?:"<>|]', "_", base_n).lower()
+
+        for dname in os.listdir(backup_root):
+            full_d = os.path.join(backup_root, dname)
+            md_p = os.path.join(full_d, "plan_ksiazki_etapy.md")
+            if not os.path.isfile(md_p):
+                continue
+            dlow = dname.lower()
+            if selected_stem:
+                if selected_stem in dlow and (not lang_up or dlow.endswith(f"_{lang_up.lower()}")):
+                    cands.append((os.path.getmtime(md_p) + 1e9, full_d))
+                elif selected_stem in dlow:
+                    cands.append((os.path.getmtime(md_p) + 5e8, full_d))
+            else:
+                cands.append((os.path.getmtime(md_p), full_d))
+
+        if not cands and selected_stem:
+            # Fallback to newest available book plan if current selection has not started yet
+            for dname in os.listdir(backup_root):
+                full_d = os.path.join(backup_root, dname)
+                md_p = os.path.join(full_d, "plan_ksiazki_etapy.md")
+                if os.path.isfile(md_p):
+                    cands.append((os.path.getmtime(md_p), full_d))
+
+        if not cands:
+            return ""
+        cands.sort(key=lambda x: x[0], reverse=True)
+        return os.path.abspath(cands[0][1])
+
+    def get_book_plan(self, target_lang: str = "") -> dict:
+        """PRO 6 (Podetap 5A): pobierz aktualny stan planu etapowego książki do panelu GUI."""
+        from acx_core.shared.book_plan import load_book_plan_pair
+
+        autopilot = bool(self._cfg.get("autopilot", True))
+        pause_ans = getattr(self, "_pause_answer_path", "") or ""
+        paused_stage = getattr(self, "_paused_stage_id", "") or ""
+        is_paused = bool(paused_stage and pause_ans and getattr(self, "_process", None) is not None)
+
+        bdir = self._find_book_plan_dir(target_lang=target_lang)
+        if not bdir:
+            return {
+                "ok": True,
+                "has_plan": False,
+                "autopilot": autopilot,
+                "paused": is_paused,
+                "paused_stage": paused_stage,
+                "backup_dir": "",
+                "md_path": "",
+                "report_path": "",
+                "book_title": "",
+                "stages": [],
+            }
+
+        md_path = os.path.join(bdir, "plan_ksiazki_etapy.md")
+        js_path = os.path.join(bdir, "plan_ksiazki.json")
+        rep_path = os.path.join(bdir, "plan_ksiazki_raport.md")
+        plan = load_book_plan_pair(md_path, js_path)
+        if not plan:
+            return {
+                "ok": True,
+                "has_plan": False,
+                "autopilot": autopilot,
+                "paused": is_paused,
+                "paused_stage": paused_stage,
+                "backup_dir": bdir,
+                "md_path": "",
+                "report_path": "",
+                "book_title": "",
+                "stages": [],
+            }
+
+        return {
+            "ok": True,
+            "has_plan": True,
+            "autopilot": autopilot,
+            "paused": is_paused,
+            "paused_stage": paused_stage,
+            "backup_dir": bdir,
+            "md_path": md_path if os.path.isfile(md_path) else "",
+            "report_path": rep_path if os.path.isfile(rep_path) else "",
+            "book_title": str(plan.get("book_title") or ""),
+            "total_pages": int(plan.get("total_pages") or 0),
+            "total_chunks": int(plan.get("total_chunks") or 0),
+            "stages": list(plan.get("stages") or []),
+        }
+
+    def set_autopilot(self, enabled: bool) -> dict:
+        """PRO 6 (Podetap 5A): przełącznik Autopilot wł./wył."""
+        val = bool(enabled)
+        self._cfg["autopilot"] = val
+        save_config(self._cfg)
+        return {"ok": True, "autopilot": val}
+
+    def continue_manual_stage(self, action: str = "continue") -> dict:
+        """PRO 6 (Podetap 5A): przycisk „Kontynuuj” w trybie ręcznym (AUTOPILOT=0)."""
+        try:
+            ans_p = getattr(self, "_pause_answer_path", "") or os.path.join(SCRIPT_DIR, "pdf_out", "plan_stage_continue.json")
+            os.makedirs(os.path.dirname(os.path.abspath(ans_p)), exist_ok=True)
+            act = "stop" if str(action or "").strip().lower() == "stop" else "continue"
+            tmp = ans_p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"action": act}, fh)
+            os.replace(tmp, ans_p)
+            self._paused_stage_id = ""
+            return {"ok": True, "action": act}
+        except Exception as err:
+            return {"ok": False, "error": str(err)}
+
+    def retry_plan_stage(self, stage_id: str, target_lang: str = "") -> dict:
+        """PRO 6 (Podetap 5A): przycisk „Ponów etap” — resetuje paczki wybranego etapu i przywraca status [ ]."""
+        from acx_analyzer.actions import reset_chunks_in_book_dir
+        from acx_core.shared.book_plan import load_book_plan_pair, reset_stage_critical_chunks, update_stage_status
+        from acx_core.state import load_progress, save_progress
+
+        sid = str(stage_id or "").strip()
+        if not sid:
+            return {"ok": False, "error": "Wybierz etap do ponowienia."}
+        bdir = self._find_book_plan_dir(target_lang=target_lang)
+        if not bdir:
+            return {"ok": False, "error": "Nie znaleziono planu książki."}
+
+        md_path = os.path.join(bdir, "plan_ksiazki_etapy.md")
+        js_path = os.path.join(bdir, "plan_ksiazki.json")
+        plan = load_book_plan_pair(md_path, js_path)
+        if not plan:
+            return {"ok": False, "error": "Nie udało się wczytać pliku planu książki."}
+
+        target_st = next((s for s in (plan.get("stages") or []) if str(s.get("id")) == sid), None)
+        if not target_st:
+            return {"ok": False, "error": f"Nie znaleziono etapu {sid} w planie."}
+        chunks = [int(c) for c in (target_st.get("chunks") or []) if str(c).isdigit()]
+        if not chunks:
+            return {"ok": False, "error": f"Etap {sid} nie zawiera paczek tłumaczenia do zresetowania."}
+
+        out_dir = os.path.join(SCRIPT_DIR, "pdf_out")
+        reset_msg_parts: list[str] = []
+
+        # 1. Reset in backup dir (if progress.json already moved to backup)
+        res_bk = reset_chunks_in_book_dir(bdir, chunks, restore_to_out_dir=out_dir)
+        if res_bk.get("ok") and res_bk.get("reset_count"):
+            reset_msg_parts.append(f"backup: {res_bk['reset_count']} paczek")
+
+        # 2. Reset in working pdf_out dir (if session interrupted before stage_export)
+        if os.path.isdir(out_dir):
+            for fn in os.listdir(out_dir):
+                if fn.lower().endswith("_progress.json"):
+                    pf_out = os.path.join(out_dir, fn)
+                    prog_out = load_progress(pf_out)
+                    html_map_out = {
+                        int(k): v for k, v in (prog_out.get("completed") or {}).items() if str(k).isdigit()
+                    }
+                    res_out = reset_stage_critical_chunks(
+                        stage=target_st,
+                        critical_chunks=chunks,
+                        html_files=html_map_out,
+                        progress=prog_out,
+                        progress_file=pf_out,
+                        save_progress_fn=save_progress,
+                        backup_dir=bdir,
+                    )
+                    if res_out.get("reset_chunks"):
+                        reset_msg_parts.append(f"pdf_out: {len(res_out['reset_chunks'])} paczek")
+
+        update_stage_status(
+            plan,
+            sid,
+            " ",
+            result_line="zresetowano paczki etapu — gotowy do ponownego uruchomienia",
+            md_path=md_path,
+            json_path=js_path,
+            extra_fields={"score": None, "grade": "", "critical_chunks": []},
+        )
+        detail = ", ".join(reset_msg_parts) if reset_msg_parts else f"paczki {chunks}"
+        return {
+            "ok": True,
+            "stage_id": sid,
+            "reset_chunks": chunks,
+            "message": f"Zresetowano etap {sid} ({detail}). Uruchom tłumaczenie, aby przetworzyć ten etap ponownie.",
+        }
+
+    def open_book_plan_file(self, target_lang: str = "") -> dict:
+        """PRO 6 (Podetap 5A): przycisk „Otwórz plan” (plan_ksiazki_etapy.md)."""
+        bdir = self._find_book_plan_dir(target_lang=target_lang)
+        md_path = os.path.join(bdir, "plan_ksiazki_etapy.md") if bdir else ""
+        if not md_path or not os.path.isfile(md_path):
+            return {"ok": False, "error": "Brak pliku plan_ksiazki_etapy.md dla wybranej książki."}
+        self._open_folder_native(md_path)
+        return {"ok": True, "path": md_path}
+
+    def open_book_plan_report(self, target_lang: str = "") -> dict:
+        """PRO 6 (Podetap 5A): przycisk „Raport” (plan_ksiazki_raport.md)."""
+        from acx_core.shared.book_plan import load_book_plan_pair, write_plan_report_md
+
+        bdir = self._find_book_plan_dir(target_lang=target_lang)
+        if not bdir:
+            return {"ok": False, "error": "Brak katalogu planu dla wybranej książki."}
+        rep_path = os.path.join(bdir, "plan_ksiazki_raport.md")
+        md_path = os.path.join(bdir, "plan_ksiazki_etapy.md")
+        js_path = os.path.join(bdir, "plan_ksiazki.json")
+        if not os.path.isfile(rep_path):
+            plan = load_book_plan_pair(md_path, js_path)
+            if not plan:
+                return {"ok": False, "error": "Brak danych planu do wygenerowania raportu."}
+            write_plan_report_md(plan, rep_path, book_backup_dir=bdir)
+        self._open_folder_native(rep_path)
+        return {"ok": True, "path": rep_path}
 
     def open_glossary_folder(self):
         os.makedirs(GLOSSARY_DIR, exist_ok=True)
@@ -1380,6 +1621,10 @@ class HermesAPI:
         _img_ocr = _img_ocr if _img_ocr in ("rapidocr", "aiocr") else "off"
         env["AQUARIUS_IMAGE_OCR"] = _img_ocr
         env["AQUARIUS_TRANSLATE_IMAGE_LABELS"] = "0" if _img_ocr == "off" else "1"
+        env["AQUARIUS_AUTOPILOT"] = "1" if payload.get("autopilot", self._cfg.get("autopilot", True)) else "0"
+        _aiocr_dir = str(payload.get("aiocr_dir") or self._cfg.get("aiocr_dir") or "").strip()
+        if _aiocr_dir:
+            env["AQUARIUS_AIOCR_DIR"] = _aiocr_dir
         env["AQUARIUS_VISION_AUDIT_CONFIRM"] = "1"
         env["AQUARIUS_GLOSSARY_DIR"] = GLOSSARY_DIR
         env["AQUARIUS_GLOSSARY_PROFILE"] = (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip()
@@ -2223,6 +2468,40 @@ class HermesAPI:
                                 except Exception:
                                     logger.debug("Failed to start book profile UI thread", exc_info=True)
                                 continue
+                            m_pu = re.match(r"^@@PLAN_UPDATE:(\{.*\})@@$", line.strip())
+                            if m_pu:
+                                try:
+                                    _pu_d = json.loads(m_pu.group(1))
+                                    if _pu_d.get("plan_md"):
+                                        self._last_plan_md_path = str(_pu_d["plan_md"])
+                                    self._js("refreshBookPlan(true);")
+                                except Exception:
+                                    logger.debug("Failed to process PLAN_UPDATE event", exc_info=True)
+                                continue
+                            m_pp = re.match(r"^@@PLAN_STAGE_PAUSE:(\{.*\})@@$", line.strip())
+                            if m_pp:
+                                try:
+                                    _pp_d = json.loads(m_pp.group(1))
+                                    self._pause_answer_path = str(_pp_d.get("answer") or "")
+                                    self._paused_stage_id = str(_pp_d.get("stage_id") or "")
+                                    if _pp_d.get("plan_md"):
+                                        self._last_plan_md_path = str(_pp_d["plan_md"])
+                                    self._js(f"onPlanStagePaused({json.dumps(_pp_d)});")
+                                except Exception:
+                                    logger.debug("Failed to process PLAN_STAGE_PAUSE event", exc_info=True)
+                                continue
+                            m_ama = re.match(r"^@@AUDIT_MODE_ASK:(\{.*\})@@$", line.strip())
+                            if m_ama:
+                                try:
+                                    _ama_d = json.loads(m_ama.group(1))
+                                    threading.Thread(
+                                        target=self._js,
+                                        args=(f"onAuditModeAsk({json.dumps(_ama_d)})",),
+                                        daemon=True,
+                                    ).start()
+                                except Exception:
+                                    logger.debug("Failed to start audit mode ask UI thread", exc_info=True)
+                                continue
                             self._js(f"appendLog({json.dumps(line)})")
                             if any(k in line for k in (
                                 "Glosariusz zaktualizowany", "Auto-aktualizacja glosariusza",
@@ -2231,6 +2510,8 @@ class HermesAPI:
                             )):
                                 self._js("reloadGlossary();")
                     proc.wait()
+                    self._paused_stage_id = ""
+                    self._js("refreshBookPlan(true);")
 
                     if self._stopped_by_user:
                         with self._queue_lock:

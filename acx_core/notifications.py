@@ -138,3 +138,48 @@ def custom_excepthook(exc_type, exc_value, exc_traceback):
 def install_excepthook() -> None:
     """Install global crash notification excepthook for CLI runs."""
     sys.excepthook = custom_excepthook
+
+
+def notify_autopilot_event(
+    category: str,
+    book_name: str,
+    lang_upper: str = "PL",
+    stage_id: str = "",
+    reason: str = "",
+    report_path: str = "",
+    log_path: str = "",
+    send_email_fn=None,
+) -> dict[str, str]:
+    """Emit Autopilot notification for categories: 'gotowe' or 'utknelo' ('utknęło: etap X, powód')."""
+    cat_norm = (category or "").strip().lower()
+    mailer = send_email_fn or send_email_notification
+
+    if cat_norm in ("gotowe", "done", "ok"):
+        label = "gotowe"
+        subject = f"✅ [Autopilot] Gotowe ({lang_upper}): {book_name}"
+        lines = [
+            f"Autopilot zakończył plan tłumaczenia książki '{book_name}' ({lang_upper}).",
+            "Kategoria: gotowe",
+        ]
+        if report_path:
+            lines.append(f"Raport planu: {report_path}")
+        if log_path:
+            lines.append(f"Plik logu: {log_path}")
+    else:
+        why = (reason or "błędy krytyczne po ponowieniu etapu").strip()
+        stg = (stage_id or "?").strip()
+        label = f"utknęło: etap {stg}, {why}"
+        subject = f"🛑 [Autopilot] Utknęło: etap {stg} ({lang_upper}) — {book_name}"
+        lines = [
+            f"Autopilot zatrzymał wykonanie planu książki '{book_name}' ({lang_upper}).",
+            f"Kategoria: {label}",
+        ]
+        if report_path:
+            lines.append(f"Raport planu: {report_path}")
+        if log_path:
+            lines.append(f"Plik logu: {log_path}")
+
+    body = "\n".join(lines)
+    print(f"📣 Powiadomienie Autopilota [{label}]", flush=True)
+    mailer(subject=subject, body=body)
+    return {"category": label, "subject": subject, "body": body}

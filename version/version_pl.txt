@@ -1,5 +1,9 @@
-Aquarius Codex Pro v2.0.0
+Aquarius Codex Pro v2.1.0
 ════════════════════════════════════════════════════════════
+
+v2.1.0
++ 🎬 Reżyser i pełny audyt książki: skan układu wszystkich stron bez AI + arkusze-mozaiki Vision ze wznawianiem, kontrolą sprzeczności, zakresami jednorodnymi oraz planem `plan_ksiazki_etapy.md` i notatkami dla tłumacza.
++ 🤖 Autopilot, bramka etapu (0 tokenów), punkt kontrolny z jednorazowym ponowieniem krytycznych paczek, ocena 0–100 (`plan_ksiazki_raport.md`), panel „🎬 Plan książki” w GUI oraz integracja silnika ilustracji AIOCR (API v1).
 
 v2.0.0
 + 🏗️ Nowa architektura modularna: rdzeń `acx_core/`, analizator `acx_analyzer/` i oddzielony interfejs `acx_gui/` (HTML/CSS/JS + JSON i18n) przy 100% kompatybilności wstecznej.

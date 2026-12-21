@@ -1537,13 +1537,16 @@
     await pywebview.api.set_translate_title(document.getElementById('translate-title').checked);
   }
   function switchTab(name) {
-    for (const tab of ['engine', 'glossary', 'email', 'proofread']) {
-      document.getElementById('tab-btn-' + tab).classList.toggle('active', name === tab);
-      document.getElementById('panel-' + tab).classList.toggle('active', name === tab);
+    for (const tab of ['engine', 'glossary', 'email', 'proofread', 'plan']) {
+      const btn = document.getElementById('tab-btn-' + tab);
+      const pnl = document.getElementById('panel-' + tab);
+      if (btn) btn.classList.toggle('active', name === tab);
+      if (pnl) pnl.classList.toggle('active', name === tab);
     }
     if (name === 'glossary') reloadGlossary();
     if (name === 'engine') checkEngineStatuses();
     if (name === 'proofread') updatePrOnlyPanel();
+    if (name === 'plan') refreshBookPlan(true);
   }
   const FONT_PREVIEW_MAP = {
     georgia: ["'Georgia', serif", "'Segoe UI', Arial, sans-serif", "Georgia"],
@@ -2185,6 +2188,7 @@
       ai_image_captioning: document.getElementById('ai-image-captioning')?.checked !== false,
       vision_audit: document.getElementById('vision-audit')?.checked !== false,
       image_ocr_engine: currentImageOcr(),
+      autopilot: STATE.autopilot !== false,
       glossary_profile: document.getElementById('glossary-profile')?.value || 'default',
       pr_tab_mode: STATE.pr_tab_mode || 'repair',
       book_font_family: document.getElementById('book-font-family')?.value || 'georgia',
@@ -3338,8 +3342,31 @@
     ];
     if ((d.scanned_pages || 0) >= 2) facts.push([t.bp_f_scan || 'Scanned pages (no text layer)', d.scanned_pages]);
     if ((d.two_column_pages || 0) >= 2) facts.push([t.bp_f_cols || 'Two-column pages', d.two_column_pages]);
+    if (d.audit_estimate) facts.push([t.bp_f_audit_est || 'Audit Vision time', d.audit_estimate]);
     if (d.estimate) facts.push([t.bp_f_estimate || 'Estimated time / cost', d.estimate]);
     document.getElementById('bp-facts').innerHTML = facts.map(([k, v]) => '<b>' + esc(k) + ':</b> ' + esc(v)).join('<br>');
+    const rangesEl = document.getElementById('bp-ranges');
+    if (rangesEl) {
+      const rngs = Array.isArray(d.ranges) ? d.ranges : [];
+      if (rngs.length) {
+        rangesEl.style.display = 'block';
+        rangesEl.innerHTML = '<b style="color:#7dd3fc;">🧭 ' + esc(t.bp_ranges_title || 'Zakresy jednorodne książki') + ':</b><div style="margin-top:4px; line-height:1.5;">' + rngs.map(r => '• ' + esc(r)).join('<br>') + '</div>';
+      } else {
+        rangesEl.style.display = 'none';
+        rangesEl.innerHTML = '';
+      }
+    }
+    const planEl = document.getElementById('bp-plan');
+    if (planEl) {
+      const stg = Array.isArray(d.plan_stages) ? d.plan_stages : [];
+      if (stg.length) {
+        planEl.style.display = 'block';
+        planEl.innerHTML = '<b style="color:#38bdf8;">🎬 ' + esc(t.bp_plan_title || 'Plan etapowy książki (Reżyser)') + ':</b><div style="margin-top:5px; line-height:1.55;">' + stg.map(s => '<div><b>[' + esc(s.id || '') + '] ' + esc(s.title || '') + '</b> — <span style="color:#94a3b8;">' + esc(s.recipe || '') + '</span></div>').join('') + '</div>';
+      } else {
+        planEl.style.display = 'none';
+        planEl.innerHTML = '';
+      }
+    }
     const fb = {
       start_p2: '📄 Translate from page 2 (page 1 is the cover)',
       start_p1: '📄 Translate from page 1 (no cover)',
@@ -3366,6 +3393,198 @@
     const keys = apply ? Array.from(document.querySelectorAll('#bp-recs .bp-chk')).filter(c => c.checked).map(c => c.value) : [];
     document.getElementById('bp-modal').classList.remove('open');
     try { await pywebview.api.answer_book_profile(st.answer, keys); } catch (e) {}
+  }
+
+  // ---- PRO 6 (Podetap 5A): Panel „Plan książki” (Reżyser & Autopilot) ----
+  let PLAN_STATE = { selected_stage_id: '', stages: [], paused: false, paused_stage: '', md_path: '', report_path: '' };
+
+  function _planStatusIcon(st) {
+    const s = String(st?.status || ' ');
+    if (s === '>') return '▶';
+    if (s === 'x') return '✅';
+    if (s === '!') return '❌';
+    return '⏳';
+  }
+
+  function _extractStageScore(st) {
+    if (typeof st?.score === 'number' && !isNaN(st.score)) return Math.round(st.score);
+    const m = String(st?.result_line || '').match(/ocena\s+(\d{1,3})\/100/i);
+    return m ? parseInt(m[1], 10) : null;
+  }
+
+  function _planScoreBadgeHtml(st, esc) {
+    if (st?.skipped) return '<span class="plan-score-badge plan-score-none">pominięty</span>';
+    const sc = _extractStageScore(st);
+    if (sc === null) return '';
+    const cls = sc >= 80 ? 'plan-score-good' : (sc >= 60 ? 'plan-score-mid' : 'plan-score-low');
+    return '<span class="plan-score-badge ' + cls + '">' + esc(sc + '/100') + '</span>';
+  }
+
+  function renderPlanAutopilotButton() {
+    const btn = document.getElementById('btn-plan-autopilot');
+    if (!btn) return;
+    const on = STATE.autopilot !== false;
+    btn.classList.toggle('active', on);
+    btn.textContent = on ? '🤖 Autopilot: WŁ.' : '✋ Autopilot: WYŁ.';
+  }
+
+  function selectPlanStage(stageId) {
+    PLAN_STATE.selected_stage_id = String(stageId || '');
+    document.querySelectorAll('#plan-stages-list .plan-stage-row').forEach(el => {
+      el.classList.toggle('selected', el.getAttribute('data-stage-id') === PLAN_STATE.selected_stage_id);
+    });
+  }
+
+  function renderBookPlanPanel(data) {
+    const esc = (v) => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    if (typeof data?.autopilot === 'boolean') STATE.autopilot = data.autopilot;
+    renderPlanAutopilotButton();
+
+    PLAN_STATE.paused = !!data?.paused;
+    PLAN_STATE.paused_stage = data?.paused_stage || '';
+    PLAN_STATE.md_path = data?.md_path || '';
+    PLAN_STATE.report_path = data?.report_path || '';
+    PLAN_STATE.stages = Array.isArray(data?.stages) ? data.stages : [];
+
+    const contBtn = document.getElementById('btn-plan-continue');
+    if (contBtn) contBtn.disabled = !PLAN_STATE.paused;
+
+    const banner = document.getElementById('plan-pause-banner');
+    if (banner) {
+      if (PLAN_STATE.paused) {
+        banner.style.display = 'block';
+        banner.textContent = '⏸️ Etap ' + (PLAN_STATE.paused_stage || '?') + ' gotowy — kliknij „▶️ Kontynuuj”, aby przejść do kolejnego etapu.';
+      } else {
+        banner.style.display = 'none';
+        banner.textContent = '';
+      }
+    }
+
+    const metaEl = document.getElementById('plan-book-meta');
+    const listEl = document.getElementById('plan-stages-list');
+    if (!listEl) return;
+
+    if (!data?.has_plan || !PLAN_STATE.stages.length) {
+      if (metaEl) metaEl.textContent = 'Brak wygenerowanego planu dla wybranej książki — zostanie utworzony automatycznie po audycie Reżysera.';
+      listEl.innerHTML = '';
+      return;
+    }
+
+    if (metaEl) {
+      metaEl.textContent = '📘 ' + (data.book_title || 'Książka') + ' · etapy: ' + PLAN_STATE.stages.length +
+        (data.total_pages ? (' · str.: ' + data.total_pages) : '') +
+        (data.total_chunks ? (' · paczki: ' + data.total_chunks) : '');
+    }
+
+    if (!PLAN_STATE.selected_stage_id || !PLAN_STATE.stages.some(s => String(s.id) === PLAN_STATE.selected_stage_id)) {
+      const firstFailedOr2x = PLAN_STATE.stages.find(s => s.status === '!') ||
+        PLAN_STATE.stages.find(s => String(s.id || '').startsWith('2')) ||
+        PLAN_STATE.stages[0];
+      PLAN_STATE.selected_stage_id = firstFailedOr2x ? String(firstFailedOr2x.id) : '';
+    }
+
+    listEl.innerHTML = PLAN_STATE.stages.map(st => {
+      const sid = String(st.id || '');
+      const ico = _planStatusIcon(st);
+      const isSel = sid === PLAN_STATE.selected_stage_id;
+      const rowCls = 'plan-stage-row' +
+        (isSel ? ' selected' : '') +
+        (st.status === '>' ? ' running' : '') +
+        (st.status === '!' ? ' failed' : '');
+      const hasChunks = Array.isArray(st.chunks) && st.chunks.length > 0;
+      const retryMini = hasChunks
+        ? ' <button type="button" class="btn-mini" style="padding:1px 6px; font-size:10.5px;" onclick="event.stopPropagation(); retryPlanStageById(\'' + esc(sid) + '\')">🔁</button>'
+        : '';
+      const resTxt = (st.result_line && st.result_line !== '—') ? ('<div class="plan-stage-sub" style="color:#cbd5e1;">Wynik: ' + esc(st.result_line) + '</div>') : '';
+      return '<div class="' + rowCls + '" data-stage-id="' + esc(sid) + '" onclick="selectPlanStage(\'' + esc(sid) + '\')">' +
+        '<div class="plan-stage-top">' +
+          '<span>' + ico + ' [' + esc(sid) + '] ' + esc(st.title || sid) + '</span>' +
+          '<span>' + _planScoreBadgeHtml(st, esc) + retryMini + '</span>' +
+        '</div>' +
+        '<div class="plan-stage-sub"><b>Zakres:</b> ' + esc(st.scope_text || '—') + ' · <b>Receptura:</b> ' + esc(st.recipe_text || '—') + '</div>' +
+        resTxt +
+      '</div>';
+    }).join('');
+  }
+
+  async function refreshBookPlan(silent = true) {
+    if (!window.pywebview || !pywebview.api || !pywebview.api.get_book_plan) return;
+    try {
+      const lang = document.getElementById('target-lang')?.value || 'pl';
+      const res = await pywebview.api.get_book_plan(lang);
+      if (res && res.ok) renderBookPlanPanel(res);
+    } catch (e) {
+      if (!silent) console.warn('refreshBookPlan failed', e);
+    }
+  }
+
+  async function togglePlanAutopilot() {
+    const nextVal = !(STATE.autopilot !== false);
+    STATE.autopilot = nextVal;
+    renderPlanAutopilotButton();
+    try { await pywebview.api.set_autopilot(nextVal); } catch (e) {}
+  }
+
+  async function continueManualPlanStage() {
+    try {
+      const res = await pywebview.api.continue_manual_stage('continue');
+      if (res && res.ok) {
+        PLAN_STATE.paused = false;
+        const contBtn = document.getElementById('btn-plan-continue');
+        if (contBtn) contBtn.disabled = true;
+        const banner = document.getElementById('plan-pause-banner');
+        if (banner) banner.style.display = 'none';
+      }
+    } catch (e) {}
+  }
+
+  function onPlanStagePaused(d) {
+    PLAN_STATE.paused = true;
+    PLAN_STATE.paused_stage = d?.stage_id || '';
+    switchTab('plan');
+    refreshBookPlan(true);
+  }
+
+  async function onAuditModeAsk(d) {
+    if (!d || !d.answer) return;
+    const useFull = confirm(
+      'Duża książka (' + (d.total_pages || '?') + ' stron > 800).\n\n' +
+      'OK = Pełny audyt Vision wszystkich stron (zalecany dla dokładnych zakresów)\n' +
+      'Anuluj = Szybki audyt (~21 stron)'
+    );
+    try { await pywebview.api.answer_audit_mode(d.answer, useFull ? 'full' : 'fast'); } catch (e) {}
+  }
+
+  async function retryPlanStageById(stageId) {
+    if (!stageId) return;
+    const lang = document.getElementById('target-lang')?.value || 'pl';
+    const res = await pywebview.api.retry_plan_stage(stageId, lang);
+    if (res && res.ok) {
+      appendLog('\n🔁 ' + (res.message || ('Zresetowano etap ' + stageId)) + '\n');
+      refreshBookPlan(true);
+    } else if (res && res.error) {
+      alert(res.error);
+    }
+  }
+
+  async function retrySelectedPlanStage() {
+    if (!PLAN_STATE.selected_stage_id) {
+      alert('Wybierz na liście etap tłumaczenia (2A, 2B…), który chcesz ponowić.');
+      return;
+    }
+    await retryPlanStageById(PLAN_STATE.selected_stage_id);
+  }
+
+  async function openBookPlanMd() {
+    const lang = document.getElementById('target-lang')?.value || 'pl';
+    const res = await pywebview.api.open_book_plan_file(lang);
+    if (res && !res.ok && res.error) alert(res.error);
+  }
+
+  async function openBookPlanReport() {
+    const lang = document.getElementById('target-lang')?.value || 'pl';
+    const res = await pywebview.api.open_book_plan_report(lang);
+    if (res && !res.ok && res.error) alert(res.error);
   }
 
   // ---- v1.7.9: aktywacja licencji Non-Commercial ----
@@ -3773,10 +3992,13 @@
     document.getElementById('book-heading-bold').checked = init.cfg.book_heading_bold !== false;
     document.getElementById('book-heading-underline').checked = !!init.cfg.book_heading_underline;
     updateTypographyPreview(false);
+    STATE.autopilot = init.cfg.autopilot !== false;
+    renderPlanAutopilotButton();
     setProofreadTabMode(init.cfg.pr_tab_mode || 'repair', false);
     applyI18n(init);
     reloadGlossary();
     loadGlossaryProfileFiles(init.cfg.glossary_profile || 'default');
+    refreshBookPlan(true);
     fitWindowScale();
     syncOptionPills();
     initHudTooltips();

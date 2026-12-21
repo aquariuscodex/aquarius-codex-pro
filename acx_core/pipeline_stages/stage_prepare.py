@@ -49,35 +49,148 @@ def run_stage_prepare(ctx: dict) -> None:
     version_db_path = ctx["version_db_path"]
 
 
-    # v1.8.1 „Vision 0.5”: wzrokowy audyt książki — dobiera ustawienia do jej rodzaju (zapis w progress.json)
-    if runtime.VISION_AUDIT and not is_epub and not runtime.PROOFREAD_ONLY:
+    _bk_base = (
+        re.sub(r'[\\/*?:"<>|]', "_", ctx.get("out_base_name") or base_name)
+        if runtime.PROOFREAD_ONLY
+        else (ctx.get("safe_base") or re.sub(r'[\\/*?:"<>|]', "_", base_name))
+    )
+    book_backup_dir = ctx.get("backup_target_override") or os.path.join(
+        ctx.get("script_dir") or APP_DIR,
+        "backup",
+        f"{ctx.get('mode_prefix') or 'LO'}_{_bk_base}_{lang_upper}",
+    )
+    os.makedirs(book_backup_dir, exist_ok=True)
+    audit_file = os.path.join(book_backup_dir, "audyt_stron.json")
+    ctx["book_backup_dir"] = book_backup_dir
+    ctx["audit_file"] = audit_file
+
+    # v1.8.1 / PRO 6: wzrokowy audyt książki (pełny 4-etapowy lub szybki ~21 stron) — zapis w audyt_stron.json i progress.json
+    if runtime.VISION_AUDIT and not runtime.PROOFREAD_ONLY:
         try:
+            from acx_core.extractors.page_scan import load_page_audit_json, save_page_audit_json, scan_all_pages
+            from acx_core.extractors.vision_audit import (
+                build_book_profile_from_audit,
+                estimate_book_run as _estimate_book_run,
+            )
+
             _profile = progress.get("book_profile") if isinstance(progress.get("book_profile"), dict) else {}
             _fresh_audit = False
-            if not _profile or _profile.get("version") != _AUDIT_PROFILE_VERSION:
+            if is_epub:
+                if not _profile or not os.path.isfile(audit_file):
+                    _ep_scans = scan_all_pages(input_pdf, audit_file=audit_file, save_every=50)
+                    if _ep_scans:
+                        _profile = build_book_profile_from_audit(
+                            total_pages=len(_ep_scans),
+                            scan_pages=_ep_scans,
+                            vision_pages={},
+                            audit_mode="epub_scan",
+                        )
+                        _ad_ep = load_page_audit_json(audit_file)
+                        _ad_ep["zakresy"] = _profile.get("zakresy") or []
+                        save_page_audit_json(audit_file, _ad_ep)
+                        progress["book_profile"] = _profile
+                        save_progress(progress_file, progress)
+            elif not _profile or _profile.get("version") != _AUDIT_PROFILE_VERSION:
                 _a_chain = build_vision_engine_chain(
                     ai_mode, local_engine if ai_mode == "local" else None,
                     expert_chain, cloud_slots, env_proofread_chain or [])
                 _a_chain.sort(key=lambda e: (0 if "gemini" in (e.get("model_id") or "").lower() else 1))
+                _audit_mode = getattr(runtime, "VISION_AUDIT_MODE", "full")
+                if (
+                    total_pages > getattr(runtime, "VISION_AUDIT_LARGE_BOOK_PAGES", 800)
+                    and "AQUARIUS_VISION_AUDIT_MODE" not in os.environ
+                ):
+                    if runtime.VISION_AUDIT_CONFIRM:
+                        _ask_p = os.path.join(output_dir, f"{base_name}_{lang_upper}_audit_mode_answer.json")
+                        try:
+                            if os.path.exists(_ask_p):
+                                os.remove(_ask_p)
+                        except OSError:
+                            pass
+                        _ask_payload = {
+                            "book": os.path.basename(input_pdf),
+                            "total_pages": total_pages,
+                            "answer": _ask_p,
+                            "timeout": 30,
+                        }
+                        print("@@AUDIT_MODE_ASK:" + json.dumps(_ask_payload, ensure_ascii=False) + "@@", flush=True)
+                        _t_ask = time.time() + 30
+                        while time.time() < _t_ask:
+                            if os.path.exists(_ask_p):
+                                time.sleep(0.15)
+                                try:
+                                    with open(_ask_p, "r", encoding="utf-8") as _mf:
+                                        _m_ans = json.load(_mf)
+                                    if _m_ans.get("mode") in ("full", "fast"):
+                                        _audit_mode = _m_ans["mode"]
+                                except Exception:
+                                    logger.debug("Nie udało się odczytać wyboru trybu audytu", exc_info=True)
+                                try:
+                                    os.remove(_ask_p)
+                                except OSError:
+                                    pass
+                                break
+                            time.sleep(0.4)
+                    print(
+                        f"   ℹ️ Duża książka ({total_pages} str. > {runtime.VISION_AUDIT_LARGE_BOOK_PAGES}) — wybrany tryb audytu: "
+                        f"{'pełny (wszystkie strony)' if _audit_mode == 'full' else 'szybki (~21 stron)'}.",
+                        flush=True,
+                    )
                 if _a_chain:
-                    print("🔍 Audyt Vision książki: oglądam ok. 20 stron (okładka, spis, środek, koniec)…", flush=True)
-                    _profile = vision_book_audit(input_pdf, total_pages, _a_chain)
+                    if _audit_mode == "fast":
+                        print("🔍 Audyt Vision książki (tryb szybki): oglądam ok. 20 stron (okładka, spis, środek, koniec)…", flush=True)
+                    else:
+                        print(f"🔍 Pełny audyt książki ({total_pages} str.): szybki skan układu + arkusze Vision…", flush=True)
+                    _profile = vision_book_audit(
+                        input_pdf,
+                        total_pages,
+                        _a_chain,
+                        audit_file=audit_file,
+                        progress=progress,
+                        progress_file=progress_file,
+                        save_progress_fn=save_progress,
+                        mode=_audit_mode,
+                    )
                     if _profile:
                         _fresh_audit = True
                     else:
-                        print("   ℹ️ Audyt Vision bez wyniku (żaden model z obrazem nie zwrócił opisu stron — szczegóły wyżej) — ustawienia bez zmian.", flush=True)
+                        print("   ℹ️ Audyt Vision bez wyniku (żaden model z obrazem nie zwrócił opisu stron — szczegóły wyżej) — używam skanu stron bez AI.", flush=True)
                 else:
-                    print("ℹ️ Audyt Vision pominięty: brak modelu z obsługą obrazu (np. Gemini, Gemma 4).", flush=True)
+                    print("ℹ️ Audyt Vision pominięty: brak modelu z obsługą obrazu (np. Gemini, Gemma 4) — wykonuję szybki skan układu bez AI.", flush=True)
+                if not _profile:
+                    _fallback_scans = scan_all_pages(input_pdf, audit_file=audit_file, save_every=50)
+                    if _fallback_scans:
+                        _profile = build_book_profile_from_audit(
+                            total_pages=total_pages,
+                            scan_pages=_fallback_scans,
+                            vision_pages={},
+                            audit_mode="scan_only",
+                        )
+                        _ad_fb = load_page_audit_json(audit_file)
+                        _ad_fb["zakresy"] = _profile.get("zakresy") or []
+                        save_page_audit_json(audit_file, _ad_fb)
             else:
                 print("🔍 Audyt Vision: profil książki z poprzedniej sesji.", flush=True)
-            if _profile:
+                if not os.path.isfile(audit_file):
+                    _res_scans = scan_all_pages(input_pdf, audit_file=audit_file, save_every=50)
+                    if _res_scans and not _profile.get("zakresy"):
+                        _fb_prof = build_book_profile_from_audit(
+                            total_pages=total_pages, scan_pages=_res_scans, vision_pages={}, audit_mode="scan_only"
+                        )
+                        _profile["zakresy"] = _fb_prof.get("zakresy") or []
+                        _ad_rs = load_page_audit_json(audit_file)
+                        _ad_rs["zakresy"] = _profile["zakresy"]
+                        save_page_audit_json(audit_file, _ad_rs)
+            if _profile and not is_epub:
                 runtime.BOOK_KIND = _profile.get("kind") or "unknown"
                 print(f"   📖 Rodzaj: {_AUDIT_KIND_PL.get(runtime.BOOK_KIND, runtime.BOOK_KIND)} | okładka: {'TAK' if _profile.get('has_cover') else 'NIE'}"
                       f" | wzory: {int(round(100 * float(_profile.get('formula_share') or 0)))}% stron treści"
                       f" | rysunki: {_profile.get('figures', 0)} | spis treści: str. {_profile.get('toc_pages') or '—'}"
                       f" | stopka redakcyjna: str. {_profile.get('imprint_pages') or '—'}"
                       f" | model: {_profile.get('engine') or '?'}", flush=True)
-                from acx_core.extractors.vision_audit import estimate_book_run as _estimate_book_run
+                if _profile.get("zakresy"):
+                    _z_preview = "; ".join(z.get("label", "") for z in (_profile.get("zakresy") or [])[:6] if z.get("label"))
+                    print(f"   🧭 Zakresy jednorodne ({len(_profile['zakresy'])}): {_z_preview}", flush=True)
                 _est_draft = translation_chain[0] if translation_chain else None
                 _est_pr = (
                     env_proofread_chain[0]
@@ -135,10 +248,49 @@ def run_stage_prepare(ctx: dict) -> None:
                             os.remove(_ans_path)
                     except Exception:  # intentionally silent: cleanup of stale answer file
                         pass
+                    _preview_start = _want_start if ("start_p2" in _recs or "start_p1" in _recs) else start_page
+                    _preview_cpr = {
+                        _ci: (_pi + 1, min(_pi + chunk_size, total_pages))
+                        for _ci, _pi in enumerate(range(_preview_start, total_pages, chunk_size), start=1)
+                    }
+                    _preview_toc = progress.get("toc_translated") or []
+                    if not _preview_toc and not is_epub:
+                        try:
+                            _preview_toc = _extract_pdfium_toc(input_pdf) or _extract_pypdf_toc(input_pdf) or []
+                        except Exception:
+                            _preview_toc = []
+                    _preview_plan_stages: list[dict] = []
+                    try:
+                        from acx_core.shared.book_plan import build_book_plan as _build_preview_plan
+
+                        _p_plan = _build_preview_plan(
+                            book_profile=_profile,
+                            page_audit=load_page_audit_json(audit_file),
+                            recs=list(_recs),
+                            toc_meta=_preview_toc,
+                            chunk_page_ranges=_preview_cpr,
+                            book_title=base_name,
+                        )
+                        _preview_plan_stages = [
+                            {"id": s["id"], "title": s["title"], "recipe": s.get("recipe_text", "")}
+                            for s in (_p_plan.get("stages") or [])
+                        ]
+                    except Exception:
+                        logger.debug("Nie udało się zbudować podglądu planu do okna profilu", exc_info=True)
+
                     _msg = {k: _profile.get(k) for k in ("kind", "has_cover", "formula_share", "figures", "toc_pages",
                                                          "imprint_pages", "engine", "scanned_pages", "two_column_pages")}
-                    _msg.update({"recs": list(_recs), "answer": _ans_path, "timeout": runtime.VISION_AUDIT_CONFIRM_TIMEOUT,
-                                 "book": os.path.basename(input_pdf), "estimate": _run_est["summary"]})
+                    _msg.update({
+                        "recs": list(_recs),
+                        "answer": _ans_path,
+                        "timeout": runtime.VISION_AUDIT_CONFIRM_TIMEOUT,
+                        "book": os.path.basename(input_pdf),
+                        "estimate": _run_est["summary"],
+                        "audit_estimate": _profile.get("audit_time_estimate") or "",
+                        "ranges": [z.get("label", "") for z in (_profile.get("zakresy") or []) if z.get("label")],
+                        "range_recommendations": list(_profile.get("range_recommendations") or []),
+                        "plan_stages": _preview_plan_stages,
+                    })
                     print("@@BOOK_PROFILE:" + json.dumps(_msg, ensure_ascii=False) + "@@", flush=True)
                     print(f"   ⏳ Czekam na potwierdzenie profilu w oknie programu (maks. {runtime.VISION_AUDIT_CONFIRM_TIMEOUT} s; "
                           "potem stosuję zalecenia)…", flush=True)
@@ -513,7 +665,102 @@ def run_stage_prepare(ctx: dict) -> None:
         print(f"🛡️  Nadzorca Terminologiczny: AKTYWNY ({guardian_engine['model_id']} @ {guardian_engine['api_url']}) — skanuje paczki w tle (szkic na niego nie czeka).")
     print(f"🗄️  Historia wersji (SQLite): {os.path.basename(version_db_path)}")
 
+    # PRO 6 (Podetap 3B): Reżyser — plan etapowy książki (plan_ksiazki_etapy.md + plan_ksiazki.json w backupie książki)
+    plan_md_path = os.path.join(book_backup_dir, "plan_ksiazki_etapy.md")
+    plan_json_path = os.path.join(book_backup_dir, "plan_ksiazki.json")
+    book_plan = None
+    chunk_stage_notes: dict[int, str] = {}
+    if not runtime.PROOFREAD_ONLY:
+        try:
+            from acx_core.extractors.page_scan import load_page_audit_json
+            from acx_core.shared.book_plan import (
+                build_book_plan,
+                get_chunk_translator_notes,
+                load_book_plan_pair,
+                save_book_plan_pair,
+                update_stage_status,
+            )
+
+            if is_epub and epub_data:
+                _plan_cpr = {idx_e: (idx_e, idx_e) for idx_e in range(1, len(epub_data["chunks"]) + 1)}
+            else:
+                _plan_cpr = {
+                    idx_p: (p_off + 1, min(p_off + chunk_size, total_pages))
+                    for idx_p, p_off in enumerate(range(start_page, total_pages, chunk_size), start=1)
+                }
+            chunk_page_ranges.update(_plan_cpr)
+
+            existing_plan = load_book_plan_pair(plan_md_path, plan_json_path)
+            if existing_plan and int(existing_plan.get("total_chunks") or 0) == len(_plan_cpr):
+                book_plan = existing_plan
+                print(f"🎬 Reżyser: wczytano istniejący plan książki ({os.path.basename(plan_md_path)} — statusy zachowane).", flush=True)
+            else:
+                _prof_for_plan = dict(progress.get("book_profile") or {})
+                if not _prof_for_plan.get("figures") and page_images_map:
+                    _prof_for_plan["figures"] = sum(len(v) for v in page_images_map.values())
+                _imgs_audit = None
+                if (
+                    runtime.TRANSLATE_IMAGE_LABELS
+                    and getattr(runtime, "IMAGE_OCR_ENGINE", "aiocr") == "aiocr"
+                    and os.path.isdir(images_dir)
+                ):
+                    try:
+                        from acx_core.builders.aiocr_adapter import audit_book_images_aiocr, collect_referenced_images
+
+                        _all_imgs = [os.path.join(images_dir, fn) for fn in collect_referenced_images(None, images_dir)]
+                        if _all_imgs:
+                            _ia_res = audit_book_images_aiocr(
+                                _all_imgs,
+                                aiocr_dir=getattr(runtime, "AIOCR_DIR", ""),
+                                app_dir=ctx.get("script_dir"),
+                            )
+                            if _ia_res.get("ok"):
+                                _imgs_audit = _ia_res
+                    except Exception:
+                        logger.debug("Szybki audyt obrazków AIOCR do planu pominięty", exc_info=True)
+
+                _acc_recs = list(_prof_for_plan.get("accepted") or [])
+                if runtime.SCIENTIFIC_MODE and "scientific" not in _acc_recs:
+                    _acc_recs.append("scientific")
+                if runtime.CAREFUL_FILTERS and "careful_filters" not in _acc_recs:
+                    _acc_recs.append("careful_filters")
+                if runtime.TRANSLATE_IMAGE_LABELS and "translate_image_labels" not in _acc_recs:
+                    _acc_recs.append("translate_image_labels")
+
+                book_plan = build_book_plan(
+                    book_profile=_prof_for_plan,
+                    page_audit=load_page_audit_json(audit_file),
+                    recs=_acc_recs,
+                    toc_meta=toc_translated,
+                    chunk_page_ranges=_plan_cpr,
+                    images_audit=_imgs_audit,
+                    book_title=translated_book_title or base_name,
+                )
+                save_book_plan_pair(book_plan, plan_md_path, plan_json_path)
+                print(
+                    f"🎬 Reżyser: utworzono plan etapowy książki ({len(book_plan.get('stages') or [])} etapów) → {plan_md_path}",
+                    flush=True,
+                )
+
+            if book_plan is not None:
+                _img_total = sum(len(v) for v in page_images_map.values()) if not is_epub else int((epub_data or {}).get("img_count") or 0)
+                update_stage_status(
+                    book_plan,
+                    "1",
+                    "x",
+                    result_line=f"spis: {len(toc_translated or [])} poz. | glosariusz: {len(initial_glossary)} pojęć | grafiki: {_img_total} | paczki: {len(_plan_cpr)}",
+                    md_path=plan_md_path,
+                    json_path=plan_json_path,
+                )
+                chunk_stage_notes = get_chunk_translator_notes(book_plan)
+        except Exception as e_plan:
+            print(f"[!] Ostrzeżenie Reżysera: nie udało się przygotować planu książki: {e_plan}", flush=True)
+
+    ctx["book_plan"] = book_plan
+    ctx["book_plan_json_path"] = plan_json_path
+    ctx["book_plan_md_path"] = plan_md_path
     ctx["chunk_page_ranges"] = chunk_page_ranges
+    ctx["chunk_stage_notes"] = chunk_stage_notes
     ctx["chunk_pdfs"] = chunk_pdfs
     ctx["glossary_buffer_text"] = glossary_buffer_text
     ctx["guardian_engine"] = guardian_engine

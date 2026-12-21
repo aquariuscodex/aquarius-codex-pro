@@ -97,6 +97,7 @@
         <button class="tab-btn" id="tab-btn-glossary" onclick="switchTab('glossary')">📖 Glossary</button>
         <button class="tab-btn" id="tab-btn-email" onclick="switchTab('email')">✉️ Email</button>
         <button class="tab-btn" id="tab-btn-proofread" onclick="switchTab('proofread')">🎓 Proofread</button>
+        <button class="tab-btn" id="tab-btn-plan" onclick="switchTab('plan')">🎬 Plan książki</button>
       </div>
 
       <div class="tab-panel active" id="panel-engine">
@@ -437,6 +438,20 @@
           </button>
         </div>
       </div>
+
+      <div class="tab-panel" id="panel-plan">
+        <div class="plan-toolbar">
+          <button type="button" class="btn-mini plan-btn-auto active" id="btn-plan-autopilot" onclick="togglePlanAutopilot()">🤖 Autopilot: WŁ.</button>
+          <button type="button" class="btn-mini plan-btn-cont" id="btn-plan-continue" onclick="continueManualPlanStage()" disabled>▶️ Kontynuuj</button>
+          <button type="button" class="btn-mini" id="btn-plan-retry" onclick="retrySelectedPlanStage()">🔁 Ponów etap</button>
+          <button type="button" class="btn-mini" id="btn-plan-open-md" onclick="openBookPlanMd()">📄 Otwórz plan</button>
+          <button type="button" class="btn-mini" id="btn-plan-report" onclick="openBookPlanReport()">📊 Raport</button>
+          <button type="button" class="btn-mini" id="btn-plan-refresh" onclick="refreshBookPlan(false)" title="Odśwież">🔄</button>
+        </div>
+        <div id="plan-pause-banner" class="plan-pause-banner" style="display:none;"></div>
+        <div id="plan-book-meta" class="plan-book-meta">Wybierz książkę lub uruchom tłumaczenie, aby zobaczyć plan etapowy Reżysera.</div>
+        <div id="plan-stages-list" class="plan-stages-list"></div>
+      </div>
     </div>
   </div>
 
@@ -553,13 +568,15 @@
 </div>
 
 <div class="modal-overlay" id="bp-modal">
-  <div class="modal-card" style="width:600px;">
+  <div class="modal-card" style="width:660px; max-height:86vh; overflow-y:auto;">
     <div class="modal-head" id="bp-title">👁️ Book profile — recommended settings</div>
     <div class="modal-body" style="white-space:normal;">
       <div id="bp-book" style="color:#7dd3fc; font-weight:700; margin-bottom:6px;"></div>
       <div id="bp-intro" style="margin-bottom:10px;"></div>
       <div id="bp-facts" style="font-size:12.5px; color:#b6d4ee; margin-bottom:12px; line-height:1.7;"></div>
+      <div id="bp-ranges" style="display:none; font-size:12px; color:#cbd5e1; background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.25); border-radius:6px; padding:8px 10px; margin-bottom:12px;"></div>
       <div id="bp-recs" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <div id="bp-plan" style="display:none; font-size:12px; color:#e2e8f0; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.3); border-radius:6px; padding:8px 10px; margin-top:12px;"></div>
       <div id="bp-timer" style="margin-top:12px; font-size:12px; color:#f5c754;"></div>
     </div>
     <div class="modal-foot">

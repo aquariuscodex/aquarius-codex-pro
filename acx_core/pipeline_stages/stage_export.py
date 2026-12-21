@@ -53,7 +53,19 @@ def run_stage_export(ctx: dict) -> None:
     version_db_path = ctx["version_db_path"]
     version_store = ctx["version_store"]
 
+    book_plan = ctx.get("book_plan")
+    plan_md_path = ctx.get("book_plan_md_path") or ""
+    plan_json_path = ctx.get("book_plan_json_path") or ""
+
+    _aiocr_artifacts: list[str] = []
+    _img_stage_summary = ""
     if runtime.TRANSLATE_IMAGE_LABELS and not is_epub and os.path.isdir(images_dir):
+        if book_plan is not None:
+            from acx_core.shared.book_plan import update_stage_status as _upd_st
+
+            _st3 = next((s for s in (book_plan.get("stages") or []) if str(s.get("id")) == "3"), None)
+            if _st3 and not _st3.get("skipped"):
+                _upd_st(book_plan, "3", ">", md_path=plan_md_path, json_path=plan_json_path)
         from acx_core.builders.image_translate import (
             load_glossary_pairs as _load_img_gloss,
             sort_image_vision_chain as _sort_image_vision_chain,
@@ -77,8 +89,11 @@ def run_stage_export(ctx: dict) -> None:
         _img_vision_chain = [] if _img_engine == "rapidocr" else _sort_image_vision_chain(
             build_vision_engine_chain(ai_mode, _loc_img_eng, expert_chain, cloud_slots, proofread_chain)
         )
-        if _img_engine == "rapidocr" or _img_vision_chain:
-            _translate_book_images_safe(
+        _img_gloss_pairs = _load_img_gloss(glossary_file or "")
+        if _img_engine == "aiocr":
+            from acx_core.builders.aiocr_adapter import translate_book_images_aiocr as _translate_book_images_aiocr
+
+            _aiocr_res = _translate_book_images_aiocr(
                 chunk_sections=chunk_sections,
                 images_dir=images_dir,
                 target_lang=target_lang,
@@ -88,12 +103,52 @@ def run_stage_export(ctx: dict) -> None:
                 progress_file=progress_file,
                 save_progress_fn=save_progress,
                 text_chain=_sort_image_vision_chain(_img_text_chain),
-                glossary=_load_img_gloss(glossary_file or ""),
-                ocr_engine=_img_engine,
+                glossary=_img_gloss_pairs,
+                book_kind=getattr(runtime, "BOOK_KIND", "unknown"),
+                artifact_dir=output_dir,
+                aiocr_dir=getattr(runtime, "AIOCR_DIR", ""),
+                app_dir=script_dir,
+            )
+            _aiocr_artifacts = list(_aiocr_res.get("artifact_files") or [])
+            _img_stage_summary = (
+                f"AIOCR: przetłumaczono {_aiocr_res.get('applied', 0)} obr. ({_aiocr_res.get('labels', 0)} napisów), "
+                f"w oryginale: {_aiocr_res.get('kept_original', 0)}, błędy: {_aiocr_res.get('errors', 0)}"
+            )
+        elif _img_engine == "rapidocr" or (_img_engine == "aiocr_v2_legacy" and _img_vision_chain):
+            _safe_res = _translate_book_images_safe(
+                chunk_sections=chunk_sections,
+                images_dir=images_dir,
+                target_lang=target_lang,
+                target_lang_name=target_lang_name,
+                vision_chain=_img_vision_chain,
+                progress=progress,
+                progress_file=progress_file,
+                save_progress_fn=save_progress,
+                text_chain=_sort_image_vision_chain(_img_text_chain),
+                glossary=_img_gloss_pairs,
+                ocr_engine="rapidocr" if _img_engine == "rapidocr" else "aiocr",
+            )
+            _img_stage_summary = (
+                f"{_img_engine}: przetłumaczono {_safe_res.get('applied', 0)} obr. ({_safe_res.get('labels', 0)} napisów), "
+                f"w oryginale: {_safe_res.get('kept_original', 0)}"
             )
         else:
             print("ℹ️ Tłumaczenie napisów na ilustracjach (AIOCR) pominięte: brak modelu Vision w aktywnych silnikach — "
                   "włącz RapidOCR albo dodaj model z obrazem.", flush=True)
+            _img_stage_summary = "pominięto (brak modelu Vision)"
+    if book_plan is not None:
+        from acx_core.shared.book_plan import update_stage_status as _upd_st3
+
+        _st3_obj = next((s for s in (book_plan.get("stages") or []) if str(s.get("id")) == "3"), None)
+        if _st3_obj and not _st3_obj.get("skipped"):
+            _upd_st3(
+                book_plan,
+                "3",
+                "x",
+                result_line=_img_stage_summary or "pominięto (tłumaczenie napisów wyłączone)",
+                md_path=plan_md_path,
+                json_path=plan_json_path,
+            )
 
     if runtime.AI_IMAGE_CAPTIONING and not runtime.SHOW_IMAGE_DEBUG_CAPTIONS:
         loc_vis_eng = (
@@ -329,7 +384,9 @@ def run_stage_export(ctx: dict) -> None:
         get_glossary_json_path(glossary_file),
         get_glossary_editor_path(glossary_file),
         version_db_path,
-    ] + list(html_files.values()) + chunk_pdfs + extra_chunk_files
+        os.path.join(output_dir, "audyt_obrazkow.json"),
+        os.path.join(output_dir, "wyniki.json"),
+    ] + _aiocr_artifacts + list(html_files.values()) + chunk_pdfs + extra_chunk_files
     files_to_backup = list(dict.fromkeys(p for p in raw_backup if p))
     for f_path in files_to_backup:
         if os.path.exists(f_path):
@@ -346,6 +403,53 @@ def run_stage_export(ctx: dict) -> None:
 
     print("✅ Pliki robocze, glosariusz oraz HTML (wraz z grafikami) przeniesione do backupu.")
     print("W katalogu pdf_out pozostały wyłącznie gotowe pliki PDF i EPUB.")
+
+    if book_plan is not None:
+        try:
+            from acx_core.notifications import notify_autopilot_event
+            from acx_core.shared.book_plan import update_stage_status, write_plan_report_md
+
+            final_md_p = os.path.join(book_backup_dir, "plan_ksiazki_etapy.md")
+            final_js_p = os.path.join(book_backup_dir, "plan_ksiazki.json")
+            update_stage_status(
+                book_plan,
+                "4",
+                "x",
+                result_line=f"HTML: OK | EPUB: {'OK' if epub_ok else 'BŁĄD'} | PDF: {'OK' if pdf_ok else 'BŁĄD'} | zakładki: {len(toc_meta or [])}",
+                md_path=final_md_p,
+                json_path=final_js_p,
+            )
+            scored_2x = [
+                int(s["score"])
+                for s in (book_plan.get("stages") or [])
+                if isinstance(s.get("score"), (int, float))
+            ]
+            avg_book_sc = int(round(sum(scored_2x) / len(scored_2x))) if scored_2x else 100
+            rep_md_p = os.path.join(book_backup_dir, "plan_ksiazki_raport.md")
+            update_stage_status(
+                book_plan,
+                "5",
+                "x",
+                result_line=f"średnia ocena etapów: {avg_book_sc}/100 | paczki: {len(html_files)}/{total_chunks} | raport: plan_ksiazki_raport.md",
+                md_path=final_md_p,
+                json_path=final_js_p,
+                extra_fields={"score": avg_book_sc},
+            )
+            write_plan_report_md(book_plan, rep_md_p, book_backup_dir=book_backup_dir)
+            ctx["book_plan_report_path"] = rep_md_p
+            print("@@PLAN_UPDATE:" + json.dumps({"stage_id": "5", "status": "x", "score": avg_book_sc, "plan_md": final_md_p, "report_md": rep_md_p}, ensure_ascii=False) + "@@", flush=True)
+            print(f"📊 Raport planu książki zapisany: {rep_md_p}", flush=True)
+            if getattr(runtime, "AUTOPILOT", True):
+                notify_autopilot_event(
+                    category="gotowe",
+                    book_name=base_name,
+                    lang_upper=lang_upper,
+                    report_path=rep_md_p,
+                    log_path=log_file_path,
+                    send_email_fn=lambda **_kw: None,  # main summary email with attachments follows right below
+                )
+        except Exception as e_rep:
+            logger.warning("Nie udało się zapisać końcowego raportu planu książki: %s", e_rep)
 
     status_info = (
         f"⚠️ UWAGA - nieudane paczki: {sorted(failed_chunks)}"
