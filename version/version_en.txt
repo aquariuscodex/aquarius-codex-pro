@@ -26,6 +26,7 @@ v2.0.0 (Current)
 + 🖼️ Illustration labels (beta) fixed: proven read protocol with box verification, glossary-aware translation, only letter pixels replaced (leader lines kept), read errors no longer poison the cache.
 + 🖼️ Illustration labels: “all or nothing” (an illustration is translated only as a whole), more accurate box verification, photos without text no longer stop the stage.
 + 🖼️ Illustration labels: a label the translator left untranslated (“Molar mass” → “Molar mass”) keeps the whole illustration original (formulas, proper names and short words may still stay unchanged).
++ 🔌 Illustration labels: plug-in point for a custom AIOCR reading module (no change in program behaviour).
 
 v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).

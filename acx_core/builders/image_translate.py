@@ -1768,14 +1768,27 @@ def translate_book_images_safe(
     verify: bool = True,
     ocr_engine: str = "aiocr",
     rapid_engine=None,
+    aiocr_detector: Callable | None = None,
 ) -> dict:
     """Phase 2b runner over the illustrations referenced in chunk_sections.
     ocr_engine: 'rapidocr' (local OCR boxes, 0 tokens, model only translates) or 'aiocr' (Vision model reads).
-    Results are cached in progress['translated_images'] under '<file>|<lang>|v6|ocr|ai'; read errors are not cached."""
+    Results are cached in progress['translated_images'] under '<file>|<lang>|v6|ocr|ai'; read errors are not cached.
+
+    AIOCR plug-in point (ocr_engine='aiocr'): aiocr_detector replaces the built-in detect_image_labels.
+    Contract of the detector:
+        detector(img: PIL.Image.Image, vision_chain, call_vision=None, verify=True)
+            -> (labels: list[LabelBox], model_id: str, status: "ok" | "none" | "error:<detail>")
+      - LabelBox.bbox in pixels of img: (x1, y1, x2, y2);
+      - LabelBox.translation empty (the runner translates all labels in one text request);
+      - LabelBox.info["source"] == "ai" (set by the runner when missing), optional info["line_texts"]
+        = the printed lines of a multi-line label (keeps the line layout when rendering);
+      - status "none" = no text (cached as no_text), "error:..." = read error (NOT cached, counted in errors;
+        3 errors in a row stop the AIOCR pass). An exception raised by the detector counts as a read error.
+    aiocr_detector=None -> detect_image_labels (unchanged behaviour). The cache key is '<file>|<lang>|v6|ai'."""
     use_ocr = str(ocr_engine or "").lower() == "rapidocr"
     stats = {"checked": 0, "applied": 0, "kept_original": 0, "cached": 0, "no_text": 0, "errors": 0, "labels": 0,
              "mixed": 0}
-    if not images_dir or not os.path.isdir(images_dir) or (not vision_chain and not use_ocr):
+    if not images_dir or not os.path.isdir(images_dir) or (not vision_chain and not use_ocr and aiocr_detector is None):
         return stats
     if use_ocr and rapid_engine is None and not rapidocr_available():
         print(f"ℹ️ Napisy na ilustracjach (RapidOCR): pakiet niedostępny ({_RAPID_ERR or 'brak'}) — pomijam. "
@@ -1835,7 +1848,14 @@ def translate_book_images_safe(
         if use_ocr:
             labels, model, status = detect_image_labels_ocr(img, rapid_engine)
         else:
-            labels, model, status = detect_image_labels(img, v_chain, call_vision=call_vision, verify=verify)
+            detector = aiocr_detector if aiocr_detector is not None else detect_image_labels
+            try:
+                labels, model, status = detector(img, v_chain, call_vision=call_vision, verify=verify)
+            except Exception as err:  # a plug-in detector that raises = read error (never cached)
+                labels, model, status = [], "", f"error:{type(err).__name__}: {str(err)[:160]}"
+            labels, status = list(labels or []), str(status or "error:empty status")
+            for lb in labels:
+                lb.info.setdefault("source", "ai")
         if status.startswith("error"):
             stats["errors"] += 1
             consec_err += 1

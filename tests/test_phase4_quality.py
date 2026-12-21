@@ -461,6 +461,51 @@ class TestImageLabelsV2:
         assert st3["errors"] == 1
         assert "strona_002_img_1.png|pl|v6|ai" not in progress2.get("translated_images", {})
 
+    def test_aiocr_detector_plugin_contract(self, tmp_path):
+        from acx_core.builders.image_translate import LabelBox, translate_book_images_safe
+
+        img_dir = tmp_path / "imgs"
+        img_dir.mkdir()
+        fig = img_dir / "strona_005_img_1.png"
+        boxes = _label_image(fig, ["Drop of oil", "Ionic end"])
+        orig_bytes = fig.read_bytes()
+        seen = {}
+
+        def detector(img, vision_chain, call_vision=None, verify=True):
+            seen.update(size=img.size, chain=list(vision_chain), call_vision=call_vision, verify=verify)
+            return ([LabelBox(t, "", tuple(b), 1.0) for t, b in zip(["Drop of oil", "Ionic end"], boxes)],
+                    "my-aiocr", "ok")
+
+        def fake_text(e, m):
+            return "1|Kropla oleju\n2|Koniec jonowy"
+
+        def fake_vision(e, m):
+            return ""
+
+        chain = [{"api_url": "http://127.0.0.1:1234/v1", "model_id": "google/gemma-4-12b", "api_key": "local"}]
+        progress: dict = {}
+        st = translate_book_images_safe(['<img src="imgs/strona_005_img_1.png"/>'], str(img_dir), "pl", "Polish", chain,
+                                        progress=progress, call_vision=fake_vision, text_chain=chain, call_text=fake_text,
+                                        verify=False, aiocr_detector=detector)
+        assert st["applied"] == 1 and st["labels"] == 2
+        assert seen["size"] == Image.open(img_dir / "_orig_img" / "strona_005_img_1.png").size
+        assert seen["call_vision"] is fake_vision and seen["verify"] is False and seen["chain"]
+        assert fig.read_bytes() != orig_bytes
+        entry = progress["translated_images"]["strona_005_img_1.png|pl|v6|ai"]
+        assert entry["engine"] == "my-aiocr" and entry["status"] == "applied"
+
+        # read error (status or exception) is counted and NEVER cached
+        fig2 = img_dir / "strona_006_img_1.png"
+        _label_image(fig2, ["Signal"])
+        for bad in (lambda img, ch, call_vision=None, verify=True: ([], "my-aiocr", "error:timeout"),
+                    lambda img, ch, call_vision=None, verify=True: (_ for _ in ()).throw(RuntimeError("boom"))):
+            p2: dict = {}
+            st2 = translate_book_images_safe(['<img src="imgs/strona_006_img_1.png"/>'], str(img_dir), "pl", "Polish",
+                                             [], progress=p2, text_chain=chain, call_text=fake_text, verify=False,
+                                             aiocr_detector=bad)
+            assert st2["errors"] == 1 and st2["checked"] == 1
+            assert "strona_006_img_1.png|pl|v6|ai" not in p2.get("translated_images", {})
+
     # --- RapidOCR (v2.0, 12.12.2026) --------------------------------------------------------------------------
     @staticmethod
     def _fake_rapid(lines):
