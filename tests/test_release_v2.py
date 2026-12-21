@@ -71,7 +71,11 @@ class TestWindowsInstallerManifest:
             'Source: "acx_analyzer\\*"',
             'Source: "acx_gui\\*"',
             'Source: "samples\\quickstart_sample_3p.pdf"',
+            'Source: "requirements.txt"',
+            'Source: "requirements-optional.txt"',
             "recursesubdirs",
             "WebView2Installed",
         ):
             assert required_entry in iss, f"Missing installer entry: {required_entry}"
+        licenses = (ROOT / "THIRD_PARTY_LICENSES").read_text(encoding="utf-8")
+        assert "RapidOCR" in licenses and "ONNX Runtime" in licenses

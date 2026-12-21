@@ -71,6 +71,14 @@ polish.TaskDesktop=Utwórz ikony na pulpicie
 english.TaskDesktop=Create desktop icons
 russian.TaskDesktop=Создать значки на рабочем столе
 chinese.TaskDesktop=创建桌面快捷方式
+polish.OptionalFeatures=Dodatkowe moduły (opcjonalne):
+english.OptionalFeatures=Optional modules:
+russian.OptionalFeatures=Дополнительные модули (необязательно):
+chinese.OptionalFeatures=可选模块：
+polish.TaskOptionalOCR=Zainstaluj RapidOCR — lokalny odczyt napisów na ilustracjach, 0 tokenów (~50 MB)
+english.TaskOptionalOCR=Install RapidOCR — local OCR for text on illustrations, 0 tokens (~50 MB)
+russian.TaskOptionalOCR=Установить RapidOCR — локальное чтение надписей на иллюстрациях, 0 токенов (~50 МБ)
+chinese.TaskOptionalOCR=安装 RapidOCR —— 插图文字本地 OCR 识别，0 token（约 50 MB）
 polish.Analyzer=Backup Analyzer (diagnostyka tłumaczeń)
 english.Analyzer=Backup Analyzer (translation diagnostics)
 russian.Analyzer=Анализатор бэкапов (диагностика переводов)
@@ -118,6 +126,7 @@ chinese.KeepData=您的数据（backup、pdf_out、logs、gui_config.json）已�
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:TaskDesktop}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "optionalocr"; Description: "{cm:TaskOptionalOCR}"; GroupDescription: "{cm:OptionalFeatures}"; Flags: unchecked
 
 [Files]
 ; --- program ---
@@ -139,6 +148,7 @@ Source: "Analiza.bat";              DestDir: "{app}"; Flags: ignoreversion
 Source: "*.vbs";                    DestDir: "{app}"; Flags: ignoreversion
 Source: "Aquarius Codex Pro - Hybrid AI Book Translator*.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "requirements.txt";         DestDir: "{app}"; Flags: ignoreversion
+Source: "requirements-optional.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "models.json";              DestDir: "{app}"; Flags: ignoreversion
 Source: "verified_models.json";     DestDir: "{app}"; Flags: ignoreversion
 Source: "styl.css";                 DestDir: "{app}"; Flags: ignoreversion
@@ -174,11 +184,13 @@ Name: "{userdesktop}\{#AppName}";      Filename: "{app}\Aquarius Codex Pro.exe";
 Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Install.bat"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated
+Filename: "{app}\Install.bat"; Parameters: "/optional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr
+Filename: "{app}\Install.bat"; Parameters: "/nooptional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: not optionalocr
 Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\venv"
+Type: filesandordirs; Name: "{app}\venv_uszkodzony_*"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: filesandordirs; Name: "{app}\_cache"
 Type: filesandordirs; Name: "{app}\acx_core"

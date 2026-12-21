@@ -21,6 +21,8 @@ SUMMARY OF COMPONENTS
  9. pywebview        — BSD 3-Clause License
 10. Docling          — MIT License
 11. DocuTranslate    — Mozilla Public License 2.0 (MPL-2.0)
+12. watchdog         — Apache License 2.0
+13. RapidOCR         — Apache License 2.0 (optional; with ONNX Runtime — MIT, OpenCV — Apache-2.0)
 
 
 ----------------------------------------------------------------------------
@@ -200,3 +202,35 @@ License Version 2.0 (MPL-2.0). Full license text and source code are
 available at:
     https://www.mozilla.org/en-US/MPL/2.0/
     https://github.com/xunbu/docutranslate
+
+
+----------------------------------------------------------------------------
+12. watchdog (optional hot-reload observer) — Apache License 2.0
+    Repository: https://github.com/gorakhargosh/watchdog
+    Copyright (c) Yesudeep Mangalapilly and contributors
+----------------------------------------------------------------------------
+Licensed under the Apache License, Version 2.0 (same terms as Section 4 above;
+https://www.apache.org/licenses/LICENSE-2.0).
+
+
+----------------------------------------------------------------------------
+13. RapidOCR (optional local OCR for illustration labels) — Apache License 2.0
+    Packages:   rapidocr_onnxruntime / rapidocr (installed on user request via
+                requirements-optional.txt, not bundled in the installer binary)
+    Repository: https://github.com/RapidAI/RapidOCR
+    Copyright (c) RapidAI / SWHL and contributors
+----------------------------------------------------------------------------
+RapidOCR (including packaged PP-OCR inference models) is licensed under the
+Apache License, Version 2.0 (same terms as Section 4 above;
+https://www.apache.org/licenses/LICENSE-2.0).
+
+When installed via pip, RapidOCR pulls the following permissive open-source
+runtime dependencies, each governed by its own license:
+  - ONNX Runtime (onnxruntime) — MIT License
+    Repository: https://github.com/microsoft/onnxruntime
+    Copyright (c) Microsoft Corporation (same terms as Section 1 above).
+  - OpenCV (opencv-python) — Apache License 2.0
+    Repository: https://github.com/opencv/opencv-python
+    Copyright (c) OpenCV team and contributors.
+  - Shapely & NumPy — BSD 3-Clause License (same terms as Section 3 above).
+  - pyclipper, PyYAML & six — MIT License (same terms as Section 1 above).
