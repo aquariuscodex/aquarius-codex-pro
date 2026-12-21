@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 SNAPSHOT_DIR_NAME = "_ACX_analizy"
 
@@ -116,8 +119,8 @@ def reset_chunks_in_book_dir(
     keep_dir = os.path.join(book_dir, SNAPSHOT_DIR_NAME, "reset_" + datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
     try:
         shutil.copy2(progress_path, os.path.join(_ensure_dir(keep_dir), os.path.basename(progress_path)))
-    except Exception:
-        pass
+    except Exception as err:
+        logger.warning("Nie udało się skopiować pliku postępu do kopii przed resetem: %s", err)
     for idx in to_reset:
         comp.pop(str(idx), None)
         pr_map.pop(str(idx), None)
@@ -206,8 +209,8 @@ def restore_backup_to_pdf_out(book_dir: str, pdf_out_dir: str) -> dict:
             pdata["completed"] = remapped
             with open(pf, "w", encoding="utf-8") as f:
                 json.dump(pdata, f, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.warning("Nie udało się zaktualizować pliku postępu po przywróceniu kopii: %s", err)
 
     return {
         "ok": True,

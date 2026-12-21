@@ -93,6 +93,8 @@ from acx_analyzer.text_checks import (
     extract_pdf_text,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def analyze_book_dir(
     book_dir: str,
@@ -120,7 +122,7 @@ def analyze_book_dir(
             try:
                 progress_cb(folder_name, frac, -1, key)
             except Exception:
-                pass
+                logger.debug("Progress callback failed", exc_info=True)
 
     _stage(0.0, "st_files")
     chunk_htmls, chunk_pdfs, progress_path, prog_data = _scan_dir_files(book_dir)
@@ -200,7 +202,7 @@ def analyze_book_dir(
             try:
                 progress_cb(folder_name, 0.04 + 0.06 * _ri / max(1, len(sorted_indices)), -1, f"st_read_chunks|{_ri}|{len(sorted_indices)}")
             except Exception:
-                pass
+                logger.debug("Progress callback failed", exc_info=True)
         try:
             with open(chunk_htmls[idx], "r", encoding="utf-8", errors="replace") as f:
                 raw_h = f.read()
@@ -245,7 +247,7 @@ def analyze_book_dir(
             try:
                 progress_cb(folder_name, pos, total_chunks)
             except Exception:
-                pass
+                logger.debug("Progress callback failed", exc_info=True)
 
         if idx in read_errors:
             msg = f"Błąd odczytu HTML: {read_errors[idx]}"

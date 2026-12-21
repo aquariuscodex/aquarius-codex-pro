@@ -86,6 +86,8 @@ from acx_analyzer.text_checks import (
     heading_match_score,
 )
 
+logger = logging.getLogger(__name__)
+
 
 # audit_sqlite_versions imported from acx_core.shared.sqlite_store above.
 
@@ -260,7 +262,7 @@ def _extract_pdf_outline_flat(pdf_path: str) -> list[tuple[str, int]]:
         if reader.outline:
             _walk(reader.outline)
     except Exception:
-        pass
+        logger.debug("Failed to extract PDF outline", exc_info=True)
     return out
 
 
@@ -729,7 +731,7 @@ def _stage_safe(stage_cb, frac: float, key: str) -> None:
         except AnalysisCancelled:
             raise
         except Exception:
-            pass
+            logger.debug("Stage callback failed", exc_info=True)
 
 
 def audit_final_book_files(
@@ -1010,7 +1012,7 @@ def audit_final_book_files(
                                      f"Nagłówki rozdziałów ułożone jeden pod drugim bez treści: {n_stk}",
                                      " | ".join(stk_ex[:4]) + " — szybka przebudowa przeniesie je na właściwe miejsca (Etap 4.5)")
                 except Exception:
-                    pass
+                    logger.debug("Stacked headings check failed", exc_info=True)
                 try:
                     n_ltx, ltx_ex = _az_raw_latex(soup_fin)
                     if n_ltx:
@@ -1019,7 +1021,7 @@ def audit_final_book_files(
                                      f"Surowy zapis LaTeX w tekście: {n_ltx} miejsc",
                                      " | ".join(ltx_ex[:6]))
                 except Exception:
-                    pass
+                    logger.debug("Raw LaTeX check failed", exc_info=True)
 
                 # v1.7.9zo: to, co widzi czytelnik — ściana tekstu, brakujące rysunki, rozbite wzory, martwe odwołania
                 try:
@@ -1076,7 +1078,7 @@ def audit_final_book_files(
                                      f"Odwołania do stron oryginału bez linku: {_dead}",
                                      "„str. N” nie pasuje do stron tłumaczenia — szybka przebudowa zamieni je na linki")
                 except Exception:
-                    pass
+                    logger.debug("Dead page references check failed", exc_info=True)
 
                 leftover = []
                 for p_el in soup_fin.find_all(["p", "li"]):
@@ -1093,7 +1095,7 @@ def audit_final_book_files(
                         " | ".join(_clip(x, 80) for x in leftover[:3]),
                     )
             except Exception:
-                pass
+                logger.debug("Printed TOC leftover check failed", exc_info=True)
 
             # 5. Pozostałe żywe paginy i stopki Copyright (samodzielne i sklejone w tekście)
             rh_leaks = 0
@@ -1225,7 +1227,7 @@ def audit_final_book_files(
                 for pg_no, txt in lonely[:5]:
                     _add_snippet(issues, "warning", "lonely_heading", f"Nagłówek sam na stronie {pg_no} (tekst rozdziału zaczyna się na następnej)", _clip(txt, 100))
         except Exception:
-            pass
+            logger.debug("Lonely heading pages check failed", exc_info=True)
         res["pdf_audit"]["source"] = fpdf_src
         res["pdf_bookmarks_total"] = len(outline)
         # v1.7.9v: zakładki skupione na kilku stronach długiej książki
@@ -1238,7 +1240,7 @@ def audit_final_book_files(
                              f"Zakładki PDF skupione na kilku stronach: {len(_bk_pages)} zakładek na str. {min(_bk_pages)}–{max(_bk_pages)} z {_bk_total}",
                              "błędne strony spisu treści — szybka przebudowa ustali je z tekstu oryginału (Etap 4.5)")
         except Exception:
-            pass
+            logger.debug("Clustered bookmarks check failed", exc_info=True)
         prev_pg = 0
         prev_t = ""
         for b_title, b_pg in outline:
@@ -1267,7 +1269,7 @@ def audit_final_book_files(
                     f"{detached_caps[0]['caption']} (odstęp: {detached_caps[0]['block_distance']} akapitów)",
                 )
     except Exception:
-        pass
+        logger.debug("Detached figure captions check failed", exc_info=True)
 
     return res
 
@@ -1306,7 +1308,7 @@ def _check_toc_headings_for_book(
             if p1_cnt > chunk_size:
                 start_page_offset = 1
         except Exception:
-            pass
+            logger.debug("Failed to read first chunk PDF page count", exc_info=True)
 
     rh_set = running_headers or set()
 

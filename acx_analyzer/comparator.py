@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import logging
 import os
 import re
 import sys
@@ -80,6 +81,8 @@ from acx_analyzer.text_checks import (
     count_duplicate_paragraphs,
     detect_duplicate_blocks,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _final_html_metrics(book_dir: str, final_html_file: str) -> dict:
@@ -201,7 +204,7 @@ def save_analysis_snapshot(book_res: dict, app_version: str = "") -> str:
         for fn in olds[:-SNAPSHOT_KEEP]:
             os.remove(os.path.join(snap_dir, fn))
     except Exception:
-        pass
+        logger.debug("Failed to prune old analysis snapshots", exc_info=True)
     return path
 
 
