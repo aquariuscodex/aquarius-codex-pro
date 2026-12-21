@@ -1,0 +1,148 @@
+{
+ "image": "strona_009_img_3.png",
+ "source": "OpenStax Chemistry 2e (CC BY 4.0), K7 sample, RapidOCR lines from rebuild RE4",
+ "ocr_lines": [
+  {
+   "text": "40",
+   "box": [
+    53,
+    44,
+    84,
+    68
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "Energy (kJ)",
+   "box": [
+    3,
+    72,
+    38,
+    215
+   ],
+   "score": 0.996
+  },
+  {
+   "text": "35",
+   "box": [
+    53,
+    72,
+    83,
+    96
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "30",
+   "box": [
+    53,
+    99,
+    83,
+    123
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "25",
+   "box": [
+    53,
+    127,
+    83,
+    151
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "20",
+   "box": [
+    52,
+    155,
+    84,
+    179
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "15",
+   "box": [
+    52,
+    183,
+    84,
+    207
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "10",
+   "box": [
+    53,
+    211,
+    84,
+    234
+   ],
+   "score": 1.0
+  },
+  {
+   "text": "5",
+   "box": [
+    66,
+    239,
+    84,
+    264
+   ],
+   "score": 0.999
+  },
+  {
+   "text": "0",
+   "box": [
+    68,
+    267,
+    82,
+    288
+   ],
+   "score": 0.648
+  },
+  {
+   "text": "Extentofreaction",
+   "box": [
+    269,
+    295,
+    479,
+    320
+   ],
+   "score": 0.998
+  }
+ ],
+ "translations": {
+  "Energy (kJ)": "Energia (kJ)",
+  "Extent of reaction": "Zakres reakcji"
+ },
+ "readback_reject": [],
+ "expected": {
+  "status": "applied",
+  "reason": "ok",
+  "labels": 2,
+  "statuses": [
+   "replaced",
+   "replaced"
+  ],
+  "rotations": [
+   270,
+   0
+  ]
+ },
+ "crop_reads": [
+  [
+   [
+    "Energy (kJ)",
+    0.998
+   ]
+  ],
+  [
+   [
+    "() ",
+    0.879
+   ]
+  ]
+ ]
+}

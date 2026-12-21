@@ -32,6 +32,7 @@ v2.0.0 (Current)
 + 🔐 API keys in gui_config.json are encrypted (Windows DPAPI, current user account); old settings keep working, encryption kicks in on the first save.
 + 🧰 The installer repairs a broken venv and asks about optional packages (RapidOCR — text on illustrations).
 + 🖼️ Analyzer: “Illustrations” button — HTML report with before/after thumbnails, labels and reasons for keeping originals.
++ 🔤 RapidOCR: vertical labels (chart axis titles) are translated instead of keeping the whole illustration original.
 
 v1.8.0
 + 🎚️ ECO / STANDARD / PREMIUM profiles, new Cerebras and DeepSeek presets, Google Cloud Translation backup key (when free Google blocks with error 429).

@@ -32,6 +32,9 @@ from typing import Callable, Sequence
 logger = logging.getLogger(__name__)
 
 CACHE_VERSION = "v6"  # v6: spaces from pixel gaps, uniform label size, isolated read-back; v5: OCR clean-up (CJK artefacts, leader dashes, row fragments), exact bg colour; v4: engine in the key (…|v4|ocr = RapidOCR, …|v4|ai = AIOCR); v3: box snapping + second look
+# RapidOCR results have their own key version: v7 = vertical labels written on a rotated crop, 'untranslated'
+# labels keep the original (old …|v6|ocr entries are re-checked locally, 0 Vision tokens; AIOCR keeps …|v6|ai)
+OCR_CACHE_VERSION = "v7"
 MIN_IMAGE_CONFIDENCE_RATIO = 1.0   # "all or nothing": every word label of an illustration must be replaceable
 MIN_LABEL_CONFIDENCE = 0.85        # kept for compatibility (verification similarity threshold below)
 MIN_BG_UNIFORM = 0.85              # share of the ring around a label that has the background colour
@@ -952,6 +955,14 @@ def replace_image_labels_safe(
             if re.search(r"\S{25,}", lb.translation or ""):
                 lb.status = "glued"  # words glued together (OCR without spaces copied by the translator)
                 continue
+            if lb.info.get("rotate") in (90, 270):  # vertical label (RapidOCR): written on a rotated crop
+                keep_info = {k: v for k, v in lb.info.items()
+                             if k in ("source", "line_texts", "score", "ocr_text", "vertical", "rotate")}
+                lb.status, lb.info = _render_rotated(img, orig, lb, lb.info["rotate"], font_path, taken,
+                                                     max_sizes.get(id(lb)), verify_fn, keep_info)
+                if lb.status == "replaced":
+                    replaced += 1
+                continue
             an = analyse_label(orig, lb.bbox, exact=lb.info.get("source") == "ocr")
             if not an.get("ok"):
                 lb.status = an.get("reason", "skip")
@@ -1287,16 +1298,23 @@ def _poly_to_line(poly, text, score) -> dict | None:
             "text": re.sub(r"\s+", " ", str(text or "")).strip(), "score": float(score or 0.0), "angle": angle}
 
 
-def rapidocr_lines(img, engine=None) -> list[dict]:
+def rapidocr_lines(img, engine=None, use_cls: bool | None = None) -> list[dict]:
     """Runs RapidOCR on a PIL image → [{'box': (l,t,r,b), 'text', 'score', 'angle'}] (one entry per printed line).
-    Works with rapidocr_onnxruntime 1.x (returns (result, elapse)) and rapidocr 2.x/3.x (RapidOCROutput)."""
+    Works with rapidocr_onnxruntime 1.x (returns (result, elapse)) and rapidocr 2.x/3.x (RapidOCROutput).
+    use_cls=False switches off the 180° text classifier (needed to tell upside-down text from upright text)."""
     eng = engine if engine is not None else _get_rapidocr()
     if eng is None:
         raise RuntimeError(f"RapidOCR niedostępny ({_RAPID_ERR or 'brak pakietu'})")
     import numpy as np
 
     arr = np.asarray(img.convert("RGB"))[:, :, ::-1].copy()  # BGR, like cv2.imread
-    out = eng(arr)
+    if use_cls is None:
+        out = eng(arr)
+    else:
+        try:
+            out = eng(arr, use_cls=use_cls)
+        except TypeError:  # engine without the option (old package / test double)
+            out = eng(arr)
     lines: list[dict] = []
     if isinstance(out, tuple):  # 1.x: (result, elapse)
         out = out[0]
@@ -1589,6 +1607,91 @@ def group_ocr_lines(img, lines: list[dict]) -> list[dict]:
     return groups
 
 
+def _rot_box(box, w: int, h: int, rot: int) -> tuple[int, int, int, int]:
+    """Box of a w x h image -> the same box after transpose ROTATE_90 (rot=90, counter-clockwise) or
+    ROTATE_270 (rot=270, clockwise). The inverse of rot on the rotated (h x w) image is 360 - rot."""
+    l, t, r, b = box
+    if rot == 90:
+        pts = ((t, w - l), (b, w - r))
+    else:
+        pts = ((h - t, l), (h - b, r))
+    (x1, y1), (x2, y2) = pts
+    return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+
+
+def _transpose_for(rot: int):
+    from PIL import Image
+
+    return Image.Transpose.ROTATE_90 if rot == 90 else Image.Transpose.ROTATE_270
+
+
+def _vertical_rotation(img, box, text: str, engine=None) -> int:
+    """Vertical label (rotated axis title): 270 = turn the crop clockwise (text read bottom-to-top, the usual axis
+    title) or 90 = counter-clockwise (top-to-bottom) to make it horizontal. RapidOCR reads both rotated crops and
+    the better read (score x similarity to the detected text) wins; a tie keeps 270. 0 = neither read is usable."""
+    l, t, r, b = box
+    pad = max(4, (r - l) // 3)
+    crop = img.crop((max(0, l - pad), max(0, t - pad), min(img.width, r + pad), min(img.height, b + pad)))
+    best_val, best_rot = 0.0, 0
+    for rot in (270, 90):
+        try:
+            lines = rapidocr_lines(crop.transpose(_transpose_for(rot)), engine, use_cls=False)
+        except Exception:
+            logger.debug("RapidOCR read of a rotated label crop failed", exc_info=True)
+            continue
+        lines.sort(key=lambda d: (d["box"][1], d["box"][0]))
+        got = " ".join(ln["text"] for ln in lines)
+        sim, _cov = _similar_compact(got, text)
+        val = max((ln["score"] for ln in lines), default=0.0) * sim
+        if val > best_val + 1e-9:
+            best_val, best_rot = val, rot
+    return best_rot if best_val >= 0.3 else 0
+
+
+def _render_rotated(img, orig, lb: LabelBox, rot: int, font_path: str, taken: list, max_size, verify_fn,
+                    keep_info: dict) -> tuple[str, dict]:
+    """Vertical label: the region around it is turned horizontal (lossless transpose), the translation is written
+    like any horizontal label (same erase / fit / read-back rules) and the region is turned back and pasted.
+    → (status, info); info['rect'] / info['erase_box'] are in coordinates of the whole illustration."""
+    W, H = orig.size
+    l, t, r, b = lb.bbox
+    along, across = b - t, r - l
+    ext, m = int(0.6 * along) + 4, max(6, across)  # room for a longer translation along the text direction
+    cb = (max(0, l - m), max(0, t - ext), min(W, r + m), min(H, b + ext))
+    cw, ch = cb[2] - cb[0], cb[3] - cb[1]
+
+    def to_local(box):
+        return _rot_box((box[0] - cb[0], box[1] - cb[1], box[2] - cb[0], box[3] - cb[1]), cw, ch, rot)
+
+    def to_global(box):
+        x1, y1, x2, y2 = _rot_box(tuple(box), ch, cw, 360 - rot)
+        return [x1 + cb[0], y1 + cb[1], x2 + cb[0], y2 + cb[1]]
+
+    tp = _transpose_for(rot)
+    sub_o = orig.crop(cb).transpose(tp)
+    sub = img.crop(cb).transpose(tp)
+    an = analyse_label(sub_o, to_local(lb.bbox), exact=True)
+    if not an.get("ok"):
+        return an.get("reason", "skip"), dict(keep_info)
+    local_taken = [to_local(o) for o in taken if _overlaps(tuple(o), cb)]
+    st, info = render_label(sub, sub_o, lb.text, lb.translation, an, font_path, local_taken,
+                            line_texts=keep_info.get("line_texts"), check_box=False, max_size=max_size)
+    info = {**keep_info, **info}
+    if st != "replaced":
+        return st, info
+    if verify_fn is not None:  # read back on the horizontal crop (OCR reads horizontal text best)
+        try:
+            ok = bool(verify_fn(sub, info["rect"], lb.translation))
+        except Exception:
+            ok = False
+        if not ok:
+            return "verify_failed", {**info, "rect": to_global(info["rect"]), "erase_box": to_global(info["erase_box"])}
+    img.paste(sub.transpose(_transpose_for(360 - rot)), (cb[0], cb[1]))
+    info["rect"], info["erase_box"] = to_global(info["rect"]), to_global(info["erase_box"])
+    taken.append(tuple(info["rect"]))
+    return "replaced", info
+
+
 def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]:
     """RapidOCR detection (0 tokens): exact line boxes → grouped labels → filters. → (labels, 'rapidocr', status)."""
     try:
@@ -1615,7 +1718,17 @@ def detect_image_labels_ocr(img, engine=None) -> tuple[list[LabelBox], str, str]
         lb.info.update({"source": "ocr", "line_texts": g["line_texts"], "score": round(g["score"], 3)})
         # text running vertically (rotated axis title "Energy (kJ)"): one "line" much taller than wide
         vertical = (b - t) / max(1, len(g["line_texts"])) > 1.5 * max(1, r - l) and len(txt.replace(" ", "")) >= 3
-        if vertical or (g["angle"] > MAX_TILT_DEG and abs(g["angle"] - 180) > MAX_TILT_DEG):
+        skewed = g["angle"] > MAX_TILT_DEG and abs(g["angle"] - 180) > MAX_TILT_DEG
+        rot = 0
+        if vertical and not skewed and len(g["line_texts"]) == 1:
+            try:  # direction from OCR of both rotated crops; 0 = neither reads the label -> keep the original
+                rot = _vertical_rotation(img, (l, t, r, b), txt, engine)
+            except Exception:
+                logger.debug("Vertical label direction check failed", exc_info=True)
+                rot = 0
+        if rot:
+            lb.info.update({"vertical": True, "rotate": rot})  # written horizontally on a rotated crop
+        elif vertical or skewed:
             lb.status = "tilted"
             lb.confidence = 0.0  # all-or-nothing: a tilted word label keeps the whole illustration original
         key = _norm_txt(txt) + f"@{l // 20},{t // 20}"
@@ -1775,7 +1888,8 @@ def translate_book_images_safe(
 ) -> dict:
     """Phase 2b runner over the illustrations referenced in chunk_sections.
     ocr_engine: 'rapidocr' (local OCR boxes, 0 tokens, model only translates) or 'aiocr' (Vision model reads).
-    Results are cached in progress['translated_images'] under '<file>|<lang>|v6|ocr|ai'; read errors are not cached.
+    Results are cached in progress['translated_images'] under '<file>|<lang>|v7|ocr' (RapidOCR, OCR_CACHE_VERSION)
+    or '<file>|<lang>|v6|ai' (AIOCR, CACHE_VERSION); read errors are not cached.
 
     AIOCR plug-in point (ocr_engine='aiocr'): aiocr_detector replaces the built-in detect_image_labels.
     Contract of the detector:
@@ -1824,7 +1938,7 @@ def translate_book_images_safe(
           flush=True)
 
     for fname in ref_files:
-        key = f"{fname}|{lang}|{CACHE_VERSION}|{'ocr' if use_ocr else 'ai'}"
+        key = f"{fname}|{lang}|{OCR_CACHE_VERSION}|ocr" if use_ocr else f"{fname}|{lang}|{CACHE_VERSION}|ai"
         cur_path = os.path.join(images_dir, fname)
         orig_path = os.path.join(orig_dir, fname)
         if isinstance(cache.get(key), dict):

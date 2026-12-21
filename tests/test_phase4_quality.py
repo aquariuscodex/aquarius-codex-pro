@@ -580,7 +580,7 @@ class TestImageLabelsV2:
         assert calls["vision"] == 0 and calls["text"] == 1  # OCR reads, the model only translates
         assert fig.read_bytes() != orig_bytes
         assert (img_dir / "_orig_img" / "strona_003_img_1.png").read_bytes() == orig_bytes
-        assert "strona_003_img_1.png|pl|v6|ocr" in progress["translated_images"]
+        assert "strona_003_img_1.png|pl|v7|ocr" in progress["translated_images"]
 
     def test_render_margin_clipped_at_image_edge(self, tmp_path):
         from acx_core.builders import image_translate as it
@@ -658,8 +658,83 @@ class TestImageLabelsV2:
         res = it.replace_image_labels_safe(str(fig), str(tmp_path / "g_pl.png"), [lb], "pl")
         assert not res.get("applied") and lb.status == "glued"
         im = Image.new("RGB", (300, 300), (255, 255, 255))
-        labs, _, _ = it.detect_image_labels_ocr(im, self._fake_rapid([((10, 50, 40, 200), "Energy (kJ)", 0.95)]))
-        assert labs and labs[0].status == "tilted"  # rotated axis title -> whole figure stays original
+        # rotated axis title: when neither rotated crop reads the label, the whole figure stays original
+        only_full = self._fake_rapid([((10, 50, 40, 200), "Energy (kJ)", 0.95)])
+
+        class _FullOnly:
+            def __call__(self, arr, **kw):
+                return only_full(arr) if arr.shape[:2] == (300, 300) else ([], 0.0)
+
+        labs, _, _ = it.detect_image_labels_ocr(im, _FullOnly())
+        assert labs and labs[0].status == "tilted"
+        # text along an arrow (about 30 degrees) is never rewritten
+        skew = [[[[10, 50], [110, 108], [100, 125], [0, 67]], "Signal line", 0.95]]
+
+        class _Skew:
+            def __call__(self, arr, **kw):
+                return (skew, 0.0)
+
+        labs, _, _ = it.detect_image_labels_ocr(im, _Skew())
+        assert labs and labs[0].status == "tilted"
+
+    def test_vertical_label_direction_from_two_rotated_reads(self):
+        from acx_core.builders import image_translate as it
+
+        im = Image.new("RGB", (300, 300), (255, 255, 255))
+
+        def engine(good_call):
+            calls = {"n": 0}
+
+            def _eng(arr, use_cls=None):
+                if arr.shape[:2] == (300, 300):
+                    return ([[[[10, 50], [40, 50], [40, 200], [10, 200]], "Energy (kJ)", 0.99]], 0.0)
+                calls["n"] += 1
+                assert use_cls is False  # the 180-degree classifier would read both directions alike
+                return ([[[[0, 0], [9, 0], [9, 9], [0, 9]], "Energy (kJ)" if calls["n"] == good_call else "()", 0.9]], 0.0)
+            return _eng
+
+        labs, _, _ = it.detect_image_labels_ocr(im, engine(1))  # first read = clockwise turn (270)
+        assert labs[0].status == "" and labs[0].info["rotate"] == 270
+        labs, _, _ = it.detect_image_labels_ocr(im, engine(2))  # second read = counter-clockwise turn (90)
+        assert labs[0].info["rotate"] == 90
+        for rot in (90, 270):  # box mapping of the lossless transpose and back
+            box = (3, 72, 38, 215)
+            loc = it._rot_box(box, 80, 300, rot)
+            assert it._rot_box(loc, 300, 80, 360 - rot) == box
+
+    def test_vertical_label_written_on_rotated_crop(self, tmp_path):
+        from PIL import ImageDraw
+        from acx_core.builders import image_translate as it
+
+        fig = tmp_path / "axis.png"
+        im = Image.new("RGB", (360, 320), (255, 255, 255))
+        txt = Image.new("RGB", (190, 40), (255, 255, 255))
+        f = it._font(it._font_path("pl"), 26)
+        ImageDraw.Draw(txt).text((4, 2), "Energy (kJ)", font=f, fill=(0, 0, 0))
+        bb = ImageDraw.Draw(txt).textbbox((4, 2), "Energy (kJ)", font=f)
+        txt = txt.crop((bb[0] - 1, bb[1] - 1, bb[2] + 1, bb[3] + 1))
+        im.paste(txt.transpose(Image.Transpose.ROTATE_90), (10, 70))  # reads bottom-to-top, like an axis title
+        im.save(fig)
+        box = (10, 70, 10 + txt.height, 70 + txt.width)
+        lb = it.LabelBox(text="Energy (kJ)", translation="Energia (kJ)", bbox=box, confidence=0.95)
+        lb.info.update({"source": "ocr", "line_texts": ["Energy (kJ)"], "vertical": True, "rotate": 270})
+        seen = {}
+
+        def verify(sub, rect, tr):
+            seen.update(size=sub.size, rect=rect, tr=tr)
+            return True
+
+        res = it.replace_image_labels_safe(str(fig), str(tmp_path / "axis_pl.png"), [lb], "pl", verify_fn=verify)
+        assert res.get("applied") and lb.status == "replaced"
+        assert seen["rect"][2] - seen["rect"][0] > seen["rect"][3] - seen["rect"][1]  # written horizontally on the crop
+        r = lb.info["rect"]
+        assert r[3] - r[1] > r[2] - r[0]  # ... and vertical in the illustration
+        orig, new = Image.open(fig).convert("RGB"), Image.open(tmp_path / "axis_pl.png").convert("RGB")
+        from PIL import ImageChops
+        diff = ImageChops.difference(orig, new).getbbox()
+        allowed = (min(r[0], lb.info["erase_box"][0]), min(r[1], lb.info["erase_box"][1]),
+                   max(r[2], lb.info["erase_box"][2]) + 1, max(r[3], lb.info["erase_box"][3]) + 1)
+        assert diff and diff[0] >= allowed[0] and diff[1] >= allowed[1] and diff[2] <= allowed[2] and diff[3] <= allowed[3]
 
     def test_respace_from_pixel_gaps_and_row_merge_of_different_heights(self):
         from PIL import ImageDraw
