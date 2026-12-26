@@ -1,4 +1,4 @@
-AQUARIUS CODEX PRO — VERSION 2.1.1
+AQUARIUS CODEX PRO — VERSION 2.2.0
 Hybrid AI Book Translator (PDF / EPUB → HTML + PDF + EPUB 3)
 ════════════════════════════════════════════════════════════
 
@@ -17,7 +17,12 @@ KEY FEATURES (v2.0.0)
 
 CHANGELOG
 ════════════════════════════════════════════════════════════
-v2.1.1 (Current)
+v2.2.0 (Current)
++ 🖼️ Built-in AIOCR Translator shipped inside Aquarius Codex Pro and the Windows installer — illustration text translation works out of the box without separate setup.
++ 🪟 New “🖼️ Translate images (AIOCR)” button in Translator GUI opens the standalone AIOCR window; refreshed AIOCR tooltips, 4-language user guides, and offline HTML guides (`docs\`).
++ 🛡️ Removed arbitrary disk directory scanning in AIOCR discovery; updated dependency files, `LICENSE`, and `THIRD_PARTY_LICENSES` (including `sjp.pl` Polish dictionary under Apache 2.0).
+
+v2.1.1
 + 📧 Email notifications: no duplicate sends on QUIT disconnect, immediate stop on wrong credentials or rejected address (preventing Google account lockouts).
 + 📖 Glossary & progress (`progress.json`): unified thread and cross-process lock (`.lock`) preventing lost edits, backup of corrupted files (`.uszkodzony_<timestamp>`), and automatic progress recovery from `.tmp`.
 + ⚡ Smarter AI rate limits & recovery: per-minute limits wait and retry instead of disabling the engine, daily quotas and timeout streaks recover automatically; fixed a lock hang during text proofreading.

@@ -65,6 +65,6 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo GOTOWE: installer\Output\Aquarius_Codex_Pro_v.2.1.1_Setup.exe
+echo GOTOWE: installer\Output\Aquarius_Codex_Pro_v.2.2.0_Setup.exe
 explorer "%~dp0Output"
 pause

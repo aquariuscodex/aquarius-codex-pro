@@ -1,5 +1,10 @@
-Aquarius Codex Pro v2.1.1
+Aquarius Codex Pro v2.2.0
 ════════════════════════════════════════════════════════════
+
+v2.2.0
++ 🖼️ Wbudowany AIOCR Translator w jednym projekcie i instalatorze Windows — tłumaczenie napisów na ilustracjach działa od razu po instalacji, bez ręcznego szukania folderów.
++ 🪟 Nowy przycisk „🖼️ Tłumacz obrazki (AIOCR)” w oknie Tłumacza otwiera samodzielne okno AIOCR; zaktualizowano opisy AIOCR i instrukcje obsługi w 4 językach oraz dodano poradnik HTML (`docs\`).
++ 🛡️ Usunięto przeszukiwanie przypadkowych folderów dysku przy ładowaniu AIOCR; zaktualizowano listy zależności, `LICENSE` i `THIRD_PARTY_LICENSES` (w tym słownik polski `sjp.pl` na Apache 2.0).
 
 v2.1.1
 + 📧 Powiadomienia e-mail: brak duplikatów po zerwaniu rozłączania (QUIT), natychmiastowe zatrzymanie przy błędnym haśle lub odrzuconym adresie (bez ryzyka blokady konta Google).

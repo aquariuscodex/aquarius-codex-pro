@@ -1,7 +1,7 @@
 ﻿; =============================================================================
-;  Aquarius Codex Pro v2.1.1 — instalator Windows (Inno Setup 6.1+)
+;  Aquarius Codex Pro v2.2.0 — instalator Windows (Inno Setup 6.1+)
 ;  Kompilacja: Build_Installer.bat  (lub otwórz ten plik w Inno Setup i naciśnij F9)
-;  Wynik:      installer\Output\Aquarius_Codex_Pro_v.2.1.1_Setup.exe
+;  Wynik:      installer\Output\Aquarius_Codex_Pro_v.2.2.0_Setup.exe
 ;
 ;  Co robi instalator:
 ;   1. Kopiuje program do %LOCALAPPDATA%\Programs\Aquarius Codex Pro (bez uprawnień administratora —
@@ -15,7 +15,7 @@
 ; =============================================================================
 
 #define AppName "Aquarius Codex Pro"
-#define AppVersion "2.1.1"
+#define AppVersion "2.2.0"
 #define AppPublisher "jogin87 (Michał Chałupczak)"
 #define AppURL "https://www.aquariuscodex.com"
 #define PyVersion "3.12.10"
@@ -160,6 +160,18 @@ Source: "FREE_API_GUIDE_PL.md";     DestDir: "{app}"; Flags: ignoreversion
 Source: "lang\int_*.txt";           DestDir: "{app}\lang";    Flags: ignoreversion
 Source: "guide\guide_*.txt";        DestDir: "{app}\guide";   Flags: ignoreversion
 Source: "version\version_*.txt";    DestDir: "{app}\version"; Flags: ignoreversion
+Source: "docs\*.html";              DestDir: "{app}\docs";    Flags: ignoreversion
+; --- wbudowany AIOCR Translator (API v1, bez tests i bez plikow prywatnych) ---
+Source: "AIOCR Translator\aiocr_*.py";          DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\image_text_GUI.py";   DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\AC AIOCR.vbs";        DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\aiocr_silniki.json";  DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\aiocr_glosariusz.txt"; DestDir: "{app}\AIOCR Translator"; Flags: onlyifdoesntexist
+Source: "AIOCR Translator\README.md";           DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\LICENSE";             DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\requirements.txt";    DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\example_aiocr_demo.png"; DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\slownik_pl\*";        DestDir: "{app}\AIOCR Translator\slownik_pl"; Flags: ignoreversion
 Source: "assets\aquarius.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
 Source: "assets\analyzer.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
 Source: "assets\*_README.md";       DestDir: "{app}\assets";  Flags: ignoreversion
@@ -197,6 +209,17 @@ Type: filesandordirs; Name: "{app}\_cache"
 Type: filesandordirs; Name: "{app}\acx_core"
 Type: filesandordirs; Name: "{app}\acx_analyzer"
 Type: filesandordirs; Name: "{app}\acx_gui"
+Type: filesandordirs; Name: "{app}\AIOCR Translator\__pycache__"
+Type: files; Name: "{app}\AIOCR Translator\aiocr_*.py"
+Type: files; Name: "{app}\AIOCR Translator\image_text_GUI.py"
+Type: files; Name: "{app}\AIOCR Translator\AC AIOCR.vbs"
+Type: files; Name: "{app}\AIOCR Translator\aiocr_silniki.json"
+Type: files; Name: "{app}\AIOCR Translator\README.md"
+Type: files; Name: "{app}\AIOCR Translator\LICENSE"
+Type: files; Name: "{app}\AIOCR Translator\requirements.txt"
+Type: files; Name: "{app}\AIOCR Translator\example_aiocr_demo.png"
+Type: filesandordirs; Name: "{app}\AIOCR Translator\slownik_pl"
+Type: dirifempty; Name: "{app}\AIOCR Translator"
 
 [Code]
 var

@@ -15,7 +15,7 @@ class TestVersionAndLicensingTiers:
         from acx_gui.analyzer_api import APP_VERSION as AN_VER
         from acx_gui.translator_config import APP_VERSION as TR_VER
 
-        assert APP_VERSION == "2.1.1"
+        assert APP_VERSION == "2.2.0"
         assert LIC_VER == APP_VERSION
         assert AN_VER == APP_VERSION
         assert TR_VER == APP_VERSION
@@ -80,6 +80,8 @@ class TestWindowsInstallerManifest:
             'Source: "samples\\quickstart_sample_3p.pdf"',
             'Source: "requirements.txt"',
             'Source: "requirements-optional.txt"',
+            'Source: "AIOCR Translator\\aiocr_*.py"',
+            'Source: "AIOCR Translator\\slownik_pl\\*"',
             "recursesubdirs",
             "WebView2Installed",
         ):

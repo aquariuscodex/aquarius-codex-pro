@@ -1,5 +1,10 @@
-Aquarius Codex Pro v2.1.1
+Aquarius Codex Pro v2.2.0
 ════════════════════════════════════════════════════════════
+
+v2.2.0
++ 🖼️ 内置 AIOCR Translator 整合进主项目与 Windows 安装程序——安装后即可直接翻译插图文字。
++ 🪟 主窗口新增「🖼️ 翻译图片文字 (AIOCR)」按钮可直接打开独立 AIOCR 窗口；更新 4 种语言的提示与使用手册，并新增离线 HTML 指南（`docs\`）。
++ 🛡️ 移除加载 AIOCR 时的磁盘相邻目录扫描；更新依赖清单、`LICENSE` 及 `THIRD_PARTY_LICENSES`（含 Apache 2.0 协议的 `sjp.pl` 波兰语词典）。
 
 v2.1.1
 + 📧 邮件通知：断开连接（QUIT）出错不再重复发送邮件，密码错误或地址被拒立即停止（避免 Google 账号被锁）。

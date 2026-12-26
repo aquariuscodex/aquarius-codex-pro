@@ -2500,15 +2500,18 @@ try:
           (len(_ch_fv), _ch_fv[0][0] if _ch_fv else "", " ".join(_parts_fv)),
           (1, "FRONT VIEW", "WIDOK Z PRZODU"))
 
-    # 7H.5: propozycje do glosariusza zapisane osobno w zadania/materialy/glosariusz_propozycje.txt
+    # 7H.5: propozycje do glosariusza zapisane osobno w zadania/materialy/glosariusz_propozycje.txt (lokalne)
     _prop_p = os.path.join(ROOT, "zadania", "materialy", "glosariusz_propozycje.txt")
-    _prop_g = T.load_glossary(_prop_p)
-    check("7H.5: zadania/materialy/glosariusz_propozycje.txt zawiera wszystkie 8 propozycji dla Michala",
-          all(k in {x.lower() for x in _prop_g} for k in (
-              "forked-branch technique", "lashing clubs", "punk", "red elm",
-              "divider", "cowardly lion", "scarecrow", "jack"
-          )),
-          True)
+    if os.path.isfile(_prop_p):
+        _prop_g = T.load_glossary(_prop_p)
+        check("7H.5: zadania/materialy/glosariusz_propozycje.txt zawiera wszystkie 8 propozycji dla Michala",
+              all(k in {x.lower() for x in _prop_g} for k in (
+                  "forked-branch technique", "lashing clubs", "punk", "red elm",
+                  "divider", "cowardly lion", "scarecrow", "jack"
+              )),
+              True)
+    else:
+        check("7H.5: zadania/materialy/glosariusz_propozycje.txt (plik lokalny) nieobecny w czystym klonie — pominiete", True, True)
 
     # 7I: brak wzmianek 'Chinese/CJK' w zapytaniach dla zwykłych angielskich schematów + ratunek przy wtręcie QAT
     check("7I: zapytanie dla angielskiego schematu (strona_076) nie zawiera wzmianek 'Chinese/CJK'",

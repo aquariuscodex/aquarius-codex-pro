@@ -2,6 +2,20 @@
 
 Lista zmian / Changelog. Pełna historia wersji w programie: `version/version_*.txt`.
 
+## v2.2.0 — Wbudowany AIOCR Translator w środku PRO (2026-12-26)
+
+### 🇵🇱 Polski
+- **Wbudowany `AIOCR Translator/` w jednym projekcie:** pełny silnik tłumaczenia napisów na ilustracjach (API v1) znajduje się teraz bezpośrednio w katalogu programu, zarówno na GitHubie, jak i w instalatorze Windows `Aquarius_Codex_Pro_v.2.2.0_Setup.exe`.
+- **Bezpieczne wyszukiwanie AIOCR:** `discover_aiocr_dir()` sprawdza w kolejności: (1) ścieżkę wskazaną wprost, (2) wbudowany `AIOCR Translator`, (3) znane historyczne nazwy sąsiednie — usunięto skanowanie przypadkowych folderów dysku.
+- **Przycisk „🖼️ Tłumacz obrazki (AIOCR)” w oknie Tłumacza:** bezpośrednie otwieranie samodzielnego okna AIOCR oraz zaktualizowane opisy/dymki AIOCR w 4 językach (PL, EN, RU, ZH).
+- **Dokumentacja offline, zależności i licencje:** dodano poradnik użytkownika i scenariusze w HTML (`docs\`), `AIOCR Translator\README.md`, `AIOCR Translator\requirements.txt`, zaktualizowano wbudowane instrukcje `guide\guide_*.txt` (4 języki), `LICENSE` (klauzula o nienaruszaniu licencji zewnętrznych) oraz `THIRD_PARTY_LICENSES` (m.in. NumPy, `spylls`, słownik polski `sjp.pl` na Apache 2.0, OpenStax Chemistry 2e na CC BY 4.0).
+
+### 🇬🇧 English
+- **Built-in `AIOCR Translator/` inside PRO:** the full illustration text translation engine (API v1) is now shipped directly inside Aquarius Codex Pro on GitHub and in the Windows installer (`Aquarius_Codex_Pro_v.2.2.0_Setup.exe`).
+- **Safer AIOCR discovery:** `discover_aiocr_dir()` resolves (1) explicit path/env override, (2) built-in `AIOCR Translator`, (3) legacy named sibling folders — removed arbitrary disk directory scanning.
+- **“🖼️ Translate images (AIOCR)” button in Translator GUI:** launches the standalone AIOCR window directly, with refreshed AIOCR tooltips in all 4 languages (EN, PL, RU, ZH).
+- **Offline HTML guides, dependencies & licenses:** added `docs\` HTML user guide and scenarios, `AIOCR Translator/README.md`, `AIOCR Translator/requirements.txt`, updated `guide/guide_*.txt` (4 languages), `LICENSE`, and `THIRD_PARTY_LICENSES` (NumPy, `spylls`, `sjp.pl` Polish dictionary under Apache 2.0, OpenStax Chemistry 2e fixtures under CC BY 4.0).
+
 ## v2.1.1 — Poprawki niezawodności (e-mail, glosariusz, limity AI, postęp, EPUB) (2026-12-25)
 
 ### 🇵🇱 Polski
