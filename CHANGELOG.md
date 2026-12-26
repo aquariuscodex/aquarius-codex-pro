@@ -2,6 +2,26 @@
 
 Lista zmian / Changelog. Pełna historia wersji w programie: `version/version_*.txt`.
 
+## v2.1.1 — Poprawki niezawodności (e-mail, glosariusz, limity AI, postęp, EPUB) (2026-12-25)
+
+### 🇵🇱 Polski
+- **Powiadomienia e-mail (jeden list i jedno logowanie):** jeśli serwer przyjął wiadomość, ale przerwał połączenie przy rozłączaniu (QUIT), program nie wysyła już kopii tej samej wiadomości. Złe hasło lub odrzucony adres zatrzymują wysyłkę od razu po pierwszej próbie (bez ryzyka blokady konta Google). Przełączenie na port 587 działa tylko przy problemie z połączeniem, a ponowienie bez załączników tylko wtedy, gdy błąd wystąpił przy przesyłaniu treści.
+- **Glosariusz bez gubienia poprawek:** odczyt, zmiana i zapis słownika działają teraz w jednej blokadzie (także między osobnymi procesami GUI i tłumacza przez plik `.lock`). Poprawki człowieka i dopisywanie pojęć przez AI nie nadpisują się nawzajem, a uszkodzony plik słownika jest zachowywany obok jako `.uszkodzony_<data>` przed nadpisaniem.
+- **Mądrzejsze limity i powrót silników AI:** chwilowy limit na minutę (np. Gemini `PerMinute`) powoduje krótkie odczekanie i ponowienie na tym samym silniku zamiast wyłączania go do końca sesji. Silniki wstrzymane przez limit dzienny lub 3 kolejne przekroczenia czasu wracają automatycznie po upływie wyznaczonego czasu (bez restartu programu); trwałe wyłączenie dotyczy tylko błędów 401/402/403/404. Zapis plików limitów i wstrzymań jest atomowy i odporny na pracę wielowątkową.
+- **Bezpieczny postęp tłumaczenia (`progress.json`):** uszkodzony plik postępu jest kopiowany obok jako `.uszkodzony_<data>`, a jeśli obok istnieje poprawny plik `.tmp`, program automatycznie odzyskuje z niego postęp i wyświetla komunikat w oknie. Chwilowa blokada pliku jest ponawiana, a trwała blokada zgłasza błąd zamiast po cichu zerować postęp.
+- **Bardziej odporny eksport EPUB:** z rozdziałów usuwane są niewidoczne znaki sterujące z OCR, komentarze HTML i błędne nazwy atrybutów psujące czytniki; każdy rozdział jest sprawdzany pod kątem poprawności XML, a gotowy plik EPUB jest zapisywany atomowo przez `.tmp`, więc przerwany eksport nie niszczy poprzedniej książki.
+- **Korekta tekstu bez zawieszania się:** naprawiono błąd blokady przy układaniu kolejności silników AI (`_COOLDOWN_LOCK` jako `RLock`), przez który korekta mogła zawisnąć bez końca.
+- **Pewniejsza weryfikacja klucza PRO:** poziom PRO jest włączany wyłącznie na podstawie klucza aktywacyjnego potwierdzonego przez serwer, a nie po samym początku nazwy klucza (`ACP-PRO-`).
+
+### 🇬🇧 English
+- **Email notifications (single send and single login):** if the server accepts the message and disconnects during QUIT, the app no longer sends duplicate emails. Wrong credentials or rejected addresses stop immediately after the first attempt (avoiding Google account lockouts). Port 587 fallback runs only on connection/login issues, and plain-text retry runs only when sending attachments fails mid-transfer.
+- **Glossary without lost edits:** reading, updating, and saving the glossary now run under a single thread-safe and cross-process file lock (`.lock`), so human edits in the GUI and AI updates no longer overwrite each other. Corrupted glossary files are backed up as `.uszkodzony_<timestamp>` before being replaced.
+- **Smarter AI rate limits and automatic recovery:** per-minute rate limits (such as Gemini `PerMinute`) now wait and retry on the same engine instead of disabling it for the rest of the session. Engines paused by daily quotas or 3 consecutive timeouts automatically resume once their cooldown expires (no restart needed); permanent disable applies only to HTTP 401/402/403/404. Quota and cooldown files are now written atomically under a lock.
+- **Safer translation progress (`progress.json`):** corrupted progress files are backed up as `.uszkodzony_<timestamp>`, and if a valid `.tmp` file is present alongside, progress is automatically recovered with a visible notice. Locked files are retried and raise an error instead of silently resetting progress.
+- **More resilient EPUB export:** invisible OCR control characters, HTML comments, and invalid XML attribute names are cleaned before writing; every chapter is validated with `expat`, and the EPUB archive is written atomically via `.tmp` so an aborted export never damages an existing file.
+- **No more hangs during proofreading:** fixed a re-entrant lock bug while ordering AI engines (`_COOLDOWN_LOCK` switched to `RLock`) that could cause text proofreading to hang indefinitely.
+- **Stricter PRO key verification:** the PRO tier is granted only when the activation key is confirmed by the server, never just from an `ACP-PRO-` prefix.
+
 ## v2.1.0 — Reżyser (pełny audyt Vision), Autopilot i silnik ilustracji AIOCR (2026-12-21)
 
 ### 🇵🇱 Polski

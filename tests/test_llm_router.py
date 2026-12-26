@@ -70,3 +70,130 @@ class TestLlmRouterAndClient:
             "deepseek-flash",
         )
         assert out.get("thinking") == {"type": "disabled"}
+
+    def test_gemini_per_minute_resource_exhausted_is_rate_limit_not_hard_quota(self, monkeypatch):
+        gemini_rpm = (
+            "HTTP 429 RESOURCE_EXHAUSTED: Quota exceeded for quota metric "
+            "'GenerateRequestsPerMinutePerProjectPerModel' (limit per minute)"
+        )
+        generic_res = "Resource has been exhausted (e.g. check quota)."
+        assert router.is_hard_quota_exhausted(gemini_rpm) is False
+        assert router.is_rate_limit_error(gemini_rpm) is True
+        assert router.is_hard_quota_exhausted(generic_res) is False
+        assert router.is_rate_limit_error(generic_res) is True
+
+        assert router.is_hard_quota_exhausted("Quota exceeded for GenerateRequestsPerDayPerProject") is True
+        assert router.is_hard_quota_exhausted("Monthly limit reached") is True
+        assert router.is_hard_quota_exhausted("quota exhausted for this billing cycle") is True
+
+        import io
+        import json
+        import urllib.error
+
+        calls = {"n": 0, "waits": 0}
+        url = "https://generativelanguage.googleapis.com/v1beta/openai"
+        key = "test-key-rpm-check"
+
+        class _OkResp:
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode("utf-8")
+
+        def fake_urlopen(req, timeout=60):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    {},
+                    io.BytesIO(gemini_rpm.encode("utf-8")),
+                )
+            return _OkResp()
+
+        monkeypatch.setattr(client, "_ORIG_URLOPEN", fake_urlopen)
+        monkeypatch.setattr(client, "wait_for_rate_limit", lambda *a, **kw: calls.__setitem__("waits", calls["waits"] + 1))
+
+        out = client.safe_chat_completion(
+            url,
+            key,
+            {"model": "gemini-2.5-flash", "messages": [{"role": "user", "content": "hi"}]},
+            max_retries=2,
+            use_stream=False,
+        )
+        assert out == "OK"
+        assert calls["n"] == 2
+        assert calls["waits"] == 1
+        assert router._has_valid_api_key(url, key, "gemini-2.5-flash") is True
+
+    def test_quota_and_3x_timeout_recover_after_expiry_without_restart(self, monkeypatch, tmp_path):
+        now = {"wall": 10000.0, "mono": 500.0}
+        monkeypatch.setattr(router.time, "time", lambda: now["wall"])
+        monkeypatch.setattr(router.time, "monotonic", lambda: now["mono"])
+        monkeypatch.setattr(router, "_QUOTA_STATE_FILE", str(tmp_path / "quota.json"))
+        monkeypatch.setattr(router, "_MODEL_COOLDOWN_FILE", str(tmp_path / "cooldown.json"))
+
+        url_q = "https://quota-recovery.example.test/v1"
+        key_q = "quota-recovery-key"
+        router._remember_quota_exhausted(url_q, key_q, "exceeded your current quota (daily limit)")
+        assert router._has_valid_api_key(url_q, key_q, "m1") is False
+
+        # Advance past 1h floor -> engine recovers without restart
+        now["wall"] += 3700.0
+        assert router._has_valid_api_key(url_q, key_q, "m1") is True
+
+        # 3x timeout disables model temporarily (3600s), then recovers
+        url_t = "https://timeout-recovery.example.test/v1"
+        key_t = "timeout-recovery-key"
+        for _ in range(3):
+            router._supervisor_record_timeout(url_t, "slow-model", reason="timeout 90s")
+        assert router._has_valid_api_key(url_t, key_t, "slow-model") is False
+
+        now["mono"] += 3700.0
+        assert router._has_valid_api_key(url_t, key_t, "slow-model") is True
+
+    def test_http_401_permanently_disables_engine(self, monkeypatch):
+        now = {"wall": 10000.0, "mono": 500.0}
+        monkeypatch.setattr(router.time, "time", lambda: now["wall"])
+        monkeypatch.setattr(router.time, "monotonic", lambda: now["mono"])
+
+        url = "https://auth-dead.example.test/v1"
+        key = "bad-auth-key"
+        router._mark_provider_dead(url, key, "HTTP 401")
+        assert router._has_valid_api_key(url, key, "m1") is False
+        now["wall"] += 86400.0 * 7
+        now["mono"] += 86400.0 * 7
+        assert router._has_valid_api_key(url, key, "m1") is False
+
+    def test_30_threads_save_model_cooldown_state_atomically(self, monkeypatch, tmp_path):
+        import json
+        import threading
+
+        cd_file = tmp_path / "model_cooldowns.json"
+        monkeypatch.setattr(router, "_MODEL_COOLDOWN_FILE", str(cd_file))
+        barrier = threading.Barrier(30)
+        errors = []
+
+        def worker(idx: int):
+            try:
+                barrier.wait(timeout=5)
+                router._save_model_cooldown_state((f"https://p{idx}.example.test/v1", f"m{idx}"), 300, 1, "timeout")
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(30)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=20)
+
+        assert not errors, f"Cooldown save errors: {errors}"
+        data = json.loads(cd_file.read_text(encoding="utf-8"))
+        assert len(data) == 30, f"Expected 30 cooldown entries, got {len(data)}"

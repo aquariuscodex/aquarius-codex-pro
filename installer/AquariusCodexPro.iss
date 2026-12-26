@@ -1,7 +1,7 @@
 ﻿; =============================================================================
-;  Aquarius Codex Pro v2.0.0 — instalator Windows (Inno Setup 6.1+)
+;  Aquarius Codex Pro v2.1.1 — instalator Windows (Inno Setup 6.1+)
 ;  Kompilacja: Build_Installer.bat  (lub otwórz ten plik w Inno Setup i naciśnij F9)
-;  Wynik:      installer\Output\AquariusCodexPro-2.0.0-Setup.exe
+;  Wynik:      installer\Output\Aquarius_Codex_Pro_v.2.1.1_Setup.exe
 ;
 ;  Co robi instalator:
 ;   1. Kopiuje program do %LOCALAPPDATA%\Programs\Aquarius Codex Pro (bez uprawnień administratora —
@@ -15,7 +15,7 @@
 ; =============================================================================
 
 #define AppName "Aquarius Codex Pro"
-#define AppVersion "2.1.0"
+#define AppVersion "2.1.1"
 #define AppPublisher "jogin87 (Michał Chałupczak)"
 #define AppURL "https://www.aquariuscodex.com"
 #define PyVersion "3.12.10"
@@ -38,7 +38,7 @@ VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} Setup
 SourceDir=..
 OutputDir=installer\Output
-OutputBaseFilename=AquariusCodexPro-{#AppVersion}-Setup
+OutputBaseFilename=Aquarius_Codex_Pro_v.{#AppVersion}_Setup
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

@@ -2,16 +2,148 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
+import time
 from datetime import datetime
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 logger = logging.getLogger(__name__)
 
-_GLOSSARY_IO_LOCK = threading.Lock()
+_GLOSSARY_IO_LOCK = threading.RLock()
+_THREAD_FILE_LOCKS = threading.local()
+
+
+def _lock_file_path(glossary_path: str) -> str:
+    return f"{glossary_path}.lock" if glossary_path else ""
+
+
+@contextmanager
+def _glossary_lock(glossary_path: str, timeout_sec: float = 10.0):
+    """Thread-safe (RLock) and cross-process file lock for glossary read/modify/write."""
+    with _GLOSSARY_IO_LOCK:
+        if not glossary_path:
+            yield
+            return
+        lock_path = os.path.abspath(_lock_file_path(glossary_path))
+        held: dict[str, int] = getattr(_THREAD_FILE_LOCKS, "held", None)
+        if held is None:
+            held = {}
+            _THREAD_FILE_LOCKS.held = held
+        if held.get(lock_path, 0) > 0:
+            held[lock_path] += 1
+            try:
+                yield
+            finally:
+                held[lock_path] -= 1
+            return
+
+        os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+        fh = None
+        locked = False
+        try:
+            fh = open(lock_path, "a+b")
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"0")
+                fh.flush()
+            deadline = time.monotonic() + max(0.1, float(timeout_sec))
+            while True:
+                try:
+                    fh.seek(0)
+                    if os.name == "nt":
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        logger.warning(
+                            "Przekroczono czas oczekiwania (%.1fs) na blokadę glosariusza %s — kontynuuję bez blokady.",
+                            timeout_sec,
+                            os.path.basename(lock_path),
+                        )
+                        break
+                    time.sleep(0.02)
+            held[lock_path] = 1
+            yield
+        finally:
+            if lock_path in held:
+                held[lock_path] = max(0, held[lock_path] - 1)
+                if held[lock_path] == 0:
+                    held.pop(lock_path, None)
+            if fh is not None:
+                if locked:
+                    try:
+                        fh.seek(0)
+                        if os.name == "nt":
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+
+
+def _backup_if_corrupted(file_path: str, *, is_json: bool) -> str | None:
+    """If an existing glossary file is corrupted, preserve a copy as <name>.uszkodzony_<stamp>."""
+    if not file_path or not os.path.isfile(file_path):
+        return None
+    corrupted = False
+    try:
+        if is_json:
+            with open(file_path, "r", encoding="utf-8") as fh:
+                parsed = json.load(fh)
+            if not isinstance(parsed, (dict, list)):
+                corrupted = True
+        else:
+            with open(file_path, "r", encoding="utf-8") as fh:
+                lines = [ln.strip() for ln in fh if ln.strip() and not ln.strip().startswith("#")]
+            if lines and not any(_parse_glossary_txt_line(ln) for ln in lines):
+                corrupted = True
+    except Exception:
+        corrupted = True
+
+    if not corrupted:
+        return None
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = f"{file_path}.uszkodzony_{stamp}"
+    idx = 1
+    while os.path.exists(backup_path):
+        backup_path = f"{file_path}.uszkodzony_{stamp}_{idx}"
+        idx += 1
+    try:
+        shutil.copy2(file_path, backup_path)
+        logger.warning("Zachowano uszkodzony plik glosariusza jako %s", os.path.basename(backup_path))
+        return backup_path
+    except OSError as err:
+        logger.warning("Nie udało się skopiować uszkodzonego pliku glosariusza %s: %s", file_path, err)
+        return None
+
+
+def _replace_with_retry(src: str, dst: str, retries: int = 8) -> None:
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == retries - 1:
+                raise
+            time.sleep(0.03 * (attempt + 1))
 
 
 def _parse_glossary_txt_line(raw_line: str) -> dict | None:
@@ -180,7 +312,7 @@ def _read_txt_glossary_file(txt_path: str) -> list[dict]:
 
 def load_glossary_entries(glossary_path: str) -> list[dict]:
     """Loads 4-column glossary (original | translation | human_edit | ai_edit) from *.json, *_editor.json and *.txt."""
-    with _GLOSSARY_IO_LOCK:
+    with _glossary_lock(glossary_path):
         json_path = get_glossary_json_path(glossary_path)
         ed_path = get_glossary_editor_path(glossary_path)
 
@@ -257,7 +389,7 @@ def save_glossary_entries(glossary_path: str, entries: list[dict]) -> None:
     """Atomically writes 4-column glossary to *_glossary.json, *_editor.json and *_glossary.txt."""
     if not glossary_path:
         return
-    with _GLOSSARY_IO_LOCK:
+    with _glossary_lock(glossary_path):
         os.makedirs(os.path.dirname(glossary_path) or ".", exist_ok=True)
         cleaned: list[dict] = []
         seen: set[tuple[str, str]] = set()
@@ -293,12 +425,14 @@ def save_glossary_entries(glossary_path: str, entries: list[dict]) -> None:
         for target_j in (get_glossary_json_path(glossary_path), get_glossary_editor_path(glossary_path)):
             if not target_j:
                 continue
+            _backup_if_corrupted(target_j, is_json=True)
             tmp_j = target_j + ".tmp"
             with open(tmp_j, "w", encoding="utf-8") as f:
                 json.dump(payload_json, f, indent=2, ensure_ascii=False)
-            os.replace(tmp_j, target_j)
+            _replace_with_retry(tmp_j, target_j)
 
         if glossary_path.lower().endswith(".txt"):
+            _backup_if_corrupted(glossary_path, is_json=False)
             tmp_txt = glossary_path + ".tmp"
             with open(tmp_txt, "w", encoding="utf-8") as f:
                 for it in cleaned:
@@ -307,33 +441,34 @@ def save_glossary_entries(glossary_path: str, entries: list[dict]) -> None:
                         f.write(f"{it['original']} = {it['translation']} => {it['human_edit']}{ai_part}\n")
                     else:
                         f.write(f"{it['original']} = {it['translation']}{ai_part}\n")
-            os.replace(tmp_txt, glossary_path)
+            _replace_with_retry(tmp_txt, glossary_path)
 
 
 def save_glossary_dict(glossary_path: str, glossary: dict[str, str]) -> None:
     """Writes glossary dict while preserving existing col-3 (human_edit) and col-4 (ai_edit) values."""
-    existing_entries = load_glossary_entries(glossary_path)
-    by_key = {_entry_dedupe_key(e): e for e in existing_entries}
-    merged: list[dict] = []
-    used: set[tuple[str, str]] = set()
-    for orig, trans in glossary.items():
-        key = ("o", orig.strip().lower())
-        used.add(key)
-        if key in by_key:
-            old = by_key[key]
-            merged.append({
-                "original": orig,
-                "translation": old["translation"] or trans,
-                "human_edit": old.get("human_edit", ""),
-                "ai_edit": old.get("ai_edit", ""),
-                "source": old.get("source", ""),
-            })
-        else:
-            merged.append({"original": orig, "translation": trans, "human_edit": "", "ai_edit": "", "source": "scanner"})
-    for e in existing_entries:
-        if _entry_dedupe_key(e) not in used and (e.get("human_edit") or e.get("ai_edit")):
-            merged.append(e)
-    save_glossary_entries(glossary_path, merged)
+    with _glossary_lock(glossary_path):
+        existing_entries = load_glossary_entries(glossary_path)
+        by_key = {_entry_dedupe_key(e): e for e in existing_entries}
+        merged: list[dict] = []
+        used: set[tuple[str, str]] = set()
+        for orig, trans in glossary.items():
+            key = ("o", orig.strip().lower())
+            used.add(key)
+            if key in by_key:
+                old = by_key[key]
+                merged.append({
+                    "original": orig,
+                    "translation": old["translation"] or trans,
+                    "human_edit": old.get("human_edit", ""),
+                    "ai_edit": old.get("ai_edit", ""),
+                    "source": old.get("source", ""),
+                })
+            else:
+                merged.append({"original": orig, "translation": trans, "human_edit": "", "ai_edit": "", "source": "scanner"})
+        for e in existing_entries:
+            if _entry_dedupe_key(e) not in used and (e.get("human_edit") or e.get("ai_edit")):
+                merged.append(e)
+        save_glossary_entries(glossary_path, merged)
 
 
 def merge_ai_glossary_updates(
@@ -344,36 +479,37 @@ def merge_ai_glossary_updates(
     """Appends/updates AI-suggested terms in col 4 (ai_edit), NEVER overwriting col 3 (human_edit)."""
     if not glossary_path or not updates:
         return []
-    entries = load_glossary_entries(glossary_path)
-    by_key = {_entry_dedupe_key(e): e for e in entries}
-    added_or_updated: list[tuple[str, str]] = []
+    with _glossary_lock(glossary_path):
+        entries = load_glossary_entries(glossary_path)
+        by_key = {_entry_dedupe_key(e): e for e in entries}
+        added_or_updated: list[tuple[str, str]] = []
 
-    for raw_k, raw_v in updates.items():
-        orig = str(raw_k or "").strip()
-        val = str(raw_v or "").strip()
-        if len(orig) < 2 or len(orig) > 80 or not val or len(val) > 120:
-            continue
-        key = ("o", orig.lower())
-        if key in by_key:
-            cur = by_key[key]
-            if cur.get("human_edit"):
+        for raw_k, raw_v in updates.items():
+            orig = str(raw_k or "").strip()
+            val = str(raw_v or "").strip()
+            if len(orig) < 2 or len(orig) > 80 or not val or len(val) > 120:
                 continue
-            if cur.get("ai_edit", "").lower() != val.lower() and cur.get("translation", "").lower() != val.lower():
-                cur["ai_edit"] = val
-                cur["source"] = source
+            key = ("o", orig.lower())
+            if key in by_key:
+                cur = by_key[key]
+                if cur.get("human_edit"):
+                    continue
+                if cur.get("ai_edit", "").lower() != val.lower() and cur.get("translation", "").lower() != val.lower():
+                    cur["ai_edit"] = val
+                    cur["source"] = source
+                    added_or_updated.append((orig, val))
+            else:
+                new_e = {
+                    "original": orig,
+                    "translation": val,
+                    "human_edit": "",
+                    "ai_edit": val,
+                    "source": source,
+                }
+                entries.append(new_e)
+                by_key[key] = new_e
                 added_or_updated.append((orig, val))
-        else:
-            new_e = {
-                "original": orig,
-                "translation": val,
-                "human_edit": "",
-                "ai_edit": val,
-                "source": source,
-            }
-            entries.append(new_e)
-            by_key[key] = new_e
-            added_or_updated.append((orig, val))
 
-    if added_or_updated:
-        save_glossary_entries(glossary_path, entries)
-    return added_or_updated
+        if added_or_updated:
+            save_glossary_entries(glossary_path, entries)
+        return added_or_updated

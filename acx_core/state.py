@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
+from datetime import datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -16,16 +18,71 @@ logger = logging.getLogger(__name__)
 _PROGRESS_LOCK = threading.Lock()
 
 
+def _backup_corrupted_progress(progress_file: str) -> str:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = f"{progress_file}.uszkodzony_{stamp}"
+    idx = 1
+    while os.path.exists(backup_path):
+        backup_path = f"{progress_file}.uszkodzony_{stamp}_{idx}"
+        idx += 1
+    try:
+        shutil.copy2(progress_file, backup_path)
+    except OSError as err:
+        logger.warning("Nie udało się skopiować uszkodzonego pliku postępu %s: %s", progress_file, err)
+        return ""
+    return backup_path
+
+
 def load_progress(progress_file: str) -> dict[str, Any]:
-    """Loads progress.json safely; returns fresh state dict if missing or corrupted."""
-    if progress_file and os.path.exists(progress_file):
+    """Loads progress.json safely; backs up corrupted files, recovers from .tmp, and raises on persistent lock."""
+    if not progress_file or not os.path.exists(progress_file):
+        return {"completed": {}, "failed": []}
+
+    raw_text: str | None = None
+    for attempt in range(5):
         try:
             with open(progress_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    return data
+                raw_text = f.read()
+            break
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+        except UnicodeDecodeError as err:
+            logger.warning("Uszkodzone kodowanie pliku postępu (%s): %s", progress_file, err)
+            raw_text = None
+            break
+
+    if raw_text is not None:
+        try:
+            data = json.loads(raw_text)
+            if isinstance(data, dict):
+                return data
+        except ValueError as err:
+            logger.warning("Uszkodzony JSON w pliku postępu (%s): %s", progress_file, err)
+
+    backup_path = _backup_corrupted_progress(progress_file)
+    backup_note = f" (kopia: {os.path.basename(backup_path)})" if backup_path else ""
+
+    tmp_path = progress_file + ".tmp"
+    if os.path.isfile(tmp_path):
+        try:
+            with open(tmp_path, "r", encoding="utf-8") as f_tmp:
+                tmp_data = json.load(f_tmp)
+            if isinstance(tmp_data, dict):
+                print(
+                    f"⚠️ Plik postępu ({os.path.basename(progress_file)}) był uszkodzony{backup_note} — "
+                    f"odzyskano postęp z {os.path.basename(tmp_path)}.",
+                    flush=True,
+                )
+                return tmp_data
         except Exception as err:
-            logger.warning("Nie udało się wczytać pliku postępu (progress.json), używam pustego stanu: %s", err)
+            logger.warning("Nie udało się odzyskać postępu z %s: %s", tmp_path, err)
+
+    print(
+        f"⚠️ Plik postępu ({os.path.basename(progress_file)}) jest uszkodzony{backup_note} — używam pustego stanu.",
+        flush=True,
+    )
     return {"completed": {}, "failed": []}
 
 

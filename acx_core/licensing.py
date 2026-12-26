@@ -92,20 +92,27 @@ def load_license_text():
 
 
 LICENSE_TIERS = ("free", "non_commercial", "pro")
+PRO_KEY_TYPES = ("pro", "commercial")  # pole "type" rekordu klucza w Workerze
 
 
 def get_license_tier(cfg: dict | None = None) -> str:
-    """Determines active license tier ('free', 'non_commercial', or 'pro') from saved config."""
+    """Determines active license tier ('free', 'non_commercial', or 'pro') from saved config.
+
+    O poziomie decyduje wynik potwierdzony przez serwer (cfg["activation"] z activate_license),
+    nigdy sam wygląd klucza. ``license_tier`` może poziom tylko obniżyć.
+    """
     c = cfg if isinstance(cfg, dict) else {}
+    act = c.get("activation") if isinstance(c.get("activation"), dict) else {}
+    tier = "free"
+    if act.get("activated") is True and ACTIVATION_KEY_RE.match(normalize_activation_key(act.get("key") or "")):
+        kind = str(act.get("type") or "").strip().lower()
+        tier = "pro" if kind in PRO_KEY_TYPES else "non_commercial"
+    elif c.get("activation_ok") is True:
+        tier = "non_commercial"
     explicit = str(c.get("license_tier") or "").strip().lower()
     if explicit in LICENSE_TIERS:
-        return explicit
-    key = normalize_activation_key(c.get("activation_key") or "")
-    if key.startswith("ACP-PRO-"):
-        return "pro"
-    if c.get("activation_ok") or ACTIVATION_KEY_RE.match(key):
-        return "non_commercial"
-    return "free"
+        return min(tier, explicit, key=LICENSE_TIERS.index)
+    return tier
 
 
 def get_feature_flags(cfg: dict | None = None) -> dict:

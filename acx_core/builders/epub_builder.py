@@ -9,9 +9,10 @@ import mimetypes
 import os
 import re
 import uuid
+import xml.parsers.expat as xml_expat
 import zipfile
 from datetime import datetime, timezone
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,24 @@ from acx_core.builders.html_builder import (
 from acx_core.builders.toc_builder import _add_heading_class
 
 
+_XML_INVALID_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
+_VALID_XML_ATTR_RE = re.compile(r"^(?:(?:xlink|epub|xml|xmlns):)?[A-Za-z_][A-Za-z0-9_.\-]*$")
+
+
+def _sanitize_soup_for_xhtml(soup: BeautifulSoup) -> None:
+    """Removes HTML comments and invalid XML attribute names from BeautifulSoup tree before serialization."""
+    for comment in list(soup.find_all(string=lambda s: isinstance(s, Comment))):
+        comment.extract()
+    for tag in soup.find_all(True):
+        if not tag.attrs:
+            continue
+        bad_attrs = [attr for attr in list(tag.attrs.keys()) if not _VALID_XML_ATTR_RE.match(str(attr))]
+        for attr in bad_attrs:
+            del tag.attrs[attr]
+
+
 def _to_xhtml_safe(fragment: str) -> str:
+    fragment = _XML_INVALID_CTRL_RE.sub("", fragment)
     fragment = fragment.replace("&nbsp;", "&#160;").replace("\u00a0", "&#160;")
     fragment = re.sub(r"<(img|br|hr|meta|link)([^>]*?)(?<!/)>", r"<\1\2 />", fragment, flags=re.IGNORECASE)
     fragment = re.sub(r"\bviewbox=", "viewBox=", fragment)
@@ -263,6 +281,7 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
                     img["src"] = seen_img_map[img_name]
 
         # v1.7.6: osobny plik XHTML na każdy rozdział — czytniki zawsze zaczynają rozdział od nowej strony
+        _sanitize_soup_for_xhtml(soup)
         try:
             epub_parts = _split_epub_chapters(soup)
         except Exception:
@@ -411,18 +430,27 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
 </container>
 """
 
-        with zipfile.ZipFile(epub_path, "w") as zf:
-            zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
-            zf.writestr("META-INF/container.xml", container_xml, compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("OEBPS/content.opf", content_opf, compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("OEBPS/style.css", epub_css, compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("OEBPS/toc.ncx", toc_ncx, compress_type=zipfile.ZIP_DEFLATED)
-            for fname, doc in content_docs:
-                zf.writestr(f"OEBPS/{fname}", doc, compress_type=zipfile.ZIP_DEFLATED)
+        for n_ch, (fname, doc) in enumerate(content_docs, start=1):
+            try:
+                parser = xml_expat.ParserCreate()
+                parser.Parse(doc.encode("utf-8"), True)
+            except xml_expat.ExpatError as xml_err:
+                print(f"⚠️ Ostrzeżenie EPUB: rozdział {n_ch} ({fname}) nie jest poprawnym XML: {xml_err}", flush=True)
 
-            if has_cover and os.path.exists(cover_png):
-                cover_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+        tmp_epub = epub_path + ".tmp"
+        try:
+            with zipfile.ZipFile(tmp_epub, "w") as zf:
+                zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                zf.writestr("META-INF/container.xml", container_xml, compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("OEBPS/content.opf", content_opf, compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("OEBPS/style.css", epub_css, compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("OEBPS/toc.ncx", toc_ncx, compress_type=zipfile.ZIP_DEFLATED)
+                for fname, doc in content_docs:
+                    zf.writestr(f"OEBPS/{fname}", doc, compress_type=zipfile.ZIP_DEFLATED)
+
+                if has_cover and os.path.exists(cover_png):
+                    cover_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{target_lang}" lang="{target_lang}"{dir_attr}>
 <head><title>Cover</title></head>
@@ -431,11 +459,20 @@ div.math-block svg, span.math-inline svg {{ max-width: 100%; height: auto; verti
 </body>
 </html>
 """
-                zf.writestr("OEBPS/cover.xhtml", cover_xhtml, compress_type=zipfile.ZIP_DEFLATED)
-                zf.write(cover_png, "OEBPS/images/cover.png", compress_type=zipfile.ZIP_DEFLATED)
+                    zf.writestr("OEBPS/cover.xhtml", cover_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+                    zf.write(cover_png, "OEBPS/images/cover.png", compress_type=zipfile.ZIP_DEFLATED)
 
-            for zip_rel, img_bytes, _ in embedded_images:
-                zf.writestr(f"OEBPS/{zip_rel}", img_bytes, compress_type=zipfile.ZIP_DEFLATED)
+                for zip_rel, img_bytes, _ in embedded_images:
+                    zf.writestr(f"OEBPS/{zip_rel}", img_bytes, compress_type=zipfile.ZIP_DEFLATED)
+
+            os.replace(tmp_epub, epub_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_epub):
+                    os.remove(tmp_epub)
+            except OSError:
+                pass
+            raise
 
         return os.path.exists(epub_path)
     except Exception as e:

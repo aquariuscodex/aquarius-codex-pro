@@ -1,88 +1,108 @@
-AQUARIUS CODEX PRO — INSTRUKCJA OBSŁUGI
+AQUARIUS CODEX PRO v2.1.1 — INSTRUKCJA OBSŁUGI
 ════════════════════════════════════════════════════════════
-Cztery scenariusze: A. Pierwsze tłumaczenie · B. Naprawa bez AI i Korekta AI
-C. Analiza i naprawa paczek · D. Rozwiązywanie problemów
+Pięć obszarów: A. Pierwsze tłumaczenie i Reżyser · B. Naprawa bez AI i Korekta AI
+C. Analiza i naprawa paczek · D. Napisy na ilustracjach · E. Rozwiązywanie problemów
+Pełny poradnik HTML i scenariusze: docs\poradnik_uzytkownika.html
 
 Ważne foldery:
-  pdf_out\   — praca w toku (paczki, progress.json) i gotowe PDF / EPUB
-  backup\    — kopia każdej ukończonej książki (paczki, glosariusz, HTML)
+  pdf_out\   — praca w toku (paczki, progress.json) i gotowe HTML / PDF / EPUB
+  backup\    — kopia każdej ukończonej książki (paczki, glosariusz, plan, HTML)
   logs\      — logi każdego uruchomienia
   Raports\   — raporty analizatora
   glossary\  — wspólne reguły (rules.txt), prompt Nauczyciela, profile
+  _cache\    — globalny cache SHA-256 stron Doclinga (przyspiesza ponowienia)
+  samples\   — wbudowana 3-stronicowa próbka „🚀 Szybki start”
 
 
-A. PIERWSZE TŁUMACZENIE KSIĄŻKI
+A. PIERWSZE TŁUMACZENIE KSIĄŻKI I REŻYSER (PLAN KSIĄŻKI)
 ════════════════════════════════════════════════════════════
 1) Przygotuj silniki AI (raz)
    • Wybierz tryb: 🏠 Tylko Lokalny (LM Studio / Ollama), ⚡ Hybrydowy
-     (najszybszy: Google Translate + Korekta AI w chmurze) albo ☁️ Tylko Chmura.
-   • Kliknij ⚙ przy silniku, wpisz Adres API, Klucz API i Model.
-     Użyj 🔄 (pobierz listę modeli) i ⚡ (test modelu).
+     (szybki: Google Translate lub model lokalny + Korekta AI w chmurze)
+     albo ☁️ Tylko Chmura (kaskada 3 silników). Przy trybie możesz wybrać profil:
+     🌱 EKO / ⚖️ STANDARD / 💎 PREMIUM.
+   • Kliknij ⚙ przy silniku, wybierz preset, wpisz Klucz API i Model.
+     Użyj 🔄 (pobierz listę modeli) i ⚡ (test modelu). W menu Informacje
+     możesz też kliknąć 🆕 Aktualizuj darmowe modele.
+   • Klucze API zapisywane w gui_config.json są automatycznie szyfrowane (Windows DPAPI).
    • Kliknij 🔄 Sprawdź status — wszystkie aktywne silniki powinny być zielone.
 
 2) Ustaw opcje książki
    • Język docelowy i Stron / paczkę (domyślnie 5; darmowe plany chmury: 2–3).
-   • Pigułki: Od str. 1 (dokument bez okładki), Nr TOC (numeracja rozdziałów
-     zgodna z oryginałem), Nauka (wzory), Bez myślenia (szybciej dla Gemma/Qwen),
-     Dyn. glosariusz, Opisy zdjęć AI, Audyt Vision (przed startem ogląda ok. 20 stron
-     i proponuje ustawienia w oknie „Profil książki”).
-   • Zakładka Glosariusz: 🔍 Wykryj pojęcia lub wczytaj gotowy glosariusz.
-     Kolumna 3 (✍️ Korekta człowieka) ma zawsze pierwszeństwo.
+   • Suwak 🎨 Kreatywność AI (tryb naukowy ustawia 0.05 automatycznie).
+   • Pigułki: 📄 Od str. 1 (dokument bez okładki), 🔢 Nr TOC (numeracja rozdziałów
+     z oryginału), 🧪 Nauka (wzory SVG/MathML), ⚡ Bez myślenia (szybciej dla Gemma/Qwen),
+     🖼️ Opisy zdjęć AI, 👁️ Audyt Vision (4-stopniowy audyt całej książki + okno
+     „Profil książki” z estymatorem czasu/kosztów), 🔤 RapidOCR / 🤖 AIOCR
+     (tłumaczenie napisów na ilustracjach — włączenie jednego wyłącza drugi).
+   • Zakładka 📖 Glosariusz (4 kolumny): 🔍 Wykryj pojęcia lub wczytaj gotowy plik.
+     Kolumna 3 (✍️ Korekta człowieka) ma zawsze pierwszeństwo; zmiany reguł/promptu
+     działają na żywo (Hot-Reload), a zapis jest chroniony wspólną blokadą (.lock).
    • Ustawienia ⚙️ → folder eksportu (np. Dysk Google) — gotowe pliki trafią tam same.
 
-3) Uruchom
+3) Uruchom (albo przetestuj w minutę)
+   • Pierwszy test? Kliknij 🚀 Szybki start (3-stronicowa próbka PDF) — sprawdzisz
+     cały potok bez ryzyka i dużych kosztów.
    • Przeciągnij plik PDF/EPUB (albo kilka naraz — powstanie kolejka „4x 📚”).
-   • Kliknij ROZPOCZNIJ TŁUMACZENIE. Licznik ✅ X/Y pokazuje ukończone książki.
-   • PAUZA / STOP przerywa bezpiecznie — gotowe paczki są w progress.json.
-     Ponowny START (ten sam plik, te same ustawienia) dokończy resztę.
+   • Kliknij ▶ ROZPOCZNIJ TŁUMACZENIE. Jeśli istnieje wcześniejszy backup, program
+     zaproponuje: kontynuuj z backupu / zacznij od nowa z kopią / nadpisz / 📂 inny folder.
+   • Zakładka 🎬 Plan książki (Reżyser): pokazuje etapy (⏳ ▶ ✅ ❌), receptury i ocenę 0–100.
+     Z włączonym 🤖 Autopilotem kolejne etapy lecą same (z bezkosztową bramką jakości
+     i maks. 1 ponowieniem krytycznych paczek); przy wyłączonym program zatrzymuje się
+     po etapie i czeka na ▶️ Kontynuuj.
+   • ⏸ PAUZA / STOP przerywa bezpiecznie — postęp zapisany jest w progress.json.
 
 4) Wynik
-   • Gotowe PDF i EPUB: pdf_out\ (i folder eksportu). Pliki robocze przenoszone są
-     do backup\<PREFIKS>_<książka>_<JĘZYK>\. Prefiks mówi o trybie: LO_, HY_, CL_, CO_ (korekta AI; dawniej PR_), RE_ / RE1_ / RE2_… (kolejne przebudowy).
-   • Po każdej książce warto uruchomić analizator (scenariusz C).
+   • Gotowe HTML, PDF (otwiera się z panelem zakładek) i EPUB 3 (walidacja XML, zapis atomowy):
+     pdf_out\ oraz folder eksportu. Pliki robocze i plan (plan_ksiazki_etapy.md,
+     plan_ksiazki_raport.md) trafiają do backup\<PREFIKS>_<książka>_<JĘZYK>\.
+   • Prefiksy: LO_ (lokalny), HY_ (hybryda), CL_ (chmura), CO_ (korekta AI; dawniej PR_),
+     RE_ / RE1_ / RE2_… (kolejne szybkie przebudowy bez AI).
 
 
-B. NAPRAWA BEZ AI (--rebuild) I KOREKTA AI
+B. NAPRAWA BEZ AI (--rebuild), PODMIANA OKŁADKI I KOREKTA AI
 ════════════════════════════════════════════════════════════
-Zakładka „Korekta tłumaczenia” ma dwa tryby:
+Zakładka „🎓 Korekta tłumaczenia” ma dwa tryby:
 
 🔧 Naprawa bez AI — SZYBKA PRZEBUDOWA (0 tokenów, ok. 1 min na książkę)
    Składa książkę od nowa z gotowych paczek w backup\. Nic nie tłumaczy.
    Używaj, gdy chcesz poprawić skład, spis treści, zakładki, okładkę, czcionkę
-   albo gdy wyszła nowa wersja programu z poprawkami składu.
+   albo po aktualizacji programu z poprawkami składu.
    • Książka ma zakładki PDF/EPUB → 5 filtrów WŁ, „🧠 Tłumacz TOC (AI)” WYŁ.
    • Brak zakładek, ale jest drukowany spis treści → 5 filtrów WŁ + Tłumacz TOC (AI) WŁ.
    • Brak spisu i zakładek → 5 filtrów WŁ; spis powstanie z nagłówków H1/H2.
    • Nr TOC zostaw WŁ — numery rozdziałów zostaną odczytane z oryginału.
-   • 📂 Okładka — własna okładka; 📂 Folder — ręczny wybór folderu backupu
-     (domyślnie Auto). Można przebudować kilka książek naraz (kolejka).
-   • Wynik przebudowy zapisuje się jako NOWA wersja: RE_HY_…, potem RE1_HY_…, RE2_HY_… —
-     pierwsze tłumaczenie zostaje nietknięte. Gdy wersji jest kilka, program zapyta, którą przebudować
-     (zaznaczona jest najnowsza).
+   • 📂 Okładka — własna okładka; ⚡ przy okładce podmienia stronę 1 gotowego PDF/EPUB
+     w ok. 2 sekundy (0 AI). 📂 Folder — ręczny wybór backupu (domyślnie Auto).
+   • Wynik zapisuje się jako NOWA wersja: RE_HY_…, RE1_HY_…, RE2_HY_… — pierwsze
+     tłumaczenie zostaje nietknięte.
 
 🎓 Korekta AI — ROZPOCZNIJ KOREKTĘ (BEZ TŁUMACZENIA)
    Nauczyciel AI (#4) poprawia styl, odmianę i błędy już przetłumaczonego pliku.
    Używaj po zmianie reguł (Glosariusz → 📜 Reguły / 🎓 Prompt Nauczyciela)
-   albo gdy tłumaczenie jest poprawne, ale „drewniane”. Pliki dostają prefiks CO_ (np. CO_HY_Tytuł_PL).
+   albo gdy tłumaczenie jest poprawne, ale „drewniane”. Pliki dostają prefiks CO_.
 
 Zmiana terminu w glosariuszu:
-   Wpisz go w kolumnie 3 → 🔧 Zastosuj w gotowych HTML, potem:
+   Wpisz go w kolumnie 3 → 🔧 Zastosuj w gotowych HTML (albo sprawdź nieaktualne
+   paczki w podzakładce 🗄️ Wersje SQLite), potem:
    – nazwa własna (bez odmiany) → Naprawa bez AI;
    – słowo odmieniane w zdaniach → Korekta AI.
 
 
 C. ANALIZA I NAPRAWA PACZEK (Backup Analyzer)
 ════════════════════════════════════════════════════════════
-Uruchom: Start_Analiza_GUI.vbs (lub Analiza.bat).
+Uruchom: Aquarius Codex Pro - Backup Analyzer.exe (albo Backup_Analyzer.vbs / Analiza.bat).
 
 1) Analiza
-   • Wybierz 📁 Cały katalog backup/ albo 📖 Jedna wybrana książka.
-   • Kliknij ROZPOCZNIJ ANALIZĘ. Każda paczka jest porównywana 1:1 z oryginałem.
-   • ⭐ Ocena 0–100: 95+ = A+, 88+ = A, 75+ = B. Cel: 96 i więcej.
-     Poniżej 88 warto naprawić paczki.
+   • Wybierz 📁 Cały katalog backup/, 📖 Jedna wybrana książka lub ☑️ Wybrane książki.
+   • Kliknij ▶ ROZPOCZNIJ ANALIZĘ (albo 📥 WCZYTAJ ZAPISANĄ).
+   • ⭐ Ocena 0–100: 95+ = A+, 88+ = A, 75+ = B. Cel: 96+. Poniżej 88 napraw paczki.
    • Kliknij wiersz paczki, aby zobaczyć cytat problemu.
-   • Zakładka 📘 Plik końcowy — audyt gotowej książki (zakładki, PDF, grafiki, glosariusz).
-   • ZAPISZ RAPORT / 📂 OTWÓRZ RAPORTY — raporty zapisują się w Raports\.
+   • Zakładka 📘 Plik końcowy — audyt gotowego PDF/HTML (puste strony, zakładki,
+     podpisy oddalone od ilustracji, grafiki, glosariusz).
+   • Przycisk 🖼️ Ilustracje — generuje raport HTML w _ACX_analizy\ z miniaturami
+     przed/po, listą etykiet i powodami pozostawienia oryginału.
+   • 💾 ZAPISZ RAPORT / 📂 OTWÓRZ RAPORTY — raporty trafiają do Raports\.
 
 2) Co znaczą oznaczenia
    • ❌ Krytyczne — ucięty tekst, wyciek obcego języka, brak rozdziału. Naprawić.
@@ -90,48 +110,53 @@ Uruchom: Start_Analiza_GUI.vbs (lub Analiza.bat).
    • ℹ️ Informacje — problem z paczki naprawiony już przy składaniu. Bez kary.
 
 3) Naprawa paczek — KOLEJNOŚĆ JEST WAŻNA
-   a) RESETUJ USZKODZONE (--reset-bad) — paczki krytyczne,
-      albo ✂️ RESETUJ URWANE — paczki z urwanymi zdaniami.
-      Program robi kopię progress.json.bak i usuwa tylko te paczki.
-   b) 📦 Przywróć do pdf_out/ przy książce (jeśli nie wybrałeś kopiowania przy resecie).
-      Od v1.7.9 możesz ten krok pominąć: przy ROZPOCZNIJ TŁUMACZENIE program sam zapyta
-      i zaproponuje „▶ Kontynuuj z zaznaczonego backupu” (albo wskaż folder przyciskiem 📂).
-      Bez tego wyboru zwykłe tłumaczenie zaczęłoby książkę OD ZERA!
-   c) W głównym programie wczytaj tę samą książkę i kliknij ROZPOCZNIJ TŁUMACZENIE
-      (nie Szybką przebudowę). W logu: „Ukończonych paczek z poprzednich sesji: X/Y”.
-      Przetłumaczone zostaną tylko zresetowane paczki, reszta zostanie z cache.
+   a) Zrób kopię (📑 Kopia), potem kliknij 🔧 RESETUJ USZKODZONE (--reset-bad)
+      albo ✂️ RESETUJ URWANE (--reset-truncated). Program zapisuje progress.json.bak.
+   b) 📦 Przywróć do pdf_out/ (albo użyj w Tłumaczu propozycji
+      „▶ Kontynuuj z zaznaczonego backupu” po kliknięciu ROZPOCZNIJ TŁUMACZENIE).
+      Bez tego zwykły start przetłumaczyłby książkę OD ZERA!
+   c) W głównym programie wczytaj ORYGINAŁ tej samej książki i kliknij
+      ▶ ROZPOCZNIJ TŁUMACZENIE (nie Szybką przebudowę). Przetłumaczone zostaną
+      tylko zresetowane paczki.
    d) Ponownie przeanalizuj książkę.
 
-4) ⚖️ Porównaj A vs B
-   Dwa foldery backupu tej samej książki (np. dwa modele AI albo przed / po zmianach).
-   Porównanie uwzględnia gotowy plik .html; kliknij wiersz, aby zobaczyć teksty obok siebie.
-
-5) 📑 Kopia i ☁️ Kopia w chmurze
-   • 📑 Kopia (przy wybranej książce) — kopia folderu backupu obok oryginału:
-     „… — kopia 1”, „… — kopia 2”… Zrób ją przed resetem paczek.
-   • 📑 Zrób kopię (obok 📂 Wybierz) — kopia całego wskazanego folderu (cały backup/ lub książka).
-   • Menu ☁️ Kopia w chmurze — wskaż folder (np. Z:\Mój dysk\Aquarius Codex Pro\backup):
-     ⬆️ Wyślij — do chmury · ⬇️ Pobierz — z chmury · 🔄 W obie strony — praca na kilku komputerach.
-     Jednostką jest cała książka, nic nie jest usuwane. Konflikt (książka zmieniona tu i w chmurze):
-     lokalna wersja zostaje jako „… — kopia N”, z chmury pobierana jest cała książka.
-     Na każdym komputerze: przed pracą 🔄, po pracy 🔄.
+4) ⚖️ Porównaj A vs B · 📑 Kopia · ☁️ Kopia w chmurze
+   • ⚖️ Porównaj A vs B — porównuje dwa foldery backupu (dwa modele AI lub przed/po).
+   • ☁️ Kopia w chmurze — ⬆️ Wyślij / ⬇️ Pobierz / 🔄 W obie strony z folderem chmury
+     (np. Dysk Google). Praca po całych książkach, nic nie jest kasowane; przy konflikcie
+     lokalna wersja zostaje jako „… — kopia N”. Przed pracą 🔄, po pracy 🔄.
 
 
-D. ROZWIĄZYWANIE PROBLEMÓW
+D. NAPISY NA ILUSTRACJACH (RapidOCR / AIOCR)
 ════════════════════════════════════════════════════════════
-• Brak listy zakładek po lewej w PDF — w przeglądarce PDF przełącz panel boczny
-  na zakładki (ikona wstążki). Nowe pliki otwierają się z panelem zakładek.
-• Zła numeracja rozdziałów — włącz Nr TOC i zrób Naprawę bez AI.
-  Log pokaże „🔢 Numerowanie spisu treści: z ORYGINAŁU (N numerów…)”.
-• Rozdział bez widocznego tytułu / zakładka w złym miejscu — Naprawa bez AI;
-  jeśli nie pomoże, analizator wskaże paczkę do resetu.
-• Błąd zapisu PDF / EPUB — zamknij plik w przeglądarce lub czytniku i powtórz.
-• 401 / 403 — zły klucz API; 402 — brak środków; 404 — zła nazwa modelu (użyj 🔄);
-  429 / 503 — limit lub przeciążenie: program sam czeka i przełącza silnik;
-  pomaga mniejsza paczka (2–3 str.) lub drugi klucz w Chmurze #2.
-• Program przerwał pracę — uruchom ponownie ten sam plik: wznowi od ostatniej paczki.
-• Tłumaczenie zaczęło się od zera po resecie — pominięto krok C.3b (Przywróć do pdf_out/).
-• „❌ ZATRZYMANO: plik wejściowy to GOTOWE TŁUMACZENIE…” lub „…zapisane paczki sięgają nr X…” —
-  wczytano plik z pdf_out (np. HY_Książka_PL.pdf) albo inny plik niż przy tłumaczeniu.
-  Wczytaj ORYGINAŁ książki (także do Szybkiej przebudowy). Nic nie zostało zmienione.
-• Logi: folder logs\ (📋 Kopiuj w oknie logów kopiuje całą sesję).
+• Oba przyciski domyślnie WYŁĄCZONE. Włączenie jednego wyłącza drugi.
+• 🔤 RapidOCR: lokalny OCR (0 tokenów na odczyt, AI tylko tłumaczy etykiety;
+  obsługuje też napisy pionowe na osiach). Wymaga opcjonalnego pakietu RapidOCR
+  (zaznacz w instalatorze lub uruchom Install.bat /optional).
+• 🤖 AIOCR: odczyt przez moduł AIOCR (API v1) lub wbudowany model Vision.
+  Awaria AIOCR (np. wyłączone LM Studio) nie przerywa eksportu — grafiki zostają
+  w oryginale, a PDF/EPUB powstają normalnie.
+• Zasada „wszystko albo nic”: rysunek jest podmieniany tylko wtedy, gdy każda etykieta
+  przejdzie kontrolę ponownym odczytem. Oryginały są chronione w _orig_img\.
+
+
+E. ROZWIĄZYWANIE PROBLEMÓW
+════════════════════════════════════════════════════════════
+• Brak listy zakładek w PDF — w przeglądarce PDF włącz panel zakładek (ikona wstążki).
+• Zła numeracja rozdziałów / brak nagłówka — włącz 🔢 Nr TOC i zrób Naprawę bez AI.
+• Błąd zapisu PDF / EPUB — zamknij plik w czytniku i powtórz (EPUB zapisuje się
+  atomowo przez .tmp, więc przerwany eksport nie niszczy poprzedniej wersji).
+• Błędy API: 401/403 = zły klucz; 402 = brak środków; 404 = zła nazwa modelu (użyj 🔄);
+  429/503 = limit minutowy (program czeka i ponawia) albo limit dzienny / seria
+  timeoutów (silnik wraca automatycznie po upływie czasu bez restartu).
+• Uszkodzony progress.json lub glosariusz — program tworzy kopię .uszkodzony_<data>
+  i automatycznie odzyskuje postęp z poprawnego pliku .tmp (jeśli istnieje).
+• Powiadomienia e-mail — wymagają hasła aplikacji (nie hasła konta Google). Błędne
+  hasło zatrzymuje wysyłkę po 1. próbie (bez blokady konta); błąd przy rozłączaniu
+  (QUIT) nie powoduje już duplikatów wiadomości.
+• Licencja — menu Informacje → 🔑 Aktywacja licencji (jednorazowo online, potem 100%
+  offline; poziom PRO wymaga klucza potwierdzonego przez serwer).
+• „❌ ZATRZYMANO: plik wejściowy to GOTOWE TŁUMACZENIE…” — wczytano plik z pdf_out\
+  zamiast oryginału. Wczytaj ORYGINAŁ książki (także do Szybkiej przebudowy).
+• Logi i zgłoszenia: folder logs\ oraz przycisk 🐞 Zgłoś błąd (automatycznie maskuje
+  klucze API, e-maile i nazwę użytkownika).

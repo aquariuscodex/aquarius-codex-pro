@@ -9,26 +9,66 @@ import sys
 import traceback
 from email.message import EmailMessage
 
-def _send_via_smtp(smtp_server: str, sender_email: str, sender_password: str, msg: EmailMessage) -> tuple[bool, str]:
+_NON_RETRYABLE_SMTP_ERRORS = (
+    smtplib.SMTPAuthenticationError,
+    smtplib.SMTPRecipientsRefused,
+    smtplib.SMTPSenderRefused,
+)
+
+
+def _send_via_smtp_detailed(
+    smtp_server: str,
+    sender_email: str,
+    sender_password: str,
+    msg: EmailMessage,
+) -> tuple[bool, str, bool]:
+    """Send message over SSL (465) with fallback to STARTTLS (587) on connect/login failure.
+
+    Returns ``(ok, error_message, can_retry_without_attachments)``.
+    """
     context = ssl.create_default_context()
+
+    sent = False
+    in_send = False
     try:
         with smtplib.SMTP_SSL(smtp_server, 465, local_hostname="localhost", context=context, timeout=120) as server:
             server.login(sender_email, sender_password)
+            in_send = True
             server.send_message(msg)
-        return True, ""
+            sent = True
+        return True, "", False
     except Exception as e_ssl:
+        if sent:
+            return True, "", False
+        if isinstance(e_ssl, _NON_RETRYABLE_SMTP_ERRORS):
+            return False, str(e_ssl), False
+        if in_send:
+            return False, str(e_ssl), True
         print(f"[!] Port 465 (SSL) nie powiódł się ({e_ssl}). Próbuję port 587 (STARTTLS)...")
 
+    sent = False
+    in_send = False
     try:
         with smtplib.SMTP(smtp_server, 587, local_hostname="localhost", timeout=120) as server:
             server.ehlo()
             server.starttls(context=context)
             server.ehlo()
             server.login(sender_email, sender_password)
+            in_send = True
             server.send_message(msg)
-        return True, ""
+            sent = True
+        return True, "", False
     except Exception as e_tls:
-        return False, str(e_tls)
+        if sent:
+            return True, "", False
+        if isinstance(e_tls, _NON_RETRYABLE_SMTP_ERRORS):
+            return False, str(e_tls), False
+        return False, str(e_tls), in_send
+
+
+def _send_via_smtp(smtp_server: str, sender_email: str, sender_password: str, msg: EmailMessage) -> tuple[bool, str]:
+    ok, err, _ = _send_via_smtp_detailed(smtp_server, sender_email, sender_password, msg)
+    return ok, err
 
 
 def send_email_notification(subject: str, body: str, attachments: list[str] | None = None):
@@ -89,7 +129,7 @@ def send_email_notification(subject: str, body: str, attachments: list[str] | No
         except Exception as e:
             print(f"[!] Nie udało się dodać załącznika {file_name}: {e}")
 
-    ok, err = _send_via_smtp(smtp_server, sender_email, sender_password, msg)
+    ok, err, can_retry_plain = _send_via_smtp_detailed(smtp_server, sender_email, sender_password, msg)
     if ok:
         if attached_files:
             print(f"✅ Powiadomienie e-mail wysłane (załączniki: {len(attached_files)}).")
@@ -97,7 +137,7 @@ def send_email_notification(subject: str, body: str, attachments: list[str] | No
             print("✅ Powiadomienie e-mail wysłane.")
         return
 
-    if files_to_attach:
+    if files_to_attach and can_retry_plain:
         print(f"[!] Wysyłka z załącznikami nie powiodła się ({err}). Próbuję wysłać samo powiadomienie tekstowe...")
         msg_plain = EmailMessage()
         msg_plain["Subject"] = subject
@@ -108,7 +148,7 @@ def send_email_notification(subject: str, body: str, attachments: list[str] | No
             subtype="plain",
             charset="utf-8",
         )
-        ok_plain, err_plain = _send_via_smtp(smtp_server, sender_email, sender_password, msg_plain)
+        ok_plain, err_plain, _ = _send_via_smtp_detailed(smtp_server, sender_email, sender_password, msg_plain)
         if ok_plain:
             print("✅ Powiadomienie e-mail wysłane (bez załączników).")
             return

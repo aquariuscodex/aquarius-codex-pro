@@ -19,14 +19,33 @@ _DEAD_API_KEYS: set[tuple[str, str]] = set()
 _DEAD_MODELS: set[tuple[str, str]] = set()
 _QUOTA_STATE_FILE = quota_state_path()
 _DEAD_KEY_HASHES: set[tuple[str, str]] = set()
+_QUOTA_EXHAUSTED_UNTIL: dict[tuple[str, str], float] = {}
+_TEMP_DISABLED_MODELS_UNTIL: dict[tuple[str, str], float] = {}
 
-_COOLDOWN_LOCK = threading.Lock()
+# RLock: _order_engines_by_health trzyma blokadę i woła _has_valid_api_key, które bierze ją drugi raz.
+_COOLDOWN_LOCK = threading.RLock()
+_STATE_IO_LOCK = threading.Lock()
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_REJECT_STREAK: dict[tuple[str, str], int] = {}
 _ENGINE_IN_FLIGHT: dict[tuple[str, str], int] = {}
 _ENGINE_EWMA_SEC: dict[tuple[str, str], float] = {}
 _ENGINE_TIMEOUT_STREAK: dict[tuple[str, str], int] = {}
 _MODEL_COOLDOWN_FILE = model_cooldown_state_path()
+
+
+def _atomic_write_json(path: str, data: dict) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=1, ensure_ascii=False)
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 def _is_google_translate_engine(eng: dict) -> bool:
@@ -54,10 +73,28 @@ def _has_valid_api_key(api_url: str, api_key: str, model_id: str = "") -> bool:
         return False
     if (u, k) in _DEAD_API_KEYS:
         return False
-    if _DEAD_KEY_HASHES and (u, _key_hash(k)) in _DEAD_KEY_HASHES:
-        return False
-    if m and (u, m) in _DEAD_MODELS:
-        return False
+    kh = _key_hash(k)
+    now_wall = time.time()
+    now_mono = time.monotonic()
+    with _COOLDOWN_LOCK:
+        q_until = _QUOTA_EXHAUSTED_UNTIL.get((u, kh))
+        if q_until is not None:
+            if q_until > now_wall:
+                return False
+            _QUOTA_EXHAUSTED_UNTIL.pop((u, kh), None)
+            _DEAD_KEY_HASHES.discard((u, kh))
+        elif _DEAD_KEY_HASHES and (u, kh) in _DEAD_KEY_HASHES:
+            return False
+        if m:
+            if (u, m) in _DEAD_MODELS:
+                return False
+            m_until = _TEMP_DISABLED_MODELS_UNTIL.get((u, m))
+            if m_until is not None:
+                if m_until > now_mono:
+                    return False
+                _TEMP_DISABLED_MODELS_UNTIL.pop((u, m), None)
+                _ENGINE_TIMEOUT_STREAK[(u, m)] = 0
+                _MODEL_COOLDOWN_UNTIL.pop((u, m), None)
     if u.startswith("http://") or "translate.googleapis.com" in u:
         return True
     return bool(k and k.lower() not in ("local", "none", "changeme"))
@@ -84,28 +121,36 @@ def _remember_quota_exhausted(api_url: str, api_key: str, err_body: str) -> None
     low = str(err_body or "").lower()
     floor_s = 6 * 3600 if ("month" in low or "trial" in low) else 3600
     until = time.time() + max(wait_s, floor_s)
+    kh = _key_hash(api_key)
+    with _COOLDOWN_LOCK:
+        _QUOTA_EXHAUSTED_UNTIL[(u, kh)] = until
+        _DEAD_KEY_HASHES.add((u, kh))
+    print(
+        f"⏳ Dostawca ({u}) wstrzymany z powodu wyczerpanego limitu do {datetime.fromtimestamp(until).strftime('%H:%M')} — po tym czasie wróci automatycznie.",
+        flush=True,
+    )
     try:
-        os.makedirs(os.path.dirname(_QUOTA_STATE_FILE), exist_ok=True)
-        try:
-            with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
-                st = json.load(f)
-            if not isinstance(st, dict):
+        with _STATE_IO_LOCK:
+            try:
+                with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
+                    st = json.load(f)
+                if not isinstance(st, dict):
+                    st = {}
+            except Exception:
                 st = {}
-        except Exception:
-            st = {}
-        now = time.time()
-        st = {k: v for k, v in st.items() if isinstance(v, (int, float)) and v > now}
-        st[f"{u}|{_key_hash(api_key)}"] = until
-        with open(_QUOTA_STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(st, f, indent=1)
+            now = time.time()
+            st = {k: v for k, v in st.items() if isinstance(v, (int, float)) and v > now}
+            st[f"{u}|{kh}"] = until
+            _atomic_write_json(_QUOTA_STATE_FILE, st)
     except Exception as err:
         logger.warning("Nie udało się zapisać stanu limitów API: %s", err)
 
 
 def _load_quota_state() -> None:
     try:
-        with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
-            st = json.load(f)
+        with _STATE_IO_LOCK:
+            with open(_QUOTA_STATE_FILE, "r", encoding="utf-8") as f:
+                st = json.load(f)
     except Exception:
         return
     now = time.time()
@@ -113,8 +158,11 @@ def _load_quota_state() -> None:
         if not isinstance(until, (int, float)) or until <= now or "|" not in k:
             continue
         u, kh = k.rsplit("|", 1)
-        if (u, kh) not in _DEAD_KEY_HASHES:
+        with _COOLDOWN_LOCK:
+            already = (u, kh) in _QUOTA_EXHAUSTED_UNTIL
+            _QUOTA_EXHAUSTED_UNTIL[(u, kh)] = max(_QUOTA_EXHAUSTED_UNTIL.get((u, kh), 0.0), float(until))
             _DEAD_KEY_HASHES.add((u, kh))
+        if not already:
             print(
                 f"⏭️ Dostawca ({u}) pominięty — limit dzienny/miesięczny wyczerpany przy poprzedniej książce "
                 f"(ponowna próba po {datetime.fromtimestamp(until).strftime('%H:%M')}).",
@@ -136,23 +184,22 @@ def _save_model_cooldown_state(sig: tuple[str, str], cooldown_sec: int, streak: 
     if not sig[0] or not sig[1] or sig[0].startswith("http://") or "translate.googleapis.com" in sig[0]:
         return
     try:
-        os.makedirs(os.path.dirname(_MODEL_COOLDOWN_FILE), exist_ok=True)
-        try:
-            with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-                st = json.load(fh)
-            if not isinstance(st, dict):
+        with _STATE_IO_LOCK:
+            try:
+                with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
+                    st = json.load(fh)
+                if not isinstance(st, dict):
+                    st = {}
+            except Exception:
                 st = {}
-        except Exception:
-            st = {}
-        now = time.time()
-        st = {k: v for k, v in st.items() if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now}
-        st[f"{sig[0]}|{sig[1]}"] = {
-            "until_ts": now + max(60, int(cooldown_sec)),
-            "streak": int(streak),
-            "reason": str(reason or "timeout")[:120],
-        }
-        with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
-            json.dump(st, fh, indent=1, ensure_ascii=False)
+            now = time.time()
+            st = {k: v for k, v in st.items() if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now}
+            st[f"{sig[0]}|{sig[1]}"] = {
+                "until_ts": now + max(60, int(cooldown_sec)),
+                "streak": int(streak),
+                "reason": str(reason or "timeout")[:120],
+            }
+            _atomic_write_json(_MODEL_COOLDOWN_FILE, st)
     except Exception as err:
         logger.warning("Nie udało się zapisać stanu wstrzymania modelu: %s", err)
 
@@ -162,25 +209,26 @@ def _clear_model_cooldown_state(sig: tuple[str, str]) -> None:
         return
     key = f"{sig[0]}|{sig[1]}"
     try:
-        if not os.path.isfile(_MODEL_COOLDOWN_FILE):
-            return
-        with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-            st = json.load(fh)
-        if not isinstance(st, dict) or key not in st:
-            return
-        st.pop(key, None)
-        now = time.time()
-        st = {k: v for k, v in st.items() if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now}
-        with open(_MODEL_COOLDOWN_FILE, "w", encoding="utf-8") as fh:
-            json.dump(st, fh, indent=1, ensure_ascii=False)
+        with _STATE_IO_LOCK:
+            if not os.path.isfile(_MODEL_COOLDOWN_FILE):
+                return
+            with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
+                st = json.load(fh)
+            if not isinstance(st, dict) or key not in st:
+                return
+            st.pop(key, None)
+            now = time.time()
+            st = {k: v for k, v in st.items() if isinstance(v, dict) and float(v.get("until_ts", 0) or 0) > now}
+            _atomic_write_json(_MODEL_COOLDOWN_FILE, st)
     except Exception as err:
         logger.warning("Nie udało się zaktualizować stanu wstrzymania modelu: %s", err)
 
 
 def _load_model_cooldown_state() -> None:
     try:
-        with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
-            st = json.load(fh)
+        with _STATE_IO_LOCK:
+            with open(_MODEL_COOLDOWN_FILE, "r", encoding="utf-8") as fh:
+                st = json.load(fh)
     except Exception:
         return
     if not isinstance(st, dict):
@@ -201,8 +249,8 @@ def _load_model_cooldown_state() -> None:
         with _COOLDOWN_LOCK:
             _MODEL_COOLDOWN_UNTIL[sig] = max(_MODEL_COOLDOWN_UNTIL.get(sig, 0.0), now_mono + rem)
             _ENGINE_TIMEOUT_STREAK[sig] = max(_ENGINE_TIMEOUT_STREAK.get(sig, 0), streak)
-        if streak >= 3:
-            _DEAD_MODELS.add(sig)
+            if streak >= 3:
+                _TEMP_DISABLED_MODELS_UNTIL[sig] = max(_TEMP_DISABLED_MODELS_UNTIL.get(sig, 0.0), now_mono + rem)
         mins = max(1, int(round(rem / 60.0)))
         print(
             f"🧊 Nadzorca (pamięć kolejki): model '{m}' nadal w cooldownie przez ~{mins} min "
@@ -260,8 +308,16 @@ def _supervisor_record_timeout(api_url: str, model_id: str, reason: str = "timeo
     low_r = (reason or "").lower()
     is_heavy = any(k in low_r for k in ("glosariusz", "tytuł", "docutranslate"))
     if streak >= 3:
-        _save_model_cooldown_state(sig, 3600, streak, f"3x z rzędu {reason}")
-        _mark_model_dead(api_url, model_id, f"3x z rzędu {reason}")
+        cooldown_sec = 3600
+        with _COOLDOWN_LOCK:
+            until_mono = time.monotonic() + cooldown_sec
+            _MODEL_COOLDOWN_UNTIL[sig] = until_mono
+            _TEMP_DISABLED_MODELS_UNTIL[sig] = until_mono
+        _save_model_cooldown_state(sig, cooldown_sec, streak, f"3x z rzędu {reason}")
+        print(
+            f"🧊 Nadzorca: model '{model_id}' ({api_url}) wstrzymany na 60 min (3x z rzędu {reason}) — wróci automatycznie po upływie czasu.",
+            flush=True,
+        )
     elif streak == 2:
         _mark_model_cooldown(api_url, model_id, cooldown_sec=(2700 if is_heavy else 900), reason=f"2x z rzędu {reason}")
     else:
@@ -363,6 +419,24 @@ def is_model_not_found_error(err_text: str) -> bool:
 
 def is_hard_quota_exhausted(err_text: str) -> bool:
     low = str(err_text or "").lower()
+    has_day_or_month = any(
+        w in low
+        for w in (
+            "per day",
+            "perday",
+            "daily",
+            "month",
+            "trial key",
+            "credit balance",
+            "billing",
+            "insufficient_quota",
+        )
+    )
+    has_per_minute = any(w in low for w in ("per minute", "perminute", "/min"))
+    if has_per_minute and not has_day_or_month:
+        return False
+    if "resource has been exhausted" in low and not has_day_or_month:
+        return False
     markers = (
         "calls / month",
         "calls/month",
@@ -371,10 +445,13 @@ def is_hard_quota_exhausted(err_text: str) -> bool:
         "daily limit",
         "requests per day",
         "tokens per day",
+        "perday",
         "exceeded your current quota",
         "insufficient_quota",
         "credit balance is too low",
-        "exhausted",
+        "quota exhausted",
+        "credits exhausted",
+        "limit exhausted",
     )
     return any(m in low for m in markers)
 
@@ -392,9 +469,11 @@ def is_rate_limit_error(err_text: str) -> bool:
         "rate limit",
         "rate_limit",
         "resource_exhausted",
+        "resource has been exhausted",
         "quota exceeded",
         "tokens per minute",
         "requests per minute",
+        "perminute",
     )
     return any(m in low for m in markers)
 

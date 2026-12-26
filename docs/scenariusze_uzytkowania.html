@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aquarius Codex Pro v2.1.1 — Scenariusze użytkowania</title>
+<style>
+:root {
+  --bg: #06111f;
+  --bg-elev: #0b1c30;
+  --card: #0e223a;
+  --card-2: #122b48;
+  --border: rgba(56, 189, 248, 0.22);
+  --border-gold: rgba(245, 199, 84, 0.42);
+  --text: #e6f1ff;
+  --muted: #98b4d0;
+  --accent: #38bdf8;
+  --gold: #f5c754;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --err: #ef4444;
+  --code-bg: #081526;
+  --shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="light"] {
+  --bg: #f4f7fb;
+  --bg-elev: #ffffff;
+  --card: #ffffff;
+  --card-2: #eef4fb;
+  --border: rgba(15, 76, 129, 0.16);
+  --border-gold: rgba(180, 120, 12, 0.35);
+  --text: #0f1f33;
+  --muted: #4b617a;
+  --accent: #0284c7;
+  --gold: #b45309;
+  --ok: #15803d;
+  --warn: #b45309;
+  --err: #b91c1c;
+  --code-bg: #edf3f9;
+  --shadow: 0 8px 22px rgba(15, 31, 51, 0.08);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+  font-size: 15px;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 24px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-title { font-weight: 800; font-size: 17px; letter-spacing: 0.3px; }
+.brand-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(245, 199, 84, 0.16);
+  border: 1px solid var(--border-gold);
+  color: var(--gold);
+}
+.nav-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.15s;
+}
+.nav-btn:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+.nav-btn.active { background: rgba(245, 199, 84, 0.18); border-color: var(--border-gold); color: var(--gold); }
+
+.layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  max-width: 1380px;
+  margin: 0 auto;
+  gap: 28px;
+  padding: 26px 24px 70px;
+}
+.sidebar {
+  position: sticky;
+  top: 76px;
+  align-self: start;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+.sidebar-title {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+  font-weight: 700;
+  margin: 0 0 10px;
+}
+.search-box {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text);
+  font-size: 13px;
+  margin-bottom: 12px;
+  outline: none;
+}
+.search-box:focus { border-color: var(--accent); }
+.toc { list-style: none; margin: 0; padding: 0; }
+.toc li { margin: 2px 0; }
+.toc a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  border-left: 2px solid transparent;
+}
+.toc a:hover { background: rgba(56, 189, 248, 0.1); color: var(--text); text-decoration: none; }
+.toc a.active {
+  background: rgba(245, 199, 84, 0.14);
+  color: var(--gold);
+  border-left-color: var(--gold);
+  font-weight: 700;
+}
+
+main { min-width: 0; }
+.hero {
+  background: linear-gradient(135deg, rgba(16, 40, 68, 0.94), rgba(8, 22, 38, 0.96));
+  border: 1px solid var(--border-gold);
+  border-radius: 18px;
+  padding: 26px 30px;
+  margin-bottom: 20px;
+  box-shadow: var(--shadow);
+}
+html[data-theme="light"] .hero { background: linear-gradient(135deg, #fff8e6, #f4f8ff); }
+.hero h1 { margin: 0 0 8px; font-size: 27px; line-height: 1.25; }
+.hero p { margin: 0 0 16px; color: var(--muted); max-width: 820px; }
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.filter-btn {
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 12.8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.filter-btn:hover { border-color: var(--accent); color: var(--text); }
+.filter-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Scenario Card */
+article.scenario {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 26px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow);
+  scroll-margin-top: 84px;
+}
+.sc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.sc-num {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 3px;
+}
+.sc-head h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.sc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+.badge.ok { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.4); color: var(--ok); }
+.badge.gold { background: rgba(245, 199, 84, 0.15); border-color: var(--border-gold); color: var(--gold); }
+.badge.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.4); color: var(--warn); }
+
+.sc-when {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+.sc-when strong { color: var(--accent); }
+
+/* Numbered Steps */
+.steps {
+  list-style: none;
+  counter-reset: step;
+  padding: 0;
+  margin: 12px 0 14px;
+}
+.steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 10px 14px 10px 46px;
+  margin: 9px 0;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  font-size: 14.3px;
+}
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 12px;
+  top: 11px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.callout {
+  border-radius: 10px;
+  padding: 12px 15px;
+  margin: 12px 0 4px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+  font-size: 13.8px;
+}
+.callout.tip { border-left-color: var(--ok); background: rgba(34, 197, 94, 0.08); }
+.callout.warn { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.1); }
+.callout.danger { border-left-color: var(--err); background: rgba(239, 68, 68, 0.1); }
+
+.table-wrap { overflow-x: auto; margin: 12px 0; border-radius: 10px; border: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; font-size: 13.6px; }
+th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--card-2); color: var(--accent); font-weight: 700; }
+tr:last-child td { border-bottom: none; }
+
+code {
+  font-family: Consolas, "Cascadia Code", monospace;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 0.9em;
+}
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ui-pill.gold { background: rgba(245, 199, 84, 0.16); border-color: var(--border-gold); color: var(--gold); }
+
+.hidden { display: none !important; }
+
+.footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 20px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; padding: 16px; }
+  .sidebar { position: static; max-height: none; }
+}
+@media print {
+  .topbar, .sidebar, .filter-bar { display: none !important; }
+  .layout { display: block; padding: 0; }
+  body { background: #fff; color: #000; font-size: 11.5pt; }
+  article.scenario, .hero, .steps li { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; background: #fff; color: #000; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="36" height="28" viewBox="0 0 160 90" fill="none" aria-hidden="true">
+      <path d="M10 18 C30 28, 44 38, 56 48 C38 45, 24 38, 12 28 Z" fill="#ffffff"/>
+      <path d="M18 36 C34 42, 46 48, 56 54 C42 54, 28 50, 20 44 Z" fill="#9bc0e0"/>
+      <path d="M28 52 C40 55, 48 58, 56 60 C44 62, 34 60, 28 56 Z" fill="#38bdf8"/>
+      <path d="M150 18 C130 28, 116 38, 104 48 C122 45, 136 38, 148 28 Z" fill="#f5c754"/>
+      <path d="M142 36 C126 42, 114 48, 104 54 C118 54, 132 50, 140 44 Z" fill="#e5a932"/>
+      <path d="M132 52 C120 55, 112 58, 104 60 C116 62, 126 60, 132 56 Z" fill="#c98916"/>
+      <rect x="60" y="20" width="40" height="50" rx="5" fill="#0d2239" stroke="#f5c754" stroke-width="3"/>
+      <rect x="55" y="38" width="50" height="18" rx="4" fill="#f5c754"/>
+    </svg>
+    <div>
+      <div class="brand-title">Aquarius Codex Pro</div>
+      <span class="brand-badge">Scenariusze użytkowania · v2.1.1</span>
+    </div>
+  </div>
+  <nav class="nav-links">
+    <a class="nav-btn" href="poradnik_uzytkownika.html">📘 Poradnik użytkownika</a>
+    <a class="nav-btn active" href="scenariusze_uzytkowania.html">🧭 Scenariusze użytkowania</a>
+    <button type="button" class="nav-btn" id="btn-theme" onclick="toggleTheme()">☀️ Jasny motyw</button>
+    <button type="button" class="nav-btn" onclick="window.print()">🖨️ Drukuj / PDF</button>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-title">10 gotowych scenariuszy</div>
+    <input type="search" id="search-input" class="search-box" placeholder="🔍 Szukaj scenariusza (np. EPUB, okładka)..." oninput="applyFilters()">
+    <ul class="toc" id="toc-list">
+      <li><a href="#sc-1">1. Szybki start i pierwsza książka</a></li>
+      <li><a href="#sc-2">2. Długa książka z Reżyserem i Autopilotem</a></li>
+      <li><a href="#sc-3">3. Podręcznik naukowy + napisy na ilustracjach</a></li>
+      <li><a href="#sc-4">4. Tłumaczenie 100% offline (LM Studio / Ollama)</a></li>
+      <li><a href="#sc-5">5. Naprawa bez AI i szybka podmiana okładki</a></li>
+      <li><a href="#sc-6">6. Korekta AI i zmiana terminologii (SQLite)</a></li>
+      <li><a href="#sc-7">7. Audyt, reset paczek i porównanie A vs B</a></li>
+      <li><a href="#sc-8">8. Praca na kilku komputerach (Kopia w chmurze)</a></li>
+      <li><a href="#sc-9">9. Nocna kolejka wielu książek + e-mail</a></li>
+      <li><a href="#sc-10">10. Ratowanie przerwanej pracy i błędów</a></li>
+    </ul>
+  </aside>
+
+  <main>
+    <div class="hero">
+      <h1>🧭 Scenariusze użytkowania — krok po kroku (v2.1.1)</h1>
+      <p>Dziesięć sprawdzonych receptur dla najczęstszych sytuacji w pracy z <strong>Aquarius Codex Pro</strong> i <strong>Backup Analyzerem</strong>. Wybierz kategorię lub przejdź bezpośrednio do interesującego scenariusza.</p>
+      <div class="filter-bar" id="filter-bar">
+        <button type="button" class="filter-btn active" data-cat="all" onclick="setCategory('all', this)">Wszystkie (10)</button>
+        <button type="button" class="filter-btn" data-cat="start" onclick="setCategory('start', this)">🚀 Start i tłumaczenie</button>
+        <button type="button" class="filter-btn" data-cat="nauka" onclick="setCategory('nauka', this)">🧪 Nauka i ilustracje</button>
+        <button type="button" class="filter-btn" data-cat="naprawa" onclick="setCategory('naprawa', this)">🔧 Naprawa i korekta</button>
+        <button type="button" class="filter-btn" data-cat="workflow" onclick="setCategory('workflow', this)">☁️ Kolejka i chmura</button>
+      </div>
+    </div>
+
+    <!-- SCENARIUSZ 1 -->
+    <article class="scenario" id="sc-1" data-cat="start">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 01</span>
+          <h2>🚀 Pierwsze uruchomienie i test „Szybki start”</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge ok">~2 minuty</span>
+          <span class="badge">Darmowe API / 0 zł</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> zaraz po instalacji programu, aby w minutę potwierdzić, że silniki AI, generowanie PDF i EPUB 3 działają bezbłędnie.</div>
+      <ol class="steps">
+        <li>Otwórz <strong>Aquarius Codex Pro</strong> i w zakładce <span class="ui-pill">⚙️ Silnik AI</span> wybierz tryb <span class="ui-pill">⚡ Hybrydowy</span> (profil <span class="ui-pill">⚖️ STANDARD</span>).</li>
+        <li>Kliknij <code>⚙</code> na karcie korekty (#4), wybierz np. preset <strong>Google Gemini</strong> lub <strong>Mistral AI</strong>, wklej klucz API (zostanie zaszyfrowany DPAPI), kliknij <code>🔄</code> (pobierz modele) i <code>⚡</code> (test — musi pokazać zielone <code>HTTP 200</code>).</li>
+        <li>Kliknij <code>🔄</code> obok paska trybów — wszystkie aktywne diody LED powinny świecić na zielono.</li>
+        <li>W lewej kolumnie kliknij <span class="ui-pill">🚀 Szybki start (próbka 3 str.)</span> — załaduje się wbudowany plik <code>samples\quickstart_sample_3p.pdf</code>.</li>
+        <li>Ustaw język docelowy (np. Polski) i kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>.</li>
+        <li>Po zakończeniu kliknij <span class="ui-pill">📂 Otwórz folder wyników</span> — w <code>pdf_out\</code> znajdziesz gotowe pliki <code>HY_...html</code>, <code>.pdf</code> (z zakładkami) i <code>.epub</code>, a kopia robocza trafi do <code>backup\</code>.</li>
+      </ol>
+      <div class="callout tip"><strong>Wskazówka:</strong> zanim wrzucisz pełną książkę, zajrzyj do <em>Informacje → 🆕 Aktualizuj darmowe modele</em>, aby pobrać najświeższą listę sprawdzonych darmowych modeli.</div>
+    </article>
+
+    <!-- SCENARIUSZ 2 -->
+    <article class="scenario" id="sc-2" data-cat="start">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 02</span>
+          <h2>🎬 Długa książka (300–2000+ stron) z Reżyserem i Autopilotem</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge gold">Reżyser v2.1</span>
+          <span class="badge">Autopilot / tryb ręczny</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz obszerną książkę o zróżnicowanej strukturze (wstęp, rozdziały, tabele, dodatki) i chcesz mieć pełną kontrolę nad jakością oraz kosztami.</div>
+      <ol class="steps">
+        <li>Przeciągnij oryginalny plik PDF lub EPUB do okna programu. Ustaw <strong>Stron / paczkę</strong> na <code>5</code> (dla darmowych kont z niskim TPM: <code>2–3</code>) i włącz pigułki <span class="ui-pill">🔢 Nr TOC</span>, <span class="ui-pill">⚡ Bez myślenia</span> oraz <span class="ui-pill">👁️ Audyt Vision</span>.</li>
+        <li>W zakładce <span class="ui-pill">📖 Glosariusz</span> kliknij <span class="ui-pill">🔍 Wykryj</span>, przejrzyj główne nazwy własne i wpisz preferowane polskie odpowiedniki w kolumnie <strong>3. ✍️ Korekta człowieka</strong>.</li>
+        <li>Kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>. Reżyser wykona 4-stopniowy audyt całej książki (powyżej 800 str. zapyta o audyt pełny lub szybki) i wyświetli okno <strong>„Profil książki”</strong> z estymatorem czasu, kosztów i zalecanymi ustawieniami.</li>
+        <li>Zatwierdź profil i przełącz się na zakładkę <span class="ui-pill">🎬 Plan książki</span>. Zobaczysz wygenerowane etapy (<code>0, 1, 2A…, 3, 4, 5</code>), zakresy stron i receptury.</li>
+        <li>Wybierz styl prowadzenia:
+          <ul>
+            <li><strong>🤖 Autopilot WŁ.:</strong> kolejne etapy wykonują się same; po każdym działa bezkosztowa bramka jakości (0 tokenów) i maks. 1 ponowienie krytycznych paczek.</li>
+            <li><strong>🤖 Autopilot WYŁ. (tryb ręczny):</strong> po każdym etapie program pauzuje, pozwala sprawdzić ocenę 0–100 i czeka na kliknięcie <span class="ui-pill">▶️ Kontynuuj</span> lub <span class="ui-pill">🔁 Ponów etap</span>.</li>
+          </ul>
+        </li>
+        <li>Po zakończeniu otwórz <span class="ui-pill">📊 Raport</span> (<code>plan_ksiazki_raport.md</code>), w którym znajdziesz oceny każdego etapu i ewentualne gotowe komendy <code>--reset-bad</code>.</li>
+      </ol>
+    </article>
+
+    <!-- SCENARIUSZ 3 -->
+    <article class="scenario" id="sc-3" data-cat="nauka">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 03</span>
+          <h2>🧪 Podręcznik naukowy ze wzorami i napisami na ilustracjach</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge">SVG / MathML</span>
+          <span class="badge gold">RapidOCR / AIOCR</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz podręcznik matematyki, fizyki, chemii lub inżynierii zawierający równania, wzory chemiczne oraz wykresy z angielskimi opisami osi i strzałek.</div>
+      <ol class="steps">
+        <li>W zakładce <span class="ui-pill">⚙️ Silnik AI</span> włącz pigułkę <span class="ui-pill">🧪 Nauka</span> — temperatura automatycznie przestawi się na <code>0.05</code>, włączy się rozpoznawanie wzorów Doclinga i wektorowe równania SVG/MathML.</li>
+        <li>Upewnij się, że masz skonfigurowany model z Vision (np. <strong>Google Gemini</strong> w jednym ze slotów chmury) — posłuży do automatycznego doczytywania stron ze zgubionymi wzorami i audytu Vision.</li>
+        <li>Wybierz silnik tłumaczenia napisów na grafikach (włączenie jednego wyłącza drugi):
+          <ul>
+            <li><span class="ui-pill">🔤 RapidOCR</span> (zalecany na start): 0 tokenów za lokalny odczyt OCR, obsługuje nawet <strong>napisy pionowe</strong> na osiach wykresów; wymaga pakietu z <code>Install.bat /optional</code>.</li>
+            <li><span class="ui-pill">🤖 AIOCR</span>: używa zewnętrznego modułu AIOCR (API v1) lub wbudowanego Vision; ewentualna awaria serwera AIOCR nie przerywa eksportu książki.</li>
+          </ul>
+        </li>
+        <li>Uruchom tłumaczenie. Dzięki zasadzie <strong>„wszystko albo nic”</strong> każda ilustracja jest podmieniana tylko wtedy, gdy wszystkie jej etykiety przejdą kontrolę ponownym odczytem (oryginały zostają bezpieczne w <code>_orig_img\</code>).</li>
+        <li>Po zakończeniu otwórz książkę w <strong>Backup Analyzerze</strong> i kliknij <span class="ui-pill">🖼️ Ilustracje</span> — otworzy się raport HTML z miniaturami <em>przed / po</em>, listą etykiet i dokładnym powodem dla każdej grafiki pozostawionej w oryginale.</li>
+      </ol>
+      <div class="callout tip"><strong>Pamięć podręczna:</strong> wyniki Doclinga zapisują się w <code>_cache\pages\</code> po skrócie SHA-256, więc ponowne przebudowy lub testy A/B nie tracą czasu na powtórne skanowanie tych samych stron.</div>
+    </article>
+
+    <!-- SCENARIUSZ 4 -->
+    <article class="scenario" id="sc-4" data-cat="start">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 04</span>
+          <h2>🏠 Tłumaczenie w 100% lokalne / offline (prywatność)</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge ok">0 zł za API</span>
+          <span class="badge">LM Studio / Ollama</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> pracujesz z poufnymi materiałami, nie chcesz wysyłać tekstu do chmury lub nie masz dostępu do internetu (po jednorazowej aktywacji klucza).</div>
+      <ol class="steps">
+        <li>Uruchom lokalny serwer LLM — np. <strong>LM Studio</strong> (<code>http://127.0.0.1:1234/v1</code>) lub <strong>Ollama</strong> (<code>http://127.0.0.1:11434/v1</code>) i załaduj model z kontekstem min. 8–16k tokenów (np. Gemma / Qwen).</li>
+        <li>W Aquarius Codex Pro wybierz tryb <span class="ui-pill">🏠 Tylko Lokalny</span>.</li>
+        <li>Kliknij <code>⚙</code> przy karcie silnika lokalnego, wpisz adres serwera, klucz zostaw <code>local</code>, kliknij <code>🔄</code> (pobierze załadowany model) i <code>⚡</code> (test).</li>
+        <li>Włącz pigułkę <span class="ui-pill">⚡ Bez myślenia</span> (istotnie przyspiesza lokalne modele Gemma/Qwen) oraz ustaw mniejszą paczkę (<code>2–3</code> strony, jeśli masz mniej VRAM).</li>
+        <li>Wrzuć PDF/EPUB i kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>. Gotowe pliki dostaną prefiks <code>LO_</code>.</li>
+      </ol>
+      <div class="callout"><strong>Wariant szybszy na słabszym GPU:</strong> w ustawieniach trybu lokalnego/hybrydowego możesz połączyć darmowy szkic z Google Translate z lokalną korektą AI (#4).</div>
+    </article>
+
+    <!-- SCENARIUSZ 5 -->
+    <article class="scenario" id="sc-5" data-cat="naprawa">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 05</span>
+          <h2>🔧 Naprawa bez AI (<code>--rebuild</code>) i ⚡ szybka podmiana okładki</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge ok">0 tokenów AI</span>
+          <span class="badge">~1 min / 2 s okładka</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczenie tekstu jest dobre, ale chcesz poprawić spis treści, zakładki PDF, paginy, czcionkę, wstawić nową okładkę albo wykorzystać poprawki składu z nowej wersji programu (np. atomowy EPUB z v2.1.1).</div>
+      <ol class="steps">
+        <li>Przeciągnij <strong>ORYGINAŁ</strong> książki (albo kilka oryginałów naraz — obsługiwana jest kolejka!).</li>
+        <li>Wejdź w zakładkę <span class="ui-pill">🎓 Korekta</span> i wybierz podtryb <span class="ui-pill">🔧 Naprawa bez AI</span>.</li>
+        <li>Dobierz filtry do sytuacji książki:
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Sytuacja oryginału</th><th>Ustawienie filtrów</th></tr></thead>
+              <tbody>
+                <tr><td>Książka ma zakładki PDF/EPUB</td><td>Wszystkie 5 filtrów WŁ, <code>🧠 Tłumacz TOC</code> WYŁ</td></tr>
+                <tr><td>Brak zakładek, ale jest drukowany spis treści</td><td>5 filtrów WŁ + <code>🧠 Tłumacz TOC</code> WŁ (~3 s AI)</td></tr>
+                <tr><td>Brak spisu i zakładek</td><td>5 filtrów WŁ — spis powstanie z nagłówków H1/H2</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </li>
+        <li>Zostaw włączone <span class="ui-pill">🔢 Nr TOC</span>. Opcjonalnie zmień wygląd w <span class="ui-pill">🔤 Styl tekstu</span> lub wybierz konkretny folder backupu przyciskiem <code>📂 Folder</code>.</li>
+        <li>Kliknij <span class="ui-pill">🔧 SZYBKA PRZEBUDOWA (BEZ AI)</span>. Wynik zapisze się jako <strong>nowa wersja</strong> (<code>RE_HY_…</code>, kolejna <code>RE1_HY_…</code>) — pierwsze tłumaczenie pozostaje nietknięte.</li>
+      </ol>
+      <div class="callout tip"><strong>⚡ Tylko zmiana okładki w 2 sekundy:</strong> nie musisz robić nawet pełnego <code>--rebuild</code>! W lewej kolumnie wybierz grafikę okładki (<code>📂</code>) i kliknij złoty przycisk <span class="ui-pill gold">⚡</span> — podmieni samą stronę 1 w gotowym PDF i EPUB.</div>
+    </article>
+
+    <!-- SCENARIUSZ 6 -->
+    <article class="scenario" id="sc-6" data-cat="naprawa">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 06</span>
+          <h2>🎓 Korekta AI (<code>CO_</code>) i zmiana terminologii (Hot-Reload + SQLite)</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge gold">Nauczyciel AI #4</span>
+          <span class="badge">SQLite</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> zmieniłeś zasady stylu w <code>rules.txt</code>, poprawiłeś ważne pojęcie w glosariuszu (odmieniane przez przypadki) albo chcesz wygładzić styl już przetłumaczonego pliku.</div>
+      <ol class="steps">
+        <li>Otwórz zakładkę <span class="ui-pill">📖 Glosariusz</span>:
+          <ul>
+            <li>W podzakładce <strong>📋 Pojęcia</strong> wpisz docelowe tłumaczenie w kolumnie <strong>3. ✍️ Korekta człowieka</strong> i kliknij <code>💾 Zapisz</code>.</li>
+            <li>W podzakładkach <strong>📜 Reguły</strong> i <strong>🎓 Prompt Nauczyciela</strong> dopasuj wytyczne (zapis <strong>Hot-Reload</strong> działa natychmiast).</li>
+          </ul>
+        </li>
+        <li><strong>Wariant A (nazwa własna bez odmiany):</strong> kliknij <code>🔧 HTML</code> (zastosuje zamianę w gotowych paczkach), a potem uruchom <strong>Naprawę bez AI</strong> ze Scenariusza 05 (0 tokenów).</li>
+        <li><strong>Wariant B (słowo odmieniane lub zmiana stylu w całej książce):</strong>
+          <ul>
+            <li>W podzakładce <strong>🗄️ Wersje (SQLite)</strong> kliknij <code>🔍 Sprawdź nieaktualne paczki</code> — zobaczysz, które paczki powstały przed zmianą glosariusza/reguł, i możesz zresetować tylko je do ponownej korekty.</li>
+            <li>Albo przejdź do zakładki <span class="ui-pill">🎓 Korekta → 🎓 Korekta AI</span>, zaimportuj silniki przyciskiem <code>📥</code> i kliknij <span class="ui-pill">🎓 KOREKTA AI</span> — powstanie plik z prefiksem <code>CO_</code>.</li>
+          </ul>
+        </li>
+      </ol>
+      <div class="callout"><strong>Niezawodność v2.1.1:</strong> zapis glosariusza ma wspólną blokadę wątkową i międzyprocesową (<code>.lock</code>), a korekta tekstu nie zawiesza się już przy przełączaniu silników AI.</div>
+    </article>
+
+    <!-- SCENARIUSZ 7 -->
+    <article class="scenario" id="sc-7" data-cat="naprawa">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 07</span>
+          <h2>🔍 Audyt w Backup Analyzerze, reset wadliwych paczek i A vs B</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge ok">Audyt 0 tokenów</span>
+          <span class="badge warn">Kolejność ważna!</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> po ukończeniu każdej książki (żeby upewnić się, że ocena to 96+ / A+) albo gdy chcesz porównać dwa modele AI na tej samej książce.</div>
+      <ol class="steps">
+        <li>Uruchom <strong>Aquarius Codex Pro - Backup Analyzer.exe</strong>, wybierz <span class="ui-pill">📖 Jedna wybrana książka</span> (lub cały <code>backup/</code>) i kliknij <span class="ui-pill">▶ ROZPOCZNIJ ANALIZĘ</span>.</li>
+        <li>Sprawdź ocenę 0–100 (cel: <strong>≥ 96</strong>), kliknij wiersze oznaczone <code>❌ Krytyczne</code>, aby zobaczyć cytaty uciętego tekstu lub wycieku języka, oraz zajrzyj do zakładki <span class="ui-pill">📘 Plik końcowy</span>.</li>
+        <li>Przed resetem kliknij <span class="ui-pill">📑 Kopia</span> na pasku książki (bezpieczna migawka <code>… — kopia 1</code>).</li>
+        <li>Kliknij <span class="ui-pill">🔧 RESETUJ USZKODZONE</span> (lub <span class="ui-pill">✂️ RESETUJ URWANE</span> / <span class="ui-pill">🔧✂️ USZKODZONE + URWANE</span>). Program utworzy <code>progress.json.bak</code> i wykasuje wpisy tylko dla wadliwych paczek.</li>
+        <li>Zaznacz <code>📦 Kopiuj do pdf_out/ po resecie</code> (albo użyj <code>📦 Przywróć do pdf_out/</code>). Możesz też pominąć kopiowanie i w następnym kroku wybrać propozycję programu <strong>„▶ Kontynuuj z zaznaczonego backupu”</strong>.</li>
+        <li>W głównym Tłumaczu wrzuć <strong>ORYGINAŁ</strong> książki i kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span> (nie Szybką przebudowę!). W logu pojawi się <code>Ukończonych paczek z poprzednich sesji: X/Y</code> — AI przetłumaczy wyłącznie zresetowane paczki.</li>
+        <li>Uruchom Analizator ponownie i opcjonalnie użyj zakładki <span class="ui-pill">⚖️ Porównaj A vs B</span>, aby zestawić nową wersję ze zrobioną wcześniej kopią.</li>
+      </ol>
+      <div class="callout danger"><strong>Uwaga na krok 5:</strong> jeśli pominiesz przywrócenie do <code>pdf_out\</code> i przy starcie wybierzesz „zacznij od nowa” zamiast „Kontynuuj z backupu”, program zacznie tłumaczenie książki od zera!</div>
+    </article>
+
+    <!-- SCENARIUSZ 8 -->
+    <article class="scenario" id="sc-8" data-cat="workflow">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 08</span>
+          <h2>☁️ Praca na dwóch komputerach (Kopia w chmurze)</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge">Google Drive / OneDrive</span>
+          <span class="badge ok">Bez usuwania</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz książki na komputerze stacjonarnym (np. z mocnym GPU), a korygujesz lub analizujesz je na laptopie.</div>
+      <ol class="steps">
+        <li>W <strong>Backup Analyzerze</strong> kliknij w górnym menu <span class="ui-pill">☁️ Kopia w chmurze</span> i wskaż wspólny folder synchronizowany dyskiem w chmurze (np. <code>G:\Mój dysk\Aquarius Codex Pro\backup</code>).</li>
+        <li>Na <strong>Komputerze A</strong> (po skończeniu pracy) kliknij <span class="ui-pill">🔄 W obie strony</span> (lub <span class="ui-pill">⬆️ Wyślij</span>) — skopiują się całe foldery ukończonych książek oraz raporty.</li>
+        <li>Na <strong>Komputerze B</strong> przed rozpoczęciem pracy kliknij <span class="ui-pill">🔄 W obie strony</span> (lub <span class="ui-pill">⬇️ Pobierz</span>) — pobierzesz aktualne backupy.</li>
+        <li>Po poprawkach na Komputerze B kliknij ponownie <span class="ui-pill">🔄 W obie strony</span>, aby odesłać zmiany.</li>
+      </ol>
+      <div class="callout tip"><strong>Bezpieczeństwo konfliktów:</strong> synchronizacja nigdy nie kasuje książek. Jeśli ta sama książka została zmieniona na obu komputerach naraz, wersja lokalna zostanie zachowana jako <code>… — kopia N</code>, a z chmury pobierze się pełna kopia. Złota zasada: <strong>przed pracą 🔄, po pracy 🔄</strong>.</div>
+    </article>
+
+    <!-- SCENARIUSZ 9 -->
+    <article class="scenario" id="sc-9" data-cat="workflow">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 09</span>
+          <h2>🌙 Nocna kolejka wielu książek z powiadomieniem e-mail</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge">Kolejka 📚</span>
+          <span class="badge ok">Auto-eksport + E-mail</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> chcesz przetłumaczyć 3–5 książek jedna po drugiej przez noc i rano dostać gotowe PDF/EPUB na skrzynkę oraz do folderu chmury.</div>
+      <ol class="steps">
+        <li>W <em>Ustawienia ⚙️</em> wskaż domyślny folder eksportu (np. Dysk Google) — każda ukończona książka skopiuje się tam automatycznie.</li>
+        <li>Przeciągnij wszystkie pliki PDF/EPUB naraz na strefę upuszczania (pojawi się np. <code>4x 📚</code>). Kliknij <code>⚙</code> obok nazwy kolejki, jeśli któraś z książek ma mieć inny język docelowy.</li>
+        <li>Skonfiguruj min. 2 silniki w trybie <span class="ui-pill">☁️ Tylko Chmura</span> lub <span class="ui-pill">⚡ Hybrydowy</span> (żeby nocny limit jednego dostawcy nie zatrzymał kolejki — w v2.1.1 silniki wracają automatycznie po upływie limitu).</li>
+        <li>W zakładce <span class="ui-pill">✉️ E-mail</span> zaznacz wysyłkę po zakończeniu, wpisz swój adres i <strong>16-znakowe Hasło aplikacji</strong> (trzymane wyłącznie w pamięci RAM).</li>
+        <li>Włącz <span class="ui-pill">🤖 Autopilot</span> (w zakładce Plan książki) i kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>. Możesz zminimalizować okno — log zapisuje się niezależnie od stanu okna.</li>
+      </ol>
+      <div class="callout tip"><strong>Poprawki e-mail w v2.1.1:</strong> przy ewentualnej literówce w haśle wysyłka zatrzyma się po pierwszej próbie (bez blokowania konta Google), a zerwanie połączenia przy rozłączaniu (<code>QUIT</code>) nie wyśle już duplikatów maila.</div>
+    </article>
+
+    <!-- SCENARIUSZ 10 -->
+    <article class="scenario" id="sc-10" data-cat="naprawa">
+      <div class="sc-head">
+        <div>
+          <span class="sc-num">Scenariusz 10</span>
+          <h2>🛟 Ratowanie przerwanej pracy, awarii prądu i błędów</h2>
+        </div>
+        <div class="sc-meta">
+          <span class="badge warn">Awaria / Wznawianie</span>
+          <span class="badge ok">Odzysk .tmp (v2.1.1)</span>
+        </div>
+      </div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> wyłączono prąd, komputer się zrestartował, skończył się limit API w połowie książki albo pojawił się błąd w logu.</div>
+      <ol class="steps">
+        <li>Uruchom ponownie <strong>Aquarius Codex Pro</strong> i wczytaj dokładnie ten sam <strong>oryginalny</strong> plik PDF/EPUB (te same ustawienia języka i trybu).</li>
+        <li>Kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>. Jeśli praca była w toku w <code>pdf_out\</code> — program sam rozpozna ukończone paczki (<code>Ukończonych paczek z poprzednich sesji: X/Y</code>) i dokończy resztę. Jeśli istnieje już backup — wybierz <strong>„▶ Kontynuuj z zaznaczonego backupu”</strong>.</li>
+        <li>Gdyby prąd zgasł dokładnie w momencie zapisu <code>progress.json</code>: w v2.1.1 uszkodzony plik jest kopiowany obok jako <code>progress.json.uszkodzony_&lt;data&gt;</code>, a program automatycznie odzyskuje stan z poprawnego pliku <code>progress.json.tmp</code> (lub odnajduje istniejące pliki HTML paczek na dysku i pomija ich płatne ponowne tłumaczenie).</li>
+        <li>Jeśli problem powtarza się przy konkretnej paczce lub błędzie programu: kliknij <span class="ui-pill">🐞 Zgłoś błąd</span> nad oknem logów — wyślesz autorowi bezpieczny raport (klucze API, e-maile i nazwa użytkownika są maskowane automatycznie).</li>
+      </ol>
+    </article>
+
+    <div class="footer">
+      Aquarius Codex Pro v2.1.1 · Scenariusze użytkowania offline · Copyright © 2026 Michał Chałupczak (@jogin87) ·
+      <a href="poradnik_uzytkownika.html">← Wróć do: Poradnik użytkownika</a>
+    </div>
+  </main>
+</div>
+
+<script>
+let currentCategory = 'all';
+
+(function () {
+  const saved = localStorage.getItem('acx_docs_theme');
+  if (saved === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  updateThemeBtn();
+})();
+
+function updateThemeBtn() {
+  const btn = document.getElementById('btn-theme');
+  if (!btn) return;
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  btn.textContent = isLight ? '🌙 Ciemny motyw' : '☀️ Jasny motyw';
+}
+
+function toggleTheme() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  if (isLight) {
+    document.documentElement.removeAttribute('data-theme');
+    localStorage.setItem('acx_docs_theme', 'dark');
+  } else {
+    document.documentElement.setAttribute('data-theme', 'light');
+    localStorage.setItem('acx_docs_theme', 'light');
+  }
+  updateThemeBtn();
+}
+
+function setCategory(cat, btn) {
+  currentCategory = cat;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  applyFilters();
+}
+
+function applyFilters() {
+  const q = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+  document.querySelectorAll('article.scenario').forEach(card => {
+    const catOk = currentCategory === 'all' || card.dataset.cat === currentCategory;
+    const textOk = !q || card.textContent.toLowerCase().includes(q);
+    card.classList.toggle('hidden', !(catOk && textOk));
+  });
+}
+
+const tocLinks = Array.from(document.querySelectorAll('#toc-list a'));
+const targets = tocLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+window.addEventListener('scroll', () => {
+  let current = targets[0];
+  for (const el of targets) {
+    if (!el.classList.contains('hidden') && el.getBoundingClientRect().top <= 120) current = el;
+  }
+  tocLinks.forEach(a => a.classList.toggle('active', current && a.getAttribute('href') === '#' + current.id));
+}, { passive: true });
+</script>
+</body>
+</html>

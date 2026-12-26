@@ -350,7 +350,6 @@ def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: li
                 auth_hdr = req.get_header("Authorization") or req.headers.get("Authorization") or ""
                 tok_key = auth_hdr.replace("Bearer ", "").strip()
                 base_u = re.sub(r"/chat/completions.*$", "", req.full_url, flags=re.IGNORECASE)
-                _mark_provider_dead(base_u, tok_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
                 _remember_quota_exhausted(base_u, tok_key, err_body)
                 raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
             if e.code in (429, 502, 503, 504) and attempt < max_retries:
@@ -472,7 +471,7 @@ def safe_chat_completion(
                     continue
 
             if e.code == 429 and is_hard_quota_exhausted(err_body):
-                _mark_provider_dead(api_url, api_key, "wyczerpany limit miesięczny/dzienny (HTTP 429)")
+                _remember_quota_exhausted(api_url, api_key, err_body)
                 raise urllib.error.HTTPError(e.url, e.code, f"{e.reason} | {err_body[:240]}", e.headers, None)
             if e.code in (429, 502, 503, 504) and attempt < max_retries:
                 retry_hdr = e.headers.get("Retry-After") if e.headers else None
@@ -491,7 +490,7 @@ def safe_chat_completion(
         except Exception as e:
             low_err = str(e).lower()
             if is_hard_quota_exhausted(low_err):
-                _mark_provider_dead(api_url, api_key, "wyczerpany limit w strumieniu SSE")
+                _remember_quota_exhausted(api_url, api_key, str(e))
                 raise
             if is_rate_limit_error(low_err) and attempt < max_retries:
                 wait_for_rate_limit(attempt, context="SSE 429/503", delays=retry_delays)

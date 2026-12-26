@@ -51,6 +51,75 @@ class TestHtmlAndEpubBuilders:
             assert any(n.endswith(".opf") for n in names)
             assert any(n.endswith(".xhtml") for n in names)
 
+    def test_epub_sanitizes_control_chars_comments_and_invalid_attrs_to_valid_xml(self, tmp_path):
+        import xml.parsers.expat as expat
+
+        epub_out = tmp_path / "tricky.epub"
+        sections = [
+            (
+                '<section id="chunk-1">'
+                '<h1 id="toc-ch-1">Rozdział 1</h1>'
+                "<!-- zły -- komentarz -- z OCR -->"
+                '<p a"b="1" 1bad="2" class="ok" xml:lang="pl">Tekst\x0b z kontrolnym\x00 znakiem &amp; cytat.</p>'
+                "</section>"
+            ),
+        ]
+        ok = epub_builder.export_html_to_epub(
+            epub_path=str(epub_out),
+            book_title="Test XML",
+            target_lang="pl",
+            toc_heading="Spis treści",
+            has_cover=False,
+            cover_png="",
+            chunk_sections=sections,
+            images_dir=str(tmp_path),
+            rel_folder_name="book",
+            toc_meta=[(1, "Rozdział 1", "toc-ch-1")],
+        )
+        assert ok is True
+        with zipfile.ZipFile(epub_out, "r") as zf:
+            xhtml_files = [n for n in zf.namelist() if n.endswith(".xhtml")]
+            assert xhtml_files
+            for name in xhtml_files:
+                data = zf.read(name)
+                parser = expat.ParserCreate()
+                parser.Parse(data, True)
+            body = zf.read("OEBPS/content.xhtml").decode("utf-8")
+            assert 'class="ok"' in body
+            assert 'xml:lang="pl"' in body
+            assert "\x0b" not in body and "\x00" not in body
+            assert "Tekst z kontrolnym znakiem &amp; cytat." in body
+
+    def test_epub_aborted_export_keeps_existing_file_intact(self, tmp_path, monkeypatch):
+        epub_out = tmp_path / "existing.epub"
+        epub_out.write_bytes(b"PREVIOUS_VALID_EPUB_BYTES")
+
+        orig_writestr = zipfile.ZipFile.writestr
+        calls = {"n": 0}
+
+        def fail_midway(self, zinfo_or_arcname, data, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] >= 3:
+                raise OSError("Simulated disk full during EPUB export")
+            return orig_writestr(self, zinfo_or_arcname, data, *args, **kwargs)
+
+        monkeypatch.setattr(zipfile.ZipFile, "writestr", fail_midway)
+
+        ok = epub_builder.export_html_to_epub(
+            epub_path=str(epub_out),
+            book_title="Nowa wersja",
+            target_lang="pl",
+            toc_heading="Spis treści",
+            has_cover=False,
+            cover_png="",
+            chunk_sections=['<section id="c1"><p>Treść</p></section>'],
+            images_dir=str(tmp_path),
+            rel_folder_name="book",
+            toc_meta=[],
+        )
+        assert ok is False
+        assert epub_out.read_bytes() == b"PREVIOUS_VALID_EPUB_BYTES"
+
 
 class TestPdfAndTocBuilders:
     def test_is_aquarius_output_pdf(self, tmp_path):

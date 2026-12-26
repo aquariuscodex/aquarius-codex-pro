@@ -1,4 +1,4 @@
-AQUARIUS CODEX PRO — VERSION 2.1.0
+AQUARIUS CODEX PRO — VERSION 2.1.1
 Hybrid AI Book Translator (PDF / EPUB → HTML + PDF + EPUB 3)
 ════════════════════════════════════════════════════════════
 
@@ -17,7 +17,13 @@ KEY FEATURES (v2.0.0)
 
 CHANGELOG
 ════════════════════════════════════════════════════════════
-v2.1.0 (Current)
+v2.1.1 (Current)
++ 📧 Email notifications: no duplicate sends on QUIT disconnect, immediate stop on wrong credentials or rejected address (preventing Google account lockouts).
++ 📖 Glossary & progress (`progress.json`): unified thread and cross-process lock (`.lock`) preventing lost edits, backup of corrupted files (`.uszkodzony_<timestamp>`), and automatic progress recovery from `.tmp`.
++ ⚡ Smarter AI rate limits & recovery: per-minute limits wait and retry instead of disabling the engine, daily quotas and timeout streaks recover automatically; fixed a lock hang during text proofreading.
++ 📚 More resilient EPUB export (OCR control-char cleanup, XML validation, atomic `.tmp` save) and server-verified PRO license activation.
+
+v2.1.0
 + 🎬 Director & 4-stage whole-book audit: fast model-free page scan + resumable Vision mosaic sheets, contradiction re-read, homogeneous ranges, and `plan_ksiazki_etapy.md` stage recipes with chunk translator notes.
 + 🤖 Autopilot, zero-token stage quality gate (1 retry of critical chunks), 0–100 stage scoring (`plan_ksiazki_raport.md`), GUI “🎬 Book Plan” panel, and standalone AIOCR (API v1) illustration engine integration.
 

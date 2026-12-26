@@ -15,7 +15,7 @@ class TestVersionAndLicensingTiers:
         from acx_gui.analyzer_api import APP_VERSION as AN_VER
         from acx_gui.translator_config import APP_VERSION as TR_VER
 
-        assert APP_VERSION == "2.1.0"
+        assert APP_VERSION == "2.1.1"
         assert LIC_VER == APP_VERSION
         assert AN_VER == APP_VERSION
         assert TR_VER == APP_VERSION
@@ -25,14 +25,21 @@ class TestVersionAndLicensingTiers:
 
         assert get_license_tier({}) == "free"
         assert get_license_tier({"activation_ok": True}) == "non_commercial"
-        assert get_license_tier({"activation_key": "ACP-PRO-1234-5678"}) == "pro"
+        pro_key = "ACP-PRO-1234-5678"
+        assert get_license_tier({"activation_key": pro_key}) == "free"  # sam wygląd klucza nic nie daje
+        assert get_license_tier({"license_tier": "pro"}) == "free"
+        assert get_license_tier({"activation": {"key": pro_key, "activated": False, "type": "pro"}}) == "free"
+        assert get_license_tier({"activation": {"key": pro_key, "activated": True, "type": "non-commercial"}}) == "non_commercial"
+        pro_cfg = {"activation": {"key": pro_key, "activated": True, "type": "pro"}}
+        assert get_license_tier(pro_cfg) == "pro"
+        assert get_license_tier(dict(pro_cfg, license_tier="free")) == "free"
 
         f_free = get_feature_flags({})
         assert f_free["is_pro"] is False
         assert f_free["commercial_use"] is False
         assert f_free["vision_audit"] is True
 
-        f_pro = get_feature_flags({"activation_key": "ACP-PRO-1234-5678"})
+        f_pro = get_feature_flags(pro_cfg)
         assert f_pro["is_pro"] is True
         assert f_pro["commercial_use"] is True
         assert f_pro["remove_watermark"] is True

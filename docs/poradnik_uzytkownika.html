@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aquarius Codex Pro v2.1.1 — Poradnik użytkownika</title>
+<style>
+:root {
+  --bg: #06111f;
+  --bg-elev: #0b1c30;
+  --card: #0e223a;
+  --card-2: #122b48;
+  --border: rgba(56, 189, 248, 0.22);
+  --border-gold: rgba(245, 199, 84, 0.42);
+  --text: #e6f1ff;
+  --muted: #98b4d0;
+  --accent: #38bdf8;
+  --gold: #f5c754;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --err: #ef4444;
+  --code-bg: #081526;
+  --shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="light"] {
+  --bg: #f4f7fb;
+  --bg-elev: #ffffff;
+  --card: #ffffff;
+  --card-2: #eef4fb;
+  --border: rgba(15, 76, 129, 0.16);
+  --border-gold: rgba(180, 120, 12, 0.35);
+  --text: #0f1f33;
+  --muted: #4b617a;
+  --accent: #0284c7;
+  --gold: #b45309;
+  --ok: #15803d;
+  --warn: #b45309;
+  --err: #b91c1c;
+  --code-bg: #edf3f9;
+  --shadow: 0 8px 22px rgba(15, 31, 51, 0.08);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+  font-size: 15px;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Topbar */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 24px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  flex-wrap: wrap;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brand-title {
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: 0.3px;
+}
+.brand-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.15s, background 0.15s;
+}
+.nav-btn:hover {
+  text-decoration: none;
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.nav-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.nav-btn.gold {
+  border-color: var(--border-gold);
+  color: var(--gold);
+}
+
+/* Layout */
+.layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  max-width: 1380px;
+  margin: 0 auto;
+  gap: 28px;
+  padding: 26px 24px 70px;
+}
+.sidebar {
+  position: sticky;
+  top: 76px;
+  align-self: start;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+.sidebar-title {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+  font-weight: 700;
+  margin: 0 0 10px;
+}
+.search-box {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text);
+  font-size: 13px;
+  margin-bottom: 12px;
+  outline: none;
+}
+.search-box:focus { border-color: var(--accent); }
+.toc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.toc li { margin: 2px 0; }
+.toc a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13.2px;
+  border-left: 2px solid transparent;
+  transition: background 0.12s, color 0.12s;
+}
+.toc a:hover {
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--text);
+  text-decoration: none;
+}
+.toc a.active {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  border-left-color: var(--accent);
+  font-weight: 700;
+}
+.toc .sub { padding-left: 20px; font-size: 12.4px; }
+
+/* Content */
+main { min-width: 0; }
+.hero {
+  background: linear-gradient(135deg, rgba(14, 42, 74, 0.92), rgba(8, 23, 40, 0.96));
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 28px 30px;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow);
+}
+html[data-theme="light"] .hero {
+  background: linear-gradient(135deg, #e7f3ff, #f9fbff);
+}
+.hero h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  line-height: 1.25;
+}
+.hero p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 15.5px;
+  max-width: 820px;
+}
+.hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12.2px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.chip.gold {
+  background: rgba(245, 199, 84, 0.14);
+  border-color: var(--border-gold);
+  color: var(--gold);
+}
+
+section.doc-section {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 26px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow);
+  scroll-margin-top: 84px;
+}
+h2 {
+  margin: 0 0 14px;
+  font-size: 21px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+h3 {
+  margin: 20px 0 10px;
+  font-size: 16.5px;
+  color: var(--accent);
+}
+p { margin: 8px 0 12px; }
+ul, ol { margin: 8px 0 14px; padding-left: 22px; }
+li { margin: 5px 0; }
+
+/* Cards & Grids */
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.mini-card {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 15px 16px;
+}
+.mini-card h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--gold);
+}
+.mini-card p { margin: 4px 0; font-size: 13.8px; color: var(--muted); }
+.mini-card ul { margin: 6px 0 0; font-size: 13.6px; }
+
+/* Callouts */
+.callout {
+  border-radius: 11px;
+  padding: 13px 16px;
+  margin: 14px 0;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+  font-size: 14px;
+}
+.callout.tip { border-left-color: var(--ok); background: rgba(34, 197, 94, 0.08); }
+.callout.warn { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.1); }
+.callout.danger { border-left-color: var(--err); background: rgba(239, 68, 68, 0.1); }
+.callout strong.c-title { display: block; margin-bottom: 4px; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin: 12px 0; border-radius: 10px; border: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; font-size: 13.8px; }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--card-2); font-weight: 700; color: var(--accent); }
+tr:last-child td { border-bottom: none; }
+
+/* Pills, code, badges */
+code {
+  font-family: Consolas, "Cascadia Code", monospace;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 0.9em;
+}
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid var(--border);
+  font-size: 12.6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ui-pill.gold { background: rgba(245, 199, 84, 0.16); border-color: var(--border-gold); color: var(--gold); }
+.ui-pill.ok { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.4); color: var(--ok); }
+
+/* Accordion */
+details {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 15px;
+  margin: 8px 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text);
+}
+details[open] summary { margin-bottom: 8px; color: var(--accent); }
+
+.footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.hidden-by-search { display: none !important; }
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; padding: 16px; }
+  .sidebar { position: static; max-height: none; }
+}
+@media print {
+  .topbar, .sidebar { display: none !important; }
+  .layout { display: block; padding: 0; }
+  body { background: #fff; color: #000; font-size: 12pt; }
+  section.doc-section, .hero, .mini-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; background: #fff; color: #000; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="36" height="28" viewBox="0 0 160 90" fill="none" aria-hidden="true">
+      <path d="M10 18 C30 28, 44 38, 56 48 C38 45, 24 38, 12 28 Z" fill="#ffffff"/>
+      <path d="M18 36 C34 42, 46 48, 56 54 C42 54, 28 50, 20 44 Z" fill="#9bc0e0"/>
+      <path d="M28 52 C40 55, 48 58, 56 60 C44 62, 34 60, 28 56 Z" fill="#38bdf8"/>
+      <path d="M150 18 C130 28, 116 38, 104 48 C122 45, 136 38, 148 28 Z" fill="#f5c754"/>
+      <path d="M142 36 C126 42, 114 48, 104 54 C118 54, 132 50, 140 44 Z" fill="#e5a932"/>
+      <path d="M132 52 C120 55, 112 58, 104 60 C116 62, 126 60, 132 56 Z" fill="#c98916"/>
+      <rect x="60" y="20" width="40" height="50" rx="5" fill="#0d2239" stroke="#f5c754" stroke-width="3"/>
+      <rect x="55" y="38" width="50" height="18" rx="4" fill="#f5c754"/>
+    </svg>
+    <div>
+      <div class="brand-title">Aquarius Codex Pro</div>
+      <span class="brand-badge">Poradnik użytkownika · v2.1.1</span>
+    </div>
+  </div>
+  <nav class="nav-links">
+    <a class="nav-btn active" href="poradnik_uzytkownika.html">📘 Poradnik użytkownika</a>
+    <a class="nav-btn gold" href="scenariusze_uzytkowania.html">🧭 Scenariusze użytkowania</a>
+    <button type="button" class="nav-btn" id="btn-theme" onclick="toggleTheme()">☀️ Jasny motyw</button>
+    <button type="button" class="nav-btn" onclick="window.print()">🖨️ Drukuj / PDF</button>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-title">Spis treści</div>
+    <input type="search" id="search-input" class="search-box" placeholder="🔍 Filtruj sekcje (np. RapidOCR, 429)..." oninput="filterSections(this.value)">
+    <ul class="toc" id="toc-list">
+      <li><a href="#wprowadzenie">1. Czym jest Aquarius Codex Pro</a></li>
+      <li><a href="#instalacja">2. Instalacja i pierwszy start</a></li>
+      <li><a href="#interfejs">3. Budowa interfejsu Tłumacza</a></li>
+      <li><a href="#silniki-ai" class="sub">3.1 Tryby AI, profile i klucze API</a></li>
+      <li><a href="#opcje-pigulki" class="sub">3.2 Opcje książki i pigułki</a></li>
+      <li><a href="#rezyser-plan">4. Reżyser, Plan książki i Autopilot</a></li>
+      <li><a href="#glosariusz">5. Glosariusz 4-kol., Reguły i SQLite</a></li>
+      <li><a href="#ilustracje">6. Napisy na ilustracjach (RapidOCR / AIOCR)</a></li>
+      <li><a href="#korekta-przebudowa">7. Naprawa bez AI, okładka i Korekta AI</a></li>
+      <li><a href="#analizator">8. Backup Analyzer i Kopia w chmurze</a></li>
+      <li><a href="#foldery-prefiksy">9. Foldery, prefiksy i bezpieczeństwo</a></li>
+      <li><a href="#licencja">10. Licencja, aktywacja i zgłoszenia</a></li>
+      <li><a href="#problemy">11. Rozwiązywanie problemów</a></li>
+    </ul>
+  </aside>
+
+  <main>
+    <div class="hero">
+      <h1>📘 Poradnik użytkownika — Aquarius Codex Pro v2.1.1</h1>
+      <p>Kompletny przewodnik obsługi programu do tłumaczenia, korekty, audytu i składu długich książek <strong>PDF</strong> oraz <strong>EPUB</strong> na <strong>29 języków docelowych</strong> — z eksportem do czystego <strong>HTML, PDF (z zakładkami) i EPUB 3</strong>.</p>
+      <div class="hero-chips">
+        <span class="chip">📦 Wersja 2.1.1 (Director &amp; AIOCR)</span>
+        <span class="chip">🎬 Reżyser &amp; Autopilot</span>
+        <span class="chip">🔤 RapidOCR / 🤖 AIOCR</span>
+        <span class="chip">🔍 Backup Analyzer 0–100</span>
+        <span class="chip gold">🔐 Szyfrowanie DPAPI</span>
+        <span class="chip">🚀 Próbka Szybki start</span>
+      </div>
+    </div>
+
+    <!-- 1. WPROWADZENIE -->
+    <section class="doc-section" id="wprowadzenie">
+      <h2>1. Czym jest Aquarius Codex Pro</h2>
+      <p><strong>Aquarius Codex Pro</strong> to aplikacja desktopowa dla Windows zaprojektowana specjalnie do pracy z długimi i wymagającymi książkami (od kilkudziesięciu do ponad 2 000 stron) — zarówno beletrystyką, jak i podręcznikami naukowymi ze wzorami, tabelami i ilustracjami.</p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>📖 Odporny potok paczkowy</h4>
+          <p>Dzieli książkę na lekkie paczki (1–4 MB), zapisuje postęp w <code>progress.json</code> i pozwala bezpiecznie wznawiać pracę po przerwie, bez powtarzania opłaconych paczek.</p>
+        </div>
+        <div class="mini-card">
+          <h4>🎬 Reżyser i Autopilot</h4>
+          <p>4-stopniowy audyt całej książki tworzy etapowy plan tłumaczenia (<code>plan_ksiazki_etapy.md</code>), pilnuje jakości bramką bez tokenów i wystawia raport 0–100.</p>
+        </div>
+        <div class="mini-card">
+          <h4>🔍 Companion Backup Analyzer</h4>
+          <p>Osobna aplikacja porównuje przetłumaczone paczki 1:1 z oryginałem, ocenia książkę 0–100, generuje raport ilustracji i pozwala naprawiać wyłącznie wadliwe fragmenty.</p>
+        </div>
+      </div>
+      <div class="callout tip">
+        <strong class="c-title">🧭 Szukasz gotowych przepisów krok po kroku?</strong>
+        Ten dokument wyjaśnia każdą funkcję i ustawienie programu. Konkretne przepisy dla typowych zadań (np. podręcznik ze wzorami, praca na 2 komputerach, nocna kolejka, ratowanie paczek) znajdziesz w osobnym pliku <a href="scenariusze_uzytkowania.html"><strong>Scenariusze użytkowania →</strong></a>.
+      </div>
+    </section>
+
+    <!-- 2. INSTALACJA -->
+    <section class="doc-section" id="instalacja">
+      <h2>2. Instalacja i pierwszy start</h2>
+      <h3>Wymagania systemowe</h3>
+      <ul>
+        <li><strong>System:</strong> Windows 10 lub Windows 11 (64-bit).</li>
+        <li><strong>Przeglądarka do druku PDF:</strong> Microsoft Edge (wbudowany w Windows) lub Google Chrome.</li>
+        <li><strong>Środowisko:</strong> Python 3.10–3.13 (zalecany 3.12) oraz Microsoft Edge WebView2 Runtime — <strong>instalator Setup.exe pobiera i instaluje oba składniki automatycznie</strong>, jeśli ich brakuje.</li>
+      </ul>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>📦 Metoda A — Instalator Windows (zalecana)</h4>
+          <ul>
+            <li>Uruchom <code>AquariusCodexPro-2.1.1-Setup.exe</code> (instaluje do <code>%LOCALAPPDATA%\Programs\Aquarius Codex Pro</code>, bez uprawnień administratora).</li>
+            <li>Na ekranie zadań możesz zaznaczyć opcjonalny moduł <strong>RapidOCR</strong> (~50 MB, lokalny odczyt napisów na ilustracjach, 0 tokenów).</li>
+            <li>Kreator uruchomi <code>Install.bat</code> (utworzenie <code>venv</code> i instalacja Docling/PyTorch — kilka minut, wymaga internetu).</li>
+            <li>Odinstalowanie usuwa kod i <code>venv</code>, ale <strong>zawsze zachowuje Twoje dane</strong> (<code>backup\</code>, <code>pdf_out\</code>, <code>logs\</code>, <code>gui_config.json</code>).</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>🧰 Metoda B — Wersja ze źródeł / naprawa bibliotek</h4>
+          <ul>
+            <li>Uruchom <code>Install.bat</code> w katalogu projektu (tworzy środowisko <code>venv</code> i sprawdza zależności).</li>
+            <li>Dostępne przełączniki bez pytań: <code>Install.bat /optional</code> (z RapidOCR) lub <code>Install.bat /nooptional</code>.</li>
+            <li>Uszkodzony katalog <code>venv</code> jest automatycznie odkładany jako <code>venv_uszkodzony_*</code> i tworzony na nowo.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>Jak uruchamiać program</h3>
+      <ul>
+        <li><strong>Tłumacz (GUI):</strong> <code>Aquarius Codex Pro.exe</code> (lub skrót w Menu Start / na pulpicie; awaryjnie <code>START.bat</code> lub <code>Aquarius Codex Pro - Hybrid AI Book Translator.vbs</code>).</li>
+        <li><strong>Backup Analyzer (GUI):</strong> <code>Aquarius Codex Pro - Backup Analyzer.exe</code> (ikona z lupą; awaryjnie <code>Backup_Analyzer.vbs</code> lub <code>Analiza.bat</code>).</li>
+      </ul>
+
+      <div class="callout">
+        <strong class="c-title">🚀 Pierwszy test w 1 minutę — „Szybki start”</strong>
+        Pod strefą upuszczania plików w głównym oknie znajduje się przycisk <span class="ui-pill">🚀 Szybki start (próbka 3 str.)</span>. Ładuje wbudowany plik <code>samples\quickstart_sample_3p.pdf</code> (okładka + spis treści + 2 krótkie rozdziały), dzięki czemu sprawdzisz konfigurację silników AI i eksport HTML/PDF/EPUB bez ryzyka i dużych kosztów.
+      </div>
+    </section>
+
+    <!-- 3. INTERFEJS -->
+    <section class="doc-section" id="interfejs">
+      <h2>3. Budowa interfejsu Tłumacza</h2>
+      <p>Okno główne składa się z górnego paska menu, lewej kolumny plików/okładki, prawego panelu z <strong>5 zakładkami</strong> oraz dolnego paska akcji, postępu i logów na żywo.</p>
+
+      <ul>
+        <li><strong>Górne menu:</strong> <em>Plik</em> (Nowe tłumaczenie, Zapisz / Zapisz jako do folderu eksportu), <em>Ustawienia ⚙️</em> (folder eksportu, retencja logów, wygląd), <em>Informacje</em> (Instrukcja, Wersja, Przewodnik GUI, Bezpieczeństwo, Licencja, 🔑 Aktywacja, 🆕 Aktualizuj darmowe modele, 🔄 Sprawdź aktualizacje), <em>Język 🌐</em> (EN / PL / RU / ZH), <em>Wsparcie ❤️</em> (🐞 Zgłoś błąd).</li>
+        <li><strong>Lewa kolumna:</strong> Strefa Drag &amp; Drop (jeden lub wiele plików PDF/EPUB → kolejka z ikoną <code>⚙</code> do wyboru języka dla każdej książki), wybór własnej okładki (<span class="ui-pill">📂</span> + błyskawiczna podmiana <span class="ui-pill gold">⚡</span>) oraz <span class="ui-pill">🚀 Szybki start</span>.</li>
+        <li><strong>5 zakładek:</strong> <span class="ui-pill">⚙️ Silnik AI</span> · <span class="ui-pill">📖 Glosariusz</span> · <span class="ui-pill">✉️ E-mail</span> · <span class="ui-pill">🎓 Korekta</span> · <span class="ui-pill">🎬 Plan książki</span>.</li>
+        <li><strong>Dolna sekcja:</strong> <span class="ui-pill ok">▶ ROZPOCZNIJ TŁUMACZENIE</span>, <span class="ui-pill">⏸ PAUZA / STOP</span>, <span class="ui-pill">📂 Otwórz folder wyników</span>, pasek postępu z licznikiem kolejki <code>✅ X/Y</code>, zwijane logi na żywo (z <span class="ui-pill">📋 Kopiuj</span> i <span class="ui-pill">🐞 Zgłoś błąd</span>) oraz panel wskazówek.</li>
+      </ul>
+
+      <h3 id="silniki-ai">3.1 Tryby AI, profile i klucze API</h3>
+      <p>Program dzieli pracę między <strong>4 wyspecjalizowane role AI</strong> (widoczne na sześciokątnych kartach): <strong>#1 TOC</strong> (spis treści), <strong>#2 Glosariusz + Tytuł</strong>, <strong>#3 Draft</strong> (szkic tłumaczenia) oraz <strong>#4 🎓 Nauczyciel AI</strong> (równoległa korekta stylu i terminologii).</p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>🏠 Tylko Lokalny (<code>LO_</code>)</h4>
+          <p>100% offline przez lokalny serwer zgodny z OpenAI API (<strong>LM Studio</strong> lub <strong>Ollama</strong>). Opcjonalnie obsługuje hybrydowy szkic z Google Translate + lokalną korektę.</p>
+        </div>
+        <div class="mini-card">
+          <h4>⚡ Hybrydowy (<code>HY_</code>)</h4>
+          <p>Najszybszy tryb codzienny: szkic z Google Translate (z zapasowym kluczem Google Cloud Translation na HTTP 429) lub modelu lokalnego + równoległa korekta AI w chmurze.</p>
+        </div>
+        <div class="mini-card">
+          <h4>☁️ Tylko Chmura (<code>CL_</code>)</h4>
+          <p>Kaskada do 3 silników chmurowych z automatycznym przełączaniem (failover), limiterem RPM na klucz i nadzorem kondycji silników.</p>
+        </div>
+      </div>
+
+      <ul>
+        <li><strong>Profile trybów (<code>PR</code> przy przycisku trybu):</strong> <span class="ui-pill">🌱 EKO</span> (oszczędny / darmowe modele), <span class="ui-pill">⚖️ STANDARD</span> (zbalansowany), <span class="ui-pill">💎 PREMIUM</span> (najwyższa jakość korekty).</li>
+        <li><strong>Konfiguracja karty silnika:</strong> kliknij <code>⚙</code> na sześciokątnej karcie → wybierz preset (Google Gemini, Mistral AI, Groq, Z.ai, NVIDIA NIM, OpenRouter, Cohere, Cerebras, DeepSeek, Google Translate, Custom/LAN) → wklej klucz → kliknij <code>🔄</code> (pobierz modele) i <code>⚡</code> (test HTTP 200).</li>
+        <li><strong>🆕 Aktualizuj darmowe modele:</strong> w menu <em>Informacje</em> jednym kliknięciem pobiera aktualną listę zweryfikowanych darmowych modeli (<code>models.json</code>) bez nadpisywania wybranych lub własnych modeli.</li>
+        <li><strong>Kontrola statusu:</strong> przycisk <code>🔄</code> obok paska trybów sprawdza wszystkie aktywne silniki — zielone diody LED oznaczają gotowość. Ikona <code>🎛️</code> otwiera pełne ustawienia ról.</li>
+      </ul>
+
+      <h3 id="opcje-pigulki">3.2 Opcje książki, suwaki i pigułki</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Kontrolka</th><th>Działanie i zalecenia</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Język docelowy</strong></td><td>29 języków (w tym języki RTL, tajski, wietnamski ze specjalistyczną czcionką).</td></tr>
+            <tr><td><strong>Stron / paczkę</strong></td><td>Domyślnie <code>5</code>. Dla darmowych planów chmury z małym limitem tokenów/min (np. Groq) zmniejsz do <code>2–3</code>.</td></tr>
+            <tr><td><strong>🎨 Kreatywność AI</strong></td><td>Temperatura modelu (0.00–1.00; domyślnie <code>0.20</code>). Tryb naukowy automatycznie ustawia <code>0.05</code> dla precyzji wzorów.</td></tr>
+            <tr><td><span class="ui-pill">📄 Od str. 1</span></td><td>Włącz, gdy plik nie ma strony okładkowej (zacznie tłumaczenie już od pierwszej strony). Program pamięta wybór w <code>progress.json</code>.</td></tr>
+            <tr><td><span class="ui-pill">🔢 Nr TOC</span></td><td>Zachowuje oryginalną numerację rozdziałów (arabską i rzymską) w spisie treści, zakładkach PDF i nagłówkach; przedmowy bez numeru zostają bez numeru.</td></tr>
+            <tr><td><span class="ui-pill">🧪 Nauka</span></td><td>Włącza rozpoznawanie wzorów w Doclingu, ochronę LaTeX i chemii (<code>\ce{...}</code>) oraz wektorowe równania SVG (<code>ziamath</code>) / MathML w HTML, PDF i EPUB 3.</td></tr>
+            <tr><td><span class="ui-pill">⚡ Bez myślenia</span></td><td>Wyłącza długie „rozumowanie” (thinking/reasoning) w modelach Gemma / Qwen / GLM Flash — wielokrotnie przyspiesza tłumaczenie i oszczędza tokeny.</td></tr>
+            <tr><td><span class="ui-pill">🖼️ Opisy zdjęć AI</span></td><td>Generuje opisy/alty do ilustracji przy użyciu modelu Vision.</td></tr>
+            <tr><td><span class="ui-pill">👁️ Audyt Vision</span></td><td>Przed startem wykonuje 4-stopniowy audyt całej książki (skan + mozaiki Vision), otwiera okno „Profil książki” z estymatorem czasu/kosztów i generuje plan Reżysera.</td></tr>
+            <tr><td><span class="ui-pill">🔤 RapidOCR</span> / <span class="ui-pill">🤖 AIOCR</span></td><td>Wzajemnie wyłączne przyciski tłumaczenia napisów na ilustracjach (oba domyślnie WYŁ). Szczegóły w sekcji <a href="#ilustracje">6. Napisy na ilustracjach</a>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. REŻYSER I PLAN KSIĄŻKI -->
+    <section class="doc-section" id="rezyser-plan">
+      <h2>4. Reżyser, Plan książki i Autopilot (v2.1+)</h2>
+      <p><strong>Reżyser</strong> zamienia tłumaczenie długiej książki w kontrolowany proces etapowy — zamiast puszczać 600 stron w ciemno, program najpierw rozpoznaje strukturę całej książki i układa receptury per zakres stron.</p>
+
+      <h3>Pełny 4-stopniowy audyt książki (<code>audyt_stron.json</code>)</h3>
+      <ol>
+        <li><strong>Szybki skan wszystkich stron (0 tokenów):</strong> analizuje każdą stronę PDF (<code>pypdfium2</code>) lub rozdział EPUB bez użycia modeli AI (zapis wznawialny co 50 stron).</li>
+        <li><strong>Pełny audyt Vision na arkuszach-mozaikach:</strong> grupuje 6–8 stron tekstu o podobnym układzie (lub 2 złożone strony ze wzorami/ilustracjami w wysokiej rozdzielczości) na jeden obraz. Postęp zapisuje się w <code>audit_done_pages</code>; powyżej 800 stron program pyta o tryb pełny lub szybki.</li>
+        <li><strong>Kontrola sprzeczności (0 tokenów + doczytanie):</strong> wykrywa rozbieżności między skanem a Vision i jednorazowo doczytuje sporne strony w wysokiej rozdzielczości.</li>
+        <li><strong>Podział na zakresy jednorodne i Profil książki:</strong> wyświetla okno „Profil książki” z estymatorem liczby paczek, czasu i kosztu oraz zalecanymi ustawieniami do potwierdzenia.</li>
+      </ol>
+
+      <h3>Zakładka 🎬 Plan książki</h3>
+      <p>Po audycie powstaje czytelny plik <code>plan_ksiazki_etapy.md</code> (etapy <code>0, 1, 2A…, 3, 4, 5</code> z krótkimi notatkami ≤ 300 znaków doklejanymi do promptów paczek danego zakresu) oraz maszynowy <code>plan_ksiazki.json</code>.</p>
+      <ul>
+        <li><strong>Statusy etapów na żywo:</strong> <code>⏳</code> oczekuje · <code>▶</code> w toku · <code>✅</code> ukończony · <code>❌</code> wymaga uwagi.</li>
+        <li><strong>Odznaki oceny 0–100:</strong> <span class="ui-pill ok">≥ 80 zielony</span> · <span class="ui-pill gold">60–79 żółty</span> · <span class="ui-pill"> &lt; 60 czerwony</span>.</li>
+        <li><strong>🤖 Autopilot WŁ. / WYŁ.:</strong> przy włączonym kolejne etapy wykonują się automatycznie, a po każdym działa <strong>bezkosztowa bramka jakości (0 tokenów)</strong> oraz punkt kontrolny (maks. 1 automatyczne ponowienie wyłącznie krytycznych paczek). Przy wyłączonym program zatrzymuje się po etapie i czeka na kliknięcie <span class="ui-pill">▶️ Kontynuuj</span>.</li>
+        <li><strong>Dodatkowe przyciski:</strong> <span class="ui-pill">🔁 Ponów etap</span>, <span class="ui-pill">📄 Otwórz plan</span> (<code>plan_ksiazki_etapy.md</code>) oraz <span class="ui-pill">📊 Raport</span> (<code>plan_ksiazki_raport.md</code> z gotowymi komendami <code>--reset-bad</code>).</li>
+      </ul>
+    </section>
+
+    <!-- 5. GLOSARIUSZ -->
+    <section class="doc-section" id="glosariusz">
+      <h2>5. Glosariusz 4-kolumnowy, Reguły i Wersje SQLite</h2>
+      <p>Zakładka <span class="ui-pill">📖 Glosariusz</span> ma 4 podzakładki zapewniające spójność terminologiczną w całej książce:</p>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>📋 Pojęcia (4 kolumny)</h4>
+          <p><strong>1. Oryginał</strong> | <strong>2. Tłumaczenie</strong> | <strong>3. ✍️ Korekta człowieka</strong> (zawsze ma najwyższy priorytet!) | <strong>4. 🎓 Nauczyciel AI / Gemma</strong>.</p>
+          <p>Przyciski: <code>🔍 Wykryj</code>, <code>➕ Dodaj</code>, <code>💾 Zapisz</code>, <code>📂 Wczytaj</code> (.txt/.json), <code>🔧 HTML</code> (zastosuj poprawki w gotowych paczkach HTML), <code>📝 .txt</code> (widok tekstowy).</p>
+        </div>
+        <div class="mini-card">
+          <h4>📜 Reguły (<code>rules.txt</code>) i 🎓 Prompt Nauczyciela</h4>
+          <p>Możesz tworzyć profile reguł (np. beletrystyka, technika, medycyna) i edytować prompt roli #4. Zapis działa w trybie <strong>🔥 Hot-Reload</strong> — zmiany wchodzą od kolejnej paczki nawet w trakcie pauzy!</p>
+        </div>
+      </div>
+      <ul>
+        <li><strong>Opcje nad tabelą:</strong> <em>Używaj glosariusza</em>, <em>Auto co 25 str.</em>, <span class="ui-pill">🛡️ Strażnik (Gemma)</span> oraz <span class="ui-pill">✨ Dynamiczny AI</span> (automatyczne dopisywanie nowych terminów przez korektę).</li>
+        <li><strong>🗄️ Wersje (SQLite):</strong> każda paczka zapisuje skrót (hash) użytego glosariusza i reguł. Jednym kliknięciem sprawdzisz nieaktualne paczki po zmianie terminologii i zresetujesz je do ponownej korekty.</li>
+        <li><strong>Niezawodność zapisu (v2.1.1):</strong> odczyt, zmiana i zapis słownika działają w jednej blokadzie wątkowej i międzyprocesowej (<code>.lock</code>) — poprawki w GUI i dopisywanie przez AI nie nadpisują się nawzajem, a uszkodzony plik przed nadpisaniem dostaje kopię <code>.uszkodzony_&lt;data&gt;</code>.</li>
+      </ul>
+    </section>
+
+    <!-- 6. NAPISY NA ILUSTRACJACH -->
+    <section class="doc-section" id="ilustracje">
+      <h2>6. Tłumaczenie napisów na ilustracjach (RapidOCR / AIOCR)</h2>
+      <p>Program potrafi automatycznie odczytać, przetłumaczyć (z użyciem glosariusza książki) i estetycznie podmienić tekst bezpośrednio na schematach, wykresach i diagramach — usuwając wyłącznie piksele liter i chroniąc linie odnośników oraz osie.</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Tryb</th><th>Jak czyta napisy</th><th>Koszt tokenów</th><th>Kiedy wybrać</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="ui-pill">🔤 RapidOCR</span></td>
+              <td>Lokalny silnik OCR (na Twoim komputerze). Rozpoznaje spacje z pikseli, pogrubienie, wyśrodkowanie oraz <strong>napisy pionowe</strong> (tytuły osi wykresów).</td>
+              <td><strong>0 tokenów</strong> za odczyt (model AI tylko tłumaczy listę etykiet).</td>
+              <td>Podręczniki, schematy, wykresy z wyraźnym drukiem. Wymaga opcjonalnego pakietu RapidOCR (<code>Install.bat /optional</code> lub pole w instalatorze).</td>
+            </tr>
+            <tr>
+              <td><span class="ui-pill">🤖 AIOCR</span></td>
+              <td>Zewnętrzny moduł <strong>AIOCR (API v1)</strong> wykrywany automatycznie obok folderu PRO (lub przez <code>AQUARIUS_AIOCR_DIR</code>) z bezpiecznym fallbackiem do wbudowanego modelu Vision.</td>
+              <td>Zużywa zapytania modelu Vision (lokalnego lub w chmurze).</td>
+              <td>Trudniejsze ilustracje, nietypowe fonty lub gdy masz zainstalowany dedykowany moduł AIOCR.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout tip">
+        <strong class="c-title">🛡️ Zasada „wszystko albo nic” i pełne bezpieczeństwo oryginałów</strong>
+        Ilustracja zostaje podmieniona <strong>wyłącznie wtedy</strong>, gdy każda etykieta przejdzie weryfikację ponownym odczytem i nie pozostanie nieprzetłumaczona (poza wzorami, krótkimi słowami do 4 liter i nazwami własnymi). W przeciwnym razie cały rysunek zostaje w oryginale — koniec z rysunkami pół po polsku, pół po angielsku! Oryginały są zawsze chronione w <code>_orig_img\</code>, a awaria AIOCR (np. wyłączone LM Studio) nie przerywa eksportu PDF/EPUB. Wyniki obejrzysz w Backup Analyzerze przyciskiem <span class="ui-pill">🖼️ Ilustracje</span>.
+      </div>
+    </section>
+
+    <!-- 7. NAPRAWA BEZ AI I KOREKTA AI -->
+    <section class="doc-section" id="korekta-przebudowa">
+      <h2>7. Naprawa bez AI, podmiana okładki i Korekta AI</h2>
+      <p>Zakładka <span class="ui-pill">🎓 Korekta</span> zawiera dwa osobne narzędzia (w prawym rogu ma też przycisk pomocniczy <span class="ui-pill">🧭 Scenariusz?</span>):</p>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>🔧 Tryb A: Naprawa bez AI (<code>--rebuild</code> · 0 tokenów)</h4>
+          <p>W ok. 1 minutę składa książkę od nowa z gotowych paczek HTML w <code>backup\</code>, bez tłumaczenia. Zapisuje <strong>nową wersję</strong> (<code>RE_</code>, <code>RE1_</code>, <code>RE2_…</code>), nie ruszając oryginału.</p>
+          <ul>
+            <li>5 filtrów bez AI: <code>🧹 Usuń duble</code>, <code>📑 Napraw TOC</code>, <code>✨ Czyść $...$</code>, <code>🖼️ Czyść grafiki</code>, <code>✂️ Paginy i stary TOC</code>.</li>
+            <li>Opcje z AI: <code>🧠 Tłumacz TOC</code> (tłumaczy tylko tytuły rozdziałów w ~3 s) oraz <code>🔁 Przetłumacz i napraw paczki</code>.</li>
+            <li>Dodatkowo: <span class="ui-pill">🔤 Styl tekstu</span> (typografia), ręczny wybór folderu <code>📂 Folder</code> i kolejka wielu książek.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>🎓 Tryb B: Korekta AI (<code>CO_</code>)</h4>
+          <p>Nauczyciel AI (#4) redaguje styl, fleksję i spójność terminologiczną już przetłumaczonego pliku PDF/EPUB bez ponownego tłumaczenia od zera.</p>
+          <ul>
+            <li>Własny przełącznik trybu (Lokalny / Hybryda / Chmura) z możliwością importu silników z głównej zakładki (<code>📥</code>) i szybkiego dodawania kart (<code>➕</code>, <code>🏠</code>).</li>
+            <li>Zabezpieczenie przed urywaniem końca akapitów i dzielenie wyłącznie na granicach zdań.</li>
+            <li>Wersja v2.1.1 naprawiła błąd zakleszczenia blokady (<code>_COOLDOWN_LOCK</code>), dzięki czemu korekta nie zawiesza się przy przełączaniu silników.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong class="c-title">⚡ Natychmiastowa podmiana okładki (2 sekundy, 0 AI)</strong>
+        W lewej kolumnie wybierz własną grafikę okładki (<code>PNG / JPG / WEBP</code>) przyciskiem <code>📂</code>, a następnie kliknij złotą ikonę <span class="ui-pill gold">⚡</span> — program podmieni stronę 1 w gotowym PDF (i pasującym EPUB) w 2 sekundy, dopasowując ją na pełny format A4.
+      </div>
+    </section>
+
+    <!-- 8. BACKUP ANALYZER -->
+    <section class="doc-section" id="analizator">
+      <h2>8. Backup Analyzer i Kopia w chmurze</h2>
+      <p><strong>Backup Analyzer</strong> (<code>Aquarius Codex Pro - Backup Analyzer.exe</code>) to osobna aplikacja diagnostyczna działająca bez zużywania tokenów AI.</p>
+
+      <h3>Zakres skanowania i ocena 0–100</h3>
+      <ul>
+        <li><strong>Tryby wyboru:</strong> <span class="ui-pill">📁 Cały katalog backup/</span> · <span class="ui-pill">📖 Jedna wybrana książka</span> · <span class="ui-pill">☑️ Wybrane książki</span> (z sortowaniem po nazwie, dacie utworzenia i modyfikacji).</li>
+        <li><strong>Skala ocen:</strong> <code>95–100 = A+</code> · <code>88–94 = A</code> · <code>75–87 = B</code>. Cel to <strong>96+</strong>; poniżej 88 warto zresetować i przetłumaczyć ponownie wskazane paczki.</li>
+        <li><strong>Oznaczenia błędów:</strong> <code>❌ Krytyczne</code> (ucięty tekst, wyciek obcego języka, brak rozdziału — do naprawy), <code>⚠️ Ostrzeżenia</code> (drobne duble, urwane zdanie, dialog jako lista), <code>ℹ️ Informacje</code> (problem naprawiony już przy składaniu — bez kary).</li>
+      </ul>
+
+      <h3>4 zakładki wyników i akcje na książce</h3>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>📊 Tabela paczek &amp; 📘 Plik końcowy</h4>
+          <p>Kliknięcie dowolnego wiersza paczki otwiera dokładne cytaty wykrytych usterek. Zakładka <strong>Plik końcowy</strong> audytuje gotowy PDF i HTML: okładkę, puste strony PDF, zakładki, podpisy oddalone od ilustracji, duplikaty grafik (<code>dHash</code>) oraz glosariusz.</p>
+        </div>
+        <div class="mini-card">
+          <h4>🖼️ Raport ilustracji &amp; ⚖️ Porównaj A vs B</h4>
+          <p>Przycisk <span class="ui-pill">🖼️ Ilustracje</span> tworzy samodzielny raport HTML w <code>&lt;książka&gt;\_ACX_analizy\</code> (miniatury przed/po, lista etykiet i powód oryginału). Zakładka <strong>Porównaj A vs B</strong> zestawia obok siebie dwie wersje tej samej książki (np. dwa modele AI).</p>
+        </div>
+      </div>
+
+      <h3>Reset paczek, lokalne kopie i ☁️ Kopia w chmurze</h3>
+      <ul>
+        <li><strong>Przyciski resetu:</strong> <span class="ui-pill">🔧 RESETUJ USZKODZONE</span> (<code>--reset-bad</code>), <span class="ui-pill">✂️ RESETUJ URWANE</span> (<code>--reset-truncated</code>), <span class="ui-pill">🔧✂️ USZKODZONE + URWANE</span> oraz reset z wiersza poleceń (<code>--reset-chunks 197,389</code>). Przed zmianą zawsze tworzona jest kopia <code>progress.json.bak</code>.</li>
+        <li><strong>📑 Kopia lokalna:</strong> jednym kliknięciem tworzy migawkę <code>… — kopia 1</code> obok oryginału — zawsze warto zrobić ją przed resetem.</li>
+        <li><strong>☁️ Kopia w chmurze:</strong> synchronizuje folder <code>backup\</code> (i raporty) z dyskiem w chmurze (np. Google Drive, OneDrive) w trybach <code>⬆️ Wyślij</code>, <code>⬇️ Pobierz</code> lub <code>🔄 W obie strony</code>. Pracuje na całych książkach, niczego nie usuwa, a przy konflikcie zachowuje lokalną wersję jako <code>… — kopia N</code>.</li>
+      </ul>
+    </section>
+
+    <!-- 9. FOLDERY I PREFIKSY -->
+    <section class="doc-section" id="foldery-prefiksy">
+      <h2>9. Struktura folderów, prefiksy plików i bezpieczeństwo</h2>
+
+      <div class="grid-2">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Folder</th><th>Przeznaczenie</th></tr></thead>
+            <tbody>
+              <tr><td><code>pdf_out\</code></td><td>Aktualna praca (<code>progress.json</code>, paczki) oraz gotowe HTML / PDF / EPUB.</td></tr>
+              <tr><td><code>backup\</code></td><td>Archiwum ukończonych książek (paczki, <code>_orig_img\</code>, glosariusz, plan, HTML).</td></tr>
+              <tr><td><code>logs\</code></td><td>Logi każdego uruchomienia (automatyczna retencja, domyślnie 7 dni, min. 5 ostatnich).</td></tr>
+              <tr><td><code>Raports\</code></td><td>Zapisane raporty z Backup Analyzera i porównań A vs B.</td></tr>
+              <tr><td><code>glossary\</code></td><td>Reguły (<code>rules.txt</code>), szablony promptów Nauczyciela i profile.</td></tr>
+              <tr><td><code>_cache\</code></td><td>Globalny cache SHA-256 stron Doclinga — przyspiesza wznowienia i testy A/B.</td></tr>
+              <tr><td><code>samples\</code></td><td>Wbudowana 3-stronicowa próbka PDF dla przycisku „🚀 Szybki start”.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Prefiks</th><th>Znaczenie</th></tr></thead>
+            <tbody>
+              <tr><td><code>LO_</code></td><td>Tłumaczenie w trybie <strong>Tylko Lokalny</strong>.</td></tr>
+              <tr><td><code>HY_</code></td><td>Tłumaczenie w trybie <strong>Hybrydowym</strong>.</td></tr>
+              <tr><td><code>CL_</code></td><td>Tłumaczenie w trybie <strong>Tylko Chmura</strong>.</td></tr>
+              <tr><td><code>CO_</code></td><td>Samodzielna <strong>Korekta AI</strong> (dawniej <code>PR_</code> — nadal rozpoznawany).</td></tr>
+              <tr><td><code>RE_</code>, <code>RE1_</code>, <code>RE2_…</code></td><td>Kolejne wersje po <strong>Szybkiej przebudowie bez AI</strong> (pierwsza wersja pozostaje nienaruszona).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="callout tip">
+        <strong class="c-title">🔐 Bezpieczeństwo kluczy API i hasła e-mail</strong>
+        <ul>
+          <li><strong>Szyfrowanie DPAPI:</strong> wszystkie klucze API w <code>gui_config.json</code> są szyfrowane za pomocą Windows DPAPI (zakres bieżącego konta Windows, format <code>dpapi:...</code>). Klucze nigdy nie trafiają do logów ani wyjątków.</li>
+          <li><strong>Hasło e-mail tylko w RAM:</strong> hasło aplikacji Gmail/SMTP nie jest zapisywane na dysku — po zamknięciu programu znika z pamięci.</li>
+          <li><strong>Blokada złego pliku:</strong> program zatrzymuje pracę zanim wyśle cokolwiek do AI, jeśli omyłkowo wrzucisz gotowe tłumaczenie z <code>pdf_out\</code> albo plik niezgodny z zapisanymi paczkami.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 10. LICENCJA I ZGŁOSZENIA -->
+    <section class="doc-section" id="licencja">
+      <h2>10. Licencja, aktywacja i zgłaszanie błędów</h2>
+      <ul>
+        <li><strong>Poziomy licencji:</strong>
+          <ul>
+            <li><strong>Free / okres próbny (14 dni):</strong> pełne działanie od razu po instalacji z przypomnieniem o darmowej aktywacji.</li>
+            <li><strong>Non-Commercial (darmowy klucz):</strong> bezpłatny klucz z <code>aquariuscodex.com</code> — jednorazowa aktywacja online (<em>Informacje → 🔑 Aktywacja licencji</em>), potem program działa w <strong>100% offline</strong>.</li>
+            <li><strong>PRO (komercyjna):</strong> odblokowuje użytek komercyjny i usuwanie znaku wodnego; od v2.1.1 poziom PRO jest włączany wyłącznie na podstawie klucza potwierdzonego przez serwer aktywacji.</li>
+          </ul>
+        </li>
+        <li><strong>🐞 Zgłoś błąd:</strong> przycisk w menu <em>Wsparcie</em>, nad logami Tłumacza oraz w oknie Analizatora. Dołącza opis i końcówkę wybranego logu, <strong>automatycznie maskując klucze API, adresy e-mail i nazwę użytkownika Windows</strong> (bez internetu zapisuje paczkę w <code>bug_reports\</code>).</li>
+        <li><strong>🔄 Sprawdź aktualizacje:</strong> ciche sprawdzanie raz na dobę (znaczek <code>🆕</code> przy numerze wersji, gdy dostępna jest nowsza).</li>
+      </ul>
+    </section>
+
+    <!-- 11. ROZWIĄZYWANIE PROBLEMÓW -->
+    <section class="doc-section" id="problemy">
+      <h2>11. Rozwiązywanie problemów</h2>
+
+      <details open>
+        <summary>Kody błędów API (401, 402, 403, 404, 429, 503)</summary>
+        <ul>
+          <li><code>401 / 403</code> — błędny klucz API lub brak uprawnień do modelu (silnik zostaje trwale wyłączony w tej sesji — popraw klucz w <code>⚙</code>).</li>
+          <li><code>402</code> — brak środków lub nieaktywny darmowy plan (np. w Mistral AI włącz plan <em>Experiment</em>; w Google AI Studio <strong>nie</strong> podpinaj pustego Billingu).</li>
+          <li><code>404</code> — nieaktualna lub błędna nazwa modelu — kliknij <code>🔄</code> na karcie silnika i wybierz aktualny model z listy.</li>
+          <li><code>429 / 503</code> — limit minutowy (np. Gemini <code>PerMinute</code>) powoduje krótkie odczekanie i ponowienie na tym samym silniku; limit dzienny lub 3 kolejne timeouty wstrzymują silnik czasowo, po czym w v2.1.1 <strong>wraca on automatycznie po upływie terminu bez restartu programu</strong>. Pomaga zmniejszenie paczki do 2–3 stron lub dodanie 2. silnika w chmurze.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Program przerwał pracę albo uszkodził się progress.json / glosariusz</summary>
+        <p>Uruchom ponownie ten sam oryginalny plik — program wznowi od ostatniej ukończonej paczki. Od wersji 2.1.1 uszkodzony <code>progress.json</code> lub plik glosariusza jest najpierw kopiowany obok jako <code>.uszkodzony_&lt;data&gt;</code>, a jeśli obok istnieje poprawny plik <code>.tmp</code>, postęp odzyskuje się automatycznie z komunikatem w oknie.</p>
+      </details>
+
+      <details>
+        <summary>„❌ ZATRZYMANO: plik wejściowy to GOTOWE TŁUMACZENIE…”</summary>
+        <p>Do okna wrzucono gotowy plik wynikowy (np. <code>HY_Tytuł_PL.pdf</code>) lub inny plik PDF niż ten, z którego powstały zapisane paczki. Zawsze wczytuj <strong>ORYGINAŁ</strong> książki (dotyczy to również Szybkiej przebudowy bez AI).</p>
+      </details>
+
+      <details>
+        <summary>Brak zakładek w PDF, zła numeracja rozdziałów lub błąd zapisu PDF/EPUB</summary>
+        <ul>
+          <li><strong>Zakładki:</strong> nowe PDF-y otwierają się z panelem zakładek po lewej; w niektórych czytnikach kliknij ikonę wstążki na pasku bocznym.</li>
+          <li><strong>Numeracja:</strong> włącz <span class="ui-pill">🔢 Nr TOC</span> i uruchom <strong>Szybką przebudowę bez AI</strong> (0 tokenów).</li>
+          <li><strong>Błąd zapisu:</strong> zamknij otwarty plik PDF/EPUB w przeglądarce lub czytniku i ponów. Eksport EPUB zapisuje się atomowo przez <code>.tmp</code>, więc przerwanie nigdy nie zniszczy poprzedniego pliku.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Powiadomienia e-mail nie dochodzą lub odrzucają hasło</summary>
+        <p>Dla Gmaila wymagane jest 16-znakowe <strong>Hasło aplikacji</strong> (nie główne hasło konta Google). W v2.1.1 błędne hasło lub odrzucony adres zatrzymują wysyłkę już po pierwszej próbie (chroniąc konto przed blokadą), a rozłączenie serwera po wysłaniu wiadomości (błąd <code>QUIT</code>) nie powoduje już wysyłania kopii tego samego e-maila.</p>
+      </details>
+
+      <details>
+        <summary>RapidOCR nie działa lub wyświetla komunikat o braku pakietu</summary>
+        <p>RapidOCR jest modułem opcjonalnym. Uruchom <code>Install.bat /optional</code> w folderze programu (albo zaznacz opcję RapidOCR podczas instalacji z <code>Setup.exe</code>) — paczka <code>rapidocr_onnxruntime</code> zawiera modele lokalne i nie pobiera nic przy starcie.</p>
+      </details>
+    </section>
+
+    <div class="footer">
+      Aquarius Codex Pro v2.1.1 · Dokumentacja offline · Copyright © 2026 Michał Chałupczak (@jogin87) ·
+      <a href="scenariusze_uzytkowania.html">Przejdź do: Scenariusze użytkowania →</a>
+    </div>
+  </main>
+</div>
+
+<script>
+(function () {
+  const saved = localStorage.getItem('acx_docs_theme');
+  if (saved === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  updateThemeBtn();
+})();
+
+function updateThemeBtn() {
+  const btn = document.getElementById('btn-theme');
+  if (!btn) return;
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  btn.textContent = isLight ? '🌙 Ciemny motyw' : '☀️ Jasny motyw';
+}
+
+function toggleTheme() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  if (isLight) {
+    document.documentElement.removeAttribute('data-theme');
+    localStorage.setItem('acx_docs_theme', 'dark');
+  } else {
+    document.documentElement.setAttribute('data-theme', 'light');
+    localStorage.setItem('acx_docs_theme', 'light');
+  }
+  updateThemeBtn();
+}
+
+function filterSections(q) {
+  const query = (q || '').trim().toLowerCase();
+  const sections = document.querySelectorAll('section.doc-section');
+  sections.forEach(sec => {
+    const match = !query || sec.textContent.toLowerCase().includes(query);
+    sec.classList.toggle('hidden-by-search', !match);
+  });
+}
+
+// Highlight active TOC item on scroll
+const tocLinks = Array.from(document.querySelectorAll('#toc-list a'));
+const targets = tocLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+window.addEventListener('scroll', () => {
+  let current = targets[0];
+  for (const el of targets) {
+    if (el.getBoundingClientRect().top <= 120) current = el;
+  }
+  tocLinks.forEach(a => a.classList.toggle('active', current && a.getAttribute('href') === '#' + current.id));
+}, { passive: true });
+</script>
+</body>
+</html>

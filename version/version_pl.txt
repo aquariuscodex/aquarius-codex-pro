@@ -1,5 +1,11 @@
-Aquarius Codex Pro v2.1.0
+Aquarius Codex Pro v2.1.1
 ════════════════════════════════════════════════════════════
+
+v2.1.1
++ 📧 Powiadomienia e-mail: brak duplikatów po zerwaniu rozłączania (QUIT), natychmiastowe zatrzymanie przy błędnym haśle lub odrzuconym adresie (bez ryzyka blokady konta Google).
++ 📖 Glosariusz i postęp (`progress.json`): wspólna blokada wątkowa i międzyprocesowa (`.lock`) bez gubienia poprawek, kopia uszkodzonych plików (`.uszkodzony_<data>`) i automatyczny odzysk postępu z `.tmp`.
++ ⚡ Limity i powrót silników AI: limity minutowe czekają zamiast wyłączać silnik, limity dzienne i serie timeoutów wracają automatycznie po czasie; naprawiono zawieszanie się korekty tekstu na blokadzie kolejności silników.
++ 📚 Odporniejszy eksport EPUB (czyszczenie znaków sterujących OCR, walidacja XML, atomowy zapis przez `.tmp`) oraz weryfikacja klucza PRO wyłącznie na podstawie potwierdzenia serwera.
 
 v2.1.0
 + 🎬 Reżyser i pełny audyt książki: skan układu wszystkich stron bez AI + arkusze-mozaiki Vision ze wznawianiem, kontrolą sprzeczności, zakresami jednorodnymi oraz planem `plan_ksiazki_etapy.md` i notatkami dla tłumacza.
