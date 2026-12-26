@@ -23,6 +23,10 @@ SUMMARY OF COMPONENTS
 11. DocuTranslate    — Mozilla Public License 2.0 (MPL-2.0)
 12. watchdog         — Apache License 2.0
 13. RapidOCR         — Apache License 2.0 (optional; with ONNX Runtime — MIT, OpenCV — Apache-2.0)
+14. NumPy            — BSD 3-Clause License
+15. spylls           — Mozilla Public License 2.0 (MPL-2.0, optional)
+16. Polish Dictionary (sjp.pl pl_PL.aff / pl_PL.dic) — Apache License 2.0 (chosen from multi-license)
+17. OpenStax Chemistry 2e test illustrations — CC BY 4.0 (tests/fixtures/image_labels/ only)
 
 
 ----------------------------------------------------------------------------
@@ -229,8 +233,59 @@ runtime dependencies, each governed by its own license:
   - ONNX Runtime (onnxruntime) — MIT License
     Repository: https://github.com/microsoft/onnxruntime
     Copyright (c) Microsoft Corporation (same terms as Section 1 above).
-  - OpenCV (opencv-python) — Apache License 2.0
+  - OpenCV (opencv-python) — Apache License 2.0 (packaging: MIT; pre-built PyPI
+    wheels also bundle third-party binaries such as FFmpeg under LGPL-2.1, see
+    cv2/LICENSE-3RD-PARTY.txt). Installed by the user via pip, not bundled in
+    the Aquarius Codex Pro repository or Setup.exe.
     Repository: https://github.com/opencv/opencv-python
     Copyright (c) OpenCV team and contributors.
   - Shapely & NumPy — BSD 3-Clause License (same terms as Section 3 above).
   - pyclipper, PyYAML & six — MIT License (same terms as Section 1 above).
+
+
+----------------------------------------------------------------------------
+14. NumPy — BSD 3-Clause License
+    Website:    https://numpy.org
+    Repository: https://github.com/numpy/numpy
+    Copyright (c) NumPy Developers
+----------------------------------------------------------------------------
+Licensed under the BSD 3-Clause License (same terms as Section 3 above).
+Installed via pip (requirements.txt), not bundled in the repository or Setup.exe.
+
+
+----------------------------------------------------------------------------
+15. spylls (optional Hunspell spellchecker in pure Python) — MPL-2.0
+    PyPI:       https://pypi.org/project/spylls/
+    Repository: https://github.com/zverok/spylls
+    Copyright (c) Victor Shepelev (zverok) and contributors
+----------------------------------------------------------------------------
+Installed optionally via pip (requirements-optional.txt), not bundled in the
+repository or Setup.exe. Licensed under Mozilla Public License Version 2.0:
+    https://www.mozilla.org/en-US/MPL/2.0/
+
+
+----------------------------------------------------------------------------
+16. Polish Spellchecking Dictionary (sjp.pl: pl_PL.aff, pl_PL.dic)
+    Source:     https://sjp.pl/slownik/ort/
+    Maintainer: Marek Futrega and sjp.pl contributors
+    Location:   AIOCR Translator/slownik_pl/ (with original LICENCJA_SLOWNIKA_PL.txt)
+----------------------------------------------------------------------------
+Distributed under a multi-license choice (GPL, LGPL, MPL, Apache 2.0, CC-SA).
+Aquarius Codex Pro redistributes pl_PL.aff and pl_PL.dic under the Apache
+License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Note: Sections of LICENCJA_SLOWNIKA_PL.txt mentioning the Polish thesaurus
+(Dobry słownik) and hyphenation patterns (plhyph.tex) under LGPL-2.1 apply
+only to files that are NOT included in this project.
+
+
+----------------------------------------------------------------------------
+17. OpenStax "Chemistry 2e" — CC BY 4.0 (test fixture illustrations only)
+    Authors:    Paul Flowers, Klaus Theopold, Richard Langley, William R. Robinson
+    Source:     https://openstax.org/details/books/chemistry-2e
+    License:    Creative Commons Attribution 4.0 International (CC BY 4.0)
+                https://creativecommons.org/licenses/by/4.0/
+    Location:   tests/fixtures/image_labels/ (with ATTRIBUTION.txt)
+----------------------------------------------------------------------------
+Unmodified illustrations included solely in the automated test suite (not
+bundled in the Windows Setup.exe installer). Full attribution is preserved
+in tests/fixtures/image_labels/ATTRIBUTION.txt.

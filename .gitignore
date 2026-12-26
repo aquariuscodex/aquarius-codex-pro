@@ -62,3 +62,20 @@ _stare/
 zadania/
 analyzer_preview.png
 installer/proba_instalacji.wsb
+
+# AIOCR Translator — zasada „ignoruj wszystko, dopuść wymienione”
+/AIOCR Translator/*
+!/AIOCR Translator/aiocr_*.py
+!/AIOCR Translator/aiocr_silniki.json
+!/AIOCR Translator/aiocr_glosariusz.txt
+!/AIOCR Translator/image_text_GUI.py
+!/AIOCR Translator/AC AIOCR.vbs
+!/AIOCR Translator/README.md
+!/AIOCR Translator/LICENSE
+!/AIOCR Translator/requirements.txt
+!/AIOCR Translator/example_aiocr_demo.png
+!/AIOCR Translator/slownik_pl/
+!/AIOCR Translator/tests/
+/AIOCR Translator/tests/*
+!/AIOCR Translator/tests/test_pure.py
+!/AIOCR Translator/tests/test_vram.py

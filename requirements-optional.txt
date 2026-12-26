@@ -1,9 +1,16 @@
 # ============================================================================
-# Aquarius Codex Pro v2.0.0 | OPTIONAL packages - the program works without them
+# Aquarius Codex Pro v2.2.0 | OPTIONAL packages - the program works without them
 # Install.bat asks for them (Install.bat /optional = without asking),
 # or manually:  venv\Scripts\python.exe -m pip install -r requirements-optional.txt
 # ============================================================================
 
-# --- Text on illustrations: "RapidOCR" button - local OCR, exact line boxes, 0 tokens (Apache-2.0) ---
-# Pulls onnxruntime + opencv (about 50 MB). The 1.x package ships its models (no download at first start).
+# --- Text on illustrations: "RapidOCR" & AIOCR hybrid DBNet detector (Apache-2.0) ---
+# Pulls onnxruntime (MIT) + opencv-python (Apache-2.0) (~50 MB). Ships 1.x models locally.
+# Python support: 3.10-3.12 (for Python 3.13+, AIOCR falls back cleanly to its pixel detector).
 rapidocr_onnxruntime>=1.3.0,<2
+
+# --- Optional OpenCV acceleration for AIOCR morphology (Apache-2.0; also pulled by rapidocr_onnxruntime) ---
+# opencv-python>=4.8.0
+
+# --- Optional offline Polish spellcheck for AIOCR Translator slownik_pl (MPL-2.0) ---
+spylls>=0.1.7

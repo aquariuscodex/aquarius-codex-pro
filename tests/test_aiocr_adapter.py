@@ -47,6 +47,22 @@ class TestAiocrAdapter1A:
         monkeypatch.setenv("AQUARIUS_AIOCR_DIR", str(override_dir))
         assert os.path.abspath(discover_aiocr_dir(app_dir=str(pro_dir))) == os.path.abspath(str(override_dir))
 
+    def test_discover_aiocr_dir_does_not_scan_arbitrary_neighbor_folders(self, tmp_path, monkeypatch):
+        from acx_core import runtime
+
+        fake_root = tmp_path / "isolated_drive"
+        pro_dir = fake_root / "Aquarius Codex PRO"
+        random_neighbor = fake_root / "przypadkowy_folder_z_dysku"
+        pro_dir.mkdir(parents=True)
+        random_neighbor.mkdir(parents=True)
+        (random_neighbor / "aiocr_api.py").write_text("AIOCR_API_VERSION = '1'\n", encoding="utf-8")
+
+        monkeypatch.delenv("AQUARIUS_AIOCR_DIR", raising=False)
+        monkeypatch.delenv("AIOCR_DIR", raising=False)
+        monkeypatch.setattr(runtime, "AIOCR_DIR", "")
+
+        assert discover_aiocr_dir(app_dir=str(pro_dir)) == ""
+
     def test_build_aiocr_cfg_maps_chains_glossary_and_book_kind(self, tmp_path):
         gloss_file = tmp_path / "book_PL_glossary.txt"
         gloss_file.write_text("Water = Woda\nAcid = Kwas\n", encoding="utf-8")

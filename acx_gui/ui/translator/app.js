@@ -678,7 +678,7 @@
       img_cap: [t.tip_img_cap_title || '🖼️ AI Image Captioning (Vision)', t.tip_img_cap_body || 'Generates short captions ONLY for images that have no original author caption and no embedded text. Existing captions stay 1:1 untouched.'],
       vision_audit: [t.tip_vision_audit_title || '👁️ Vision Audit of the book', t.tip_vision_audit_body || 'Before translating, a vision model looks at ~20 pages and recommends settings for this book type. You confirm them in a window before the start.'],
       img_ocr_rapid: [t.tip_rapidocr_title || '🔤 RapidOCR — text on illustrations', t.tip_rapidocr_body || 'Local OCR finds the exact position of every label (0 tokens); the AI model only translates the list of labels. Only letter pixels are replaced; an illustration is translated only as a whole. Requires: pip install rapidocr_onnxruntime. Turning it on turns AIOCR off.'],
-      img_ocr_ai: [t.tip_aiocr_title || '🤖 AIOCR — text on illustrations (experimental)', t.tip_aiocr_body || 'A vision model (e.g. Gemma) reads and locates the labels. Slower and less precise than RapidOCR. Turning it on turns RapidOCR off.'],
+      img_ocr_ai: [t.tip_aiocr_title || '🤖 AIOCR — text on illustrations (built-in)', t.tip_aiocr_body || 'Built-in AIOCR engine detects, translates (with the glossary), and replaces text on diagrams and charts. Requires a vision model (e.g. LM Studio); on error the original image is kept. Turning it on turns RapidOCR off.'],
       queue_manager: [_qL('tip_title'), _qL('tip_body')],
     };
     const item = map[key];
@@ -1717,6 +1717,7 @@
     setTxt('lbl-pill-audit', t.pill_vision_audit || 'Vision Audit');
     setTxt('lbl-pill-rapidocr', t.pill_rapidocr || 'RapidOCR');
     setTxt('lbl-pill-aiocr', t.pill_aiocr || 'AIOCR');
+    setTxt('btn-open-aiocr', t.btn_open_aiocr || '🖼️ Translate images (AIOCR)');
     setTxt('lbl-pr-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pr-pill-toc', t.pill_number_toc || 'TOC No.');
     setTxt('lbl-pr-pill-reas', t.pill_no_think || 'No Think');
@@ -2594,6 +2595,19 @@
         showToast('🚀 Quick Start (3p sample) ready — click START!', 'info');
       }
     } catch (e) {}
+  }
+  async function openAiocrWindow() {
+    try {
+      const res = await pywebview.api.open_aiocr_window();
+      if (!res) return;
+      if (res.ok) {
+        showToast('🖼️ AIOCR…', 'info');
+      } else if (res.error) {
+        showToast(res.error, 'err');
+      }
+    } catch (e) {
+      showToast('AIOCR error: ' + String(e || ''), 'err');
+    }
   }
   function updateCoverUI() {
     const box = document.getElementById('cover-picker-box');

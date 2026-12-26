@@ -38,19 +38,6 @@ BOOK_KIND_CONTEXT_MAP: dict[str, str] = {
     "unknown": "illustrated book",
 }
 
-_SKIP_SCAN_DIRS = {
-    "$recycle.bin",
-    "system volume information",
-    "windows",
-    "program files",
-    "program files (x86)",
-    "programdata",
-    "users",
-    "recovery",
-    "perflogs",
-}
-
-
 def _has_aiocr_api_file(folder: str) -> bool:
     if not folder:
         return False
@@ -61,8 +48,9 @@ def _has_aiocr_api_file(folder: str) -> bool:
 
 
 def discover_aiocr_dir(aiocr_dir: str = "", app_dir: str | None = None) -> str:
-    """Locate AIOCR directory via explicit arg, runtime/env setting, or neighbor folders around PRO."""
+    """Locate AIOCR directory: 1) explicit path, 2) built-in <PRO>/AIOCR Translator, 3) legacy named siblings."""
     candidates: list[str] = []
+    # 1) Explicitly provided folder (argument, runtime setting, environment variable)
     for raw in (
         aiocr_dir,
         getattr(runtime, "AIOCR_DIR", ""),
@@ -74,9 +62,12 @@ def discover_aiocr_dir(aiocr_dir: str = "", app_dir: str | None = None) -> str:
             candidates.append(cleaned)
 
     base_app = os.path.abspath(app_dir or APP_DIR)
+    # 2) Built-in folder inside PRO
+    candidates.append(os.path.join(base_app, "AIOCR Translator"))
+
+    # 3) Legacy known neighbor names (compatibility only — no directory scanning of the disk)
     parent = os.path.dirname(base_app)
     grandparent = os.path.dirname(parent) if parent and os.path.dirname(parent) != parent else ""
-
     for root in [r for r in (parent, grandparent) if r]:
         for rel in (
             "Aquarius Codex AIOCR",
@@ -94,36 +85,6 @@ def discover_aiocr_dir(aiocr_dir: str = "", app_dir: str | None = None) -> str:
             continue
         if _has_aiocr_api_file(abs_cand):
             return abs_cand
-
-    for root in [r for r in (parent, grandparent) if r]:
-        try:
-            entries = sorted(os.listdir(root))
-        except OSError:
-            continue
-        for entry in entries:
-            low = entry.lower()
-            if low.startswith((".", "$")) or low in _SKIP_SCAN_DIRS:
-                continue
-            full_entry = os.path.join(root, entry)
-            try:
-                if not os.path.isdir(full_entry) or os.path.abspath(full_entry) == base_app:
-                    continue
-            except OSError:
-                continue
-            if _has_aiocr_api_file(full_entry):
-                return os.path.abspath(full_entry)
-            if any(tok in low for tok in ("aiocr", "aquarius", "ideas")):
-                try:
-                    sub_entries = sorted(os.listdir(full_entry))
-                except OSError:
-                    continue
-                for sub in sub_entries:
-                    sub_low = sub.lower()
-                    if sub_low.startswith((".", "$")):
-                        continue
-                    full_sub = os.path.join(full_entry, sub)
-                    if _has_aiocr_api_file(full_sub):
-                        return os.path.abspath(full_sub)
 
     return ""
 
@@ -152,7 +113,11 @@ def load_aiocr_api(
 
     resolved_dir = discover_aiocr_dir(aiocr_dir=aiocr_dir, app_dir=app_dir)
     if not resolved_dir:
-        return None, "nie znaleziono katalogu AIOCR (ustaw AIOCR_DIR / AQUARIUS_AIOCR_DIR lub umieść AIOCR obok PRO)"
+        return (
+            None,
+            "nie znaleziono katalogu AIOCR (brak wbudowanego folderu 'AIOCR Translator' w katalogu programu "
+            "oraz brak prawidłowej ścieżki w AIOCR_DIR / AQUARIUS_AIOCR_DIR)",
+        )
 
     api_file = os.path.join(resolved_dir, "aiocr_api.py")
     if resolved_dir not in sys.path:

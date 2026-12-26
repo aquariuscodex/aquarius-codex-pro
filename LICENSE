@@ -44,10 +44,13 @@ commercial versions.
 This software is a general-purpose technical tool. You are solely responsible
 for ensuring that you hold the necessary legal rights or permissions to
 process, translate, or reproduce any documents loaded into the software.
-Third-party open-source libraries used by this software are governed by their
-respective licenses (see THIRD_PARTY_LICENSES.txt). Use of any external AI
-providers or translation APIs is subject to those providers' own terms of
-service and usage policies.
+Third-party components listed in THIRD_PARTY_LICENSES (including libraries
+installed via pip, bundled dictionaries such as sjp.pl pl_PL, and CC BY 4.0
+test fixtures) are governed solely by their own respective licenses; nothing
+in this Non-Commercial License restricts or limits any rights granted to you
+under those third-party licenses. Use of external AI models (such as Qwen-VL,
+Gemma) or external translation APIs is subject to those providers' own terms
+and licenses.
 
 6. Termination
 Any breach of the terms of this license automatically terminates your rights

@@ -702,6 +702,27 @@ class HermesAPI:
         os.makedirs(output_dir, exist_ok=True)
         self._open_folder_native(output_dir)
 
+    def open_aiocr_window(self):
+        """Launch standalone AIOCR GUI window from the built-in AIOCR Translator folder."""
+        from acx_core.builders.aiocr_adapter import discover_aiocr_dir
+
+        aiocr_dir = discover_aiocr_dir(app_dir=SCRIPT_DIR)
+        if not aiocr_dir:
+            return {"ok": False, "error": "Nie znaleziono wbudowanego folderu AIOCR Translator."}
+        gui_script = os.path.join(aiocr_dir, "image_text_GUI.py")
+        if not os.path.isfile(gui_script):
+            return {"ok": False, "error": f"Brak pliku {gui_script}."}
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            subprocess.Popen([sys.executable, gui_script], cwd=aiocr_dir, env=env, creationflags=flags)
+            return {"ok": True, "dir": aiocr_dir, "script": gui_script}
+        except Exception as err:
+            logger.warning("Nie udało się uruchomić okna AIOCR: %s", err)
+            return {"ok": False, "error": f"Nie udało się uruchomić AIOCR: {err}"}
+
     def new_translation(self, target_lang: str = "pl"):
         if self._process is not None:
             self._stopped_by_user = True

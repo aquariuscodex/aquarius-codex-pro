@@ -1,0 +1,35 @@
+{
+  "domyslny": "gemma12b",
+  "zestawy": {
+    "gemma12b": {
+      "nazwa": "Qwen-VL + Gemma 12B (jak dotąd)",
+      "oczy": "qwen/qwen3-vl-4b",
+      "oczy_serwer": "lmstudio",
+      "oczy_ctx": 8192,
+      "tlumacz": "google/gemma-4-12b-qat",
+      "tlumacz_serwer": "lmstudio",
+      "tlumacz_ctx": 16384,
+      "tlumacz_api_url": "",
+      "obrazek": true,
+      "tryb_modeli": "auto"
+    },
+    "gemma26b": {
+      "nazwa": "Qwen-VL + Gemma 26B (szybki, po kolei)",
+      "oczy": "qwen/qwen3-vl-4b",
+      "oczy_serwer": "lmstudio",
+      "oczy_ctx": 8192,
+      "tlumacz": "gemma4-26b",
+      "tlumacz_serwer": "litert",
+      "tlumacz_api_url": "http://127.0.0.1:9380/v1",
+      "port": 9380,
+      "backend": "npu",
+      "okno": 4096,
+      "speculative": "off",
+      "thinking": false,
+      "min_free_mib": 13500,
+      "first_timeout": 180,
+      "obrazek": false,
+      "tryb_modeli": "po-kolei"
+    }
+  }
+}

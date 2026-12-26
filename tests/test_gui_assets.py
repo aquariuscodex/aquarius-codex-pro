@@ -77,3 +77,33 @@ class TestLicensingAndGuiApis:
         assert "title: 'Cloud #2'" not in app_js
         assert "title: 'Cloud #3'" not in app_js
         assert "primaryRoles: (cPrOn && cPrSrc === 'cascade') ? [1, 2, 3, 4]" not in app_js
+
+    def test_translator_has_aiocr_window_button_and_updated_4lang_tooltips(self, monkeypatch):
+        import subprocess
+        from acx_gui.translator_api import HermesAPI
+        from acx_gui.translator_config import load_ui_strings
+        from acx_gui.ui_loader import load_ui_html
+
+        html = load_ui_html("translator", {"__LOGO_HTML__": "", "__APP_VERSION__": "2.2.0"})
+        assert "btn-open-aiocr" in html
+        assert "openAiocrWindow()" in html
+        assert "white-space:normal" in html
+
+        for lang in ("pl", "en", "ru", "zh"):
+            s = load_ui_strings(lang, force_reload=True)
+            assert s.get("btn_open_aiocr"), f"Missing btn_open_aiocr in {lang}"
+            body = s.get("tip_aiocr_body", "")
+            assert body and "LM Studio" in body, f"Updated AIOCR tooltip missing LM Studio in {lang}"
+            assert "niedokładne" not in body and "inaccurate" not in body and "неточны" not in body
+
+        launched = []
+
+        def _fake_popen(cmd, **kw):
+            launched.append((cmd, kw))
+            return object()
+
+        monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+        api = HermesAPI.__new__(HermesAPI)
+        res = api.open_aiocr_window()
+        assert res.get("ok") is True
+        assert launched and launched[0][0][1].endswith("image_text_GUI.py")
