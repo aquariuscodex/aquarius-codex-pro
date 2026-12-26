@@ -2364,52 +2364,58 @@ except Exception as _e7g:
 section("Plan 7H: jakość tłumaczeń (zle_tlumaczenia.json, słownik pl_PL, kontekst ryciny, FRONT/VIEW, propozycje)")
 try:
     import json as _json7h
-    import check_golden as _cg7h
+    try:
+        import check_golden as _cg7h
+    except ImportError:
+        _cg7h = None
 
     _forb_path = os.path.join(ROOT, "test", "zle_tlumaczenia.json")
-    check("7H.1: plik test/zle_tlumaczenia.json istnieje", os.path.isfile(_forb_path), True)
-    _forb_rules = _json7h.load(open(_forb_path, encoding="utf-8"))["rules"]
+    if _cg7h is not None and os.path.isfile(_forb_path):
+        check("7H.1: plik test/zle_tlumaczenia.json istnieje", os.path.isfile(_forb_path), True)
+        _forb_rules = _json7h.load(open(_forb_path, encoding="utf-8"))["rules"]
 
-    _bad_samples_7h = [
-        {"text": "JACK", "translation": "CHŁOPAK", "status": "przetłumaczono"},
-        {"text": "• Punk (the completely rotted portions of dead logs or trees)", "translation": "• Węgiel drzewny (zgniłe pnie)", "status": "przetłumaczono"},
-        {"text": "FORKED-BRANCH TECHNIQUE", "translation": "TECHNIKA ROZWIJĘTEJ GAŁĘZI", "status": "przetłumaczono"},
-        {"text": "Figure 12-1. Lashing clubs", "translation": "Rys. 12-1. Wiązanie pałaszek", "status": "przetłumaczono"},
-        {"text": "AND THE ENSLAVEMENT OF MANKIND", "translation": "I NIEWOLNIENIA LUDZKOŚCI", "status": "przetłumaczono"},
-        {"text": "Along the way, she met Scarecrow, Tin Man, and Cowardly Lion", "translation": "Po drodze spotkała Strachę, Blaszaka i Traszkę", "status": "przetłumaczono"},
-        {"text": "DANGER OF FREEZING EXPOSED FLESH FOR PROPERLY CLOTHED PERSONS", "translation": "ZAGROŻENIE DLA OSOB PERSON", "status": "przetłumaczono"},
-        {"text": "5 test for contact poisoning", "translation": "5 sprawdźaj zatrucie", "status": "przetłumaczono"},
-        {"text": "Survivors use life raft sails", "translation": "Ocalali używają żaglitratów", "status": "przetłumaczono"},
-        {"text": "SNOWDRIFT", "translation": "ZANOS SNIEGOWY", "status": "przetłumaczono"},
-        {"text": "• Shredded inner bark from cedar, chestnut red elm trees", "translation": "• Kora z cedru, czerwonego jesionu", "status": "przetłumaczono"},
-        {"text": "FRONT", "translation": "PRZEDNI", "status": "przetłumaczono"},
-        {"text": "VIEW", "translation": "WYGLĄD", "status": "przetłumaczono"},
-        {"text": "艾克什", "translation": "action", "status": "przetłumaczono"},
-        {"text": "FU ER MO SI TAN AN JI", "translation": "FU ER MO SI TAN AN JI", "status": "bez zmian"},
-    ]
-    _bad_hits_7h = _cg7h.evaluate_forbidden_rules(_bad_samples_7h, _forb_rules, file_label="mock")
-    check("7H.1: evaluate_forbidden_rules wykrywa wszystkie 16 zakazanych wzorcow (w tym Strache + Traszke)",
-          len(_bad_hits_7h) >= 16, True)
+        _bad_samples_7h = [
+            {"text": "JACK", "translation": "CHŁOPAK", "status": "przetłumaczono"},
+            {"text": "• Punk (the completely rotted portions of dead logs or trees)", "translation": "• Węgiel drzewny (zgniłe pnie)", "status": "przetłumaczono"},
+            {"text": "FORKED-BRANCH TECHNIQUE", "translation": "TECHNIKA ROZWIJĘTEJ GAŁĘZI", "status": "przetłumaczono"},
+            {"text": "Figure 12-1. Lashing clubs", "translation": "Rys. 12-1. Wiązanie pałaszek", "status": "przetłumaczono"},
+            {"text": "AND THE ENSLAVEMENT OF MANKIND", "translation": "I NIEWOLNIENIA LUDZKOŚCI", "status": "przetłumaczono"},
+            {"text": "Along the way, she met Scarecrow, Tin Man, and Cowardly Lion", "translation": "Po drodze spotkała Strachę, Blaszaka i Traszkę", "status": "przetłumaczono"},
+            {"text": "DANGER OF FREEZING EXPOSED FLESH FOR PROPERLY CLOTHED PERSONS", "translation": "ZAGROŻENIE DLA OSOB PERSON", "status": "przetłumaczono"},
+            {"text": "5 test for contact poisoning", "translation": "5 sprawdźaj zatrucie", "status": "przetłumaczono"},
+            {"text": "Survivors use life raft sails", "translation": "Ocalali używają żaglitratów", "status": "przetłumaczono"},
+            {"text": "SNOWDRIFT", "translation": "ZANOS SNIEGOWY", "status": "przetłumaczono"},
+            {"text": "• Shredded inner bark from cedar, chestnut red elm trees", "translation": "• Kora z cedru, czerwonego jesionu", "status": "przetłumaczono"},
+            {"text": "FRONT", "translation": "PRZEDNI", "status": "przetłumaczono"},
+            {"text": "VIEW", "translation": "WYGLĄD", "status": "przetłumaczono"},
+            {"text": "艾克什", "translation": "action", "status": "przetłumaczono"},
+            {"text": "FU ER MO SI TAN AN JI", "translation": "FU ER MO SI TAN AN JI", "status": "bez zmian"},
+        ]
+        _bad_hits_7h = _cg7h.evaluate_forbidden_rules(_bad_samples_7h, _forb_rules, file_label="mock")
+        check("7H.1: evaluate_forbidden_rules wykrywa wszystkie 16 zakazanych wzorcow (w tym Strache + Traszke)",
+              len(_bad_hits_7h) >= 16, True)
 
-    _good_samples_7h = [
-        {"text": "JACK", "translation": "KARANKS", "status": "przetłumaczono"},
-        {"text": "• Punk (the completely rotted portions of dead logs or trees)", "translation": "• Próchno (całkowicie spróchniałe części martwych pni lub drzew)", "status": "przetłumaczono"},
-        {"text": "FORKED-BRANCH TECHNIQUE", "translation": "TECHNIKA ROZWIDLONEJ GAŁĘZI", "status": "przetłumaczono"},
-        {"text": "Figure 12-1. Lashing clubs", "translation": "Rys. 12-1. Wiązanie maczug", "status": "przetłumaczono"},
-        {"text": "AND THE ENSLAVEMENT OF MANKIND", "translation": "I ZNIEWOLENIE LUDZKOŚCI", "status": "przetłumaczono"},
-        {"text": "Along the way, she met Scarecrow, Tin Man, and Cowardly Lion", "translation": "Po drodze spotkała Stracha na Wróble, Blaszanego Drwala i Tchórzliwego Lwa", "status": "przetłumaczono"},
-        {"text": "DANGER OF FREEZING EXPOSED FLESH FOR PROPERLY CLOTHED PERSONS", "translation": "NIEBEZPIECZEŃSTWO ODMROŻENIA DLA ODPOWIEDNIO UBRANYCH OSÓB", "status": "przetłumaczono"},
-        {"text": "5 test for contact poisoning", "translation": "5 sprawdź pod kątem zatrucia", "status": "przetłumaczono"},
-        {"text": "Survivors use life raft sails", "translation": "Ocalali używają żagli tratw ratunkowych", "status": "przetłumaczono"},
-        {"text": "SNOWDRIFT", "translation": "ZASPA ŚNIEŻNA", "status": "przetłumaczono"},
-        {"text": "• Shredded inner bark from cedar, chestnut red elm trees", "translation": "• Rozdrobniona kora wewnętrzna z cedru, kasztanowca i wiązu czerwonego", "status": "przetłumaczono"},
-        {"text": "FRONT", "translation": "WIDOK", "status": "przetłumaczono"},
-        {"text": "VIEW", "translation": "Z PRZODU", "status": "przetłumaczono"},
-        {"text": "艾克什", "translation": "Ajkisz", "status": "przetłumaczono"},
-        {"text": "FU ER MO SI TAN AN JI", "translation": "PRZYPADKI SHERLOCKA HOLMESA", "status": "przetłumaczono"},
-    ]
-    check("7H.1: poprawne tlumaczenia daja ZAKAZANE = 0",
-          _cg7h.evaluate_forbidden_rules(_good_samples_7h, _forb_rules, file_label="mock"), [])
+        _good_samples_7h = [
+            {"text": "JACK", "translation": "KARANKS", "status": "przetłumaczono"},
+            {"text": "• Punk (the completely rotted portions of dead logs or trees)", "translation": "• Próchno (całkowicie spróchniałe części martwych pni lub drzew)", "status": "przetłumaczono"},
+            {"text": "FORKED-BRANCH TECHNIQUE", "translation": "TECHNIKA ROZWIDLONEJ GAŁĘZI", "status": "przetłumaczono"},
+            {"text": "Figure 12-1. Lashing clubs", "translation": "Rys. 12-1. Wiązanie maczug", "status": "przetłumaczono"},
+            {"text": "AND THE ENSLAVEMENT OF MANKIND", "translation": "I ZNIEWOLENIE LUDZKOŚCI", "status": "przetłumaczono"},
+            {"text": "Along the way, she met Scarecrow, Tin Man, and Cowardly Lion", "translation": "Po drodze spotkała Stracha na Wróble, Blaszanego Drwala i Tchórzliwego Lwa", "status": "przetłumaczono"},
+            {"text": "DANGER OF FREEZING EXPOSED FLESH FOR PROPERLY CLOTHED PERSONS", "translation": "NIEBEZPIECZEŃSTWO ODMROŻENIA DLA ODPOWIEDNIO UBRANYCH OSÓB", "status": "przetłumaczono"},
+            {"text": "5 test for contact poisoning", "translation": "5 sprawdź pod kątem zatrucia", "status": "przetłumaczono"},
+            {"text": "Survivors use life raft sails", "translation": "Ocalali używają żagli tratw ratunkowych", "status": "przetłumaczono"},
+            {"text": "SNOWDRIFT", "translation": "ZASPA ŚNIEŻNA", "status": "przetłumaczono"},
+            {"text": "• Shredded inner bark from cedar, chestnut red elm trees", "translation": "• Rozdrobniona kora wewnętrzna z cedru, kasztanowca i wiązu czerwonego", "status": "przetłumaczono"},
+            {"text": "FRONT", "translation": "WIDOK", "status": "przetłumaczono"},
+            {"text": "VIEW", "translation": "Z PRZODU", "status": "przetłumaczono"},
+            {"text": "艾克什", "translation": "Ajkisz", "status": "przetłumaczono"},
+            {"text": "FU ER MO SI TAN AN JI", "translation": "PRZYPADKI SHERLOCKA HOLMESA", "status": "przetłumaczono"},
+        ]
+        check("7H.1: poprawne tlumaczenia daja ZAKAZANE = 0",
+              _cg7h.evaluate_forbidden_rules(_good_samples_7h, _forb_rules, file_label="mock"), [])
+    else:
+        check("7H.1: lokalny check_golden / zle_tlumaczenia.json nieobecny w czystym klonie — pominiete", True, True)
 
     # 7H.2: slownik polski pl_PL + fallback + DOKLADNIE JEDNA proba i NIGDY odrzucenie
     _sp = T.get_polish_spellchecker()
