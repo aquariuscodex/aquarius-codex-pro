@@ -150,6 +150,7 @@ Source: "acx_gui\*";                DestDir: "{app}\acx_gui";      Excludes: "__
 Source: "samples\quickstart_sample_3p.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
 Source: "AC PRO - Hybrid AI Book Translator.exe";   DestDir: "{app}"; Flags: ignoreversion
 Source: "AC PRO - Backup Analyzer.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "AC PRO - AIOCR Translator.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Install.bat";              DestDir: "{app}"; Flags: ignoreversion
 Source: "START.bat";                DestDir: "{app}"; Flags: ignoreversion
 Source: "Analiza.bat";              DestDir: "{app}"; Flags: ignoreversion
@@ -198,6 +199,7 @@ Name: "{app}\samples"
 [Icons]
 Name: "{group}\{#AppName}";            Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"
 Name: "{group}\{cm:Analyzer}";         Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"
+Name: "{group}\AC PRO - AIOCR Translator"; Filename: "{app}\AC PRO - AIOCR Translator.exe"; WorkingDir: "{app}"
 Name: "{group}\{cm:GuideUser}";        Filename: "{app}\docs\poradnik_uzytkownika.html"
 Name: "{group}\{cm:GuideScen}";        Filename: "{app}\docs\scenariusze_uzytkowania.html"
 Name: "{group}\{cm:RepairLibs}"; Filename: "{app}\Install.bat"; WorkingDir: "{app}"
@@ -205,6 +207,7 @@ Name: "{group}\aquariuscodex.com";     Filename: "{#AppURL}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\{#AppName}";      Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"; Tasks: desktopicon
+Name: "{userdesktop}\AC PRO - AIOCR Translator"; Filename: "{app}\AC PRO - AIOCR Translator.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Install.bat"; Parameters: "/optional /fromsetup"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr
