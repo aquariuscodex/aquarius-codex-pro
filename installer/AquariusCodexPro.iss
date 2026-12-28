@@ -180,6 +180,9 @@ Source: "AIOCR Translator\README.md";           DestDir: "{app}\AIOCR Translator
 Source: "AIOCR Translator\LICENSE";             DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
 Source: "AIOCR Translator\requirements.txt";    DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
 Source: "AIOCR Translator\example_aiocr_demo.png"; DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\AC PRO - AIOCR Translator.exe"; DestDir: "{app}\AIOCR Translator"; Flags: ignoreversion
+Source: "AIOCR Translator\i18n\aiocr_*.json";  DestDir: "{app}\AIOCR Translator\i18n"; Flags: ignoreversion
+Source: "AIOCR Translator\assets\aiocr_logo.png"; DestDir: "{app}\AIOCR Translator\assets"; Flags: ignoreversion
 Source: "AIOCR Translator\slownik_pl\*";        DestDir: "{app}\AIOCR Translator\slownik_pl"; Flags: ignoreversion
 Source: "assets\aquarius.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
 Source: "assets\analyzer.ico";      DestDir: "{app}\assets";  Flags: ignoreversion
@@ -240,6 +243,8 @@ Type: files; Name: "{app}\AIOCR Translator\LICENSE"
 Type: files; Name: "{app}\AIOCR Translator\requirements.txt"
 Type: files; Name: "{app}\AIOCR Translator\example_aiocr_demo.png"
 Type: filesandordirs; Name: "{app}\AIOCR Translator\slownik_pl"
+Type: filesandordirs; Name: "{app}\AIOCR Translator\i18n"
+Type: filesandordirs; Name: "{app}\AIOCR Translator\assets"
 Type: dirifempty; Name: "{app}\AIOCR Translator"
 
 [Code]

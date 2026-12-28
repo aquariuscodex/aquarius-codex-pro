@@ -31,7 +31,8 @@
    - Automatycznie podczas tłumaczenia książki: włącz pigułkę **🤖 AIOCR** na pasku opcji.
    - Samodzielne okno dla pojedynczych grafik / folderów: kliknij przycisk **🖼️ Tłumacz obrazki (AIOCR)** w lewej kolumnie okna Tłumacza.
 2. **Osobno (bez uruchamiania Tłumacza):**
-   - Dwuklik na `AIOCR Translator\AC AIOCR.vbs` (szuka Pythona najpierw w `..\venv`, potem w `PATH`), lub z terminala: `python "AIOCR Translator\image_text_GUI.py"`.
+   - Dwuklik na **`AC PRO - AIOCR Translator.exe`** (w folderze `AIOCR Translator` albo w głównym folderze programu; po instalacji także skrót w menu Start). Starsze sposoby: `AC AIOCR.vbs` (szuka Pythona najpierw w `..\venv`, potem w `PATH`) lub z terminala: `python "AIOCR Translator\image_text_GUI.py"`.
+3. **Okno programu:** interfejs w 4 językach (menu **Język 🌐**: PL, EN, RU, ZH), wbudowany poradnik (**Informacje → 📘 Jak korzystać**), wersja w nagłówku oraz menu **Wsparcie ❤️**.
 
 ### Modele AI
 - Domyślny zestaw (lokalny serwer OpenAI-compatible, np. **LM Studio** pod `http://127.0.0.1:1234/v1`): model Vision (np. `qwen/qwen3-vl-4b`) + model tłumaczący (np. `google/gemma-4-12b-qat`). Możesz też użyć modeli Vision w chmurze (np. Google Gemini) przez ustawienia w PRO.
@@ -67,7 +68,8 @@
 
 ### Running AIOCR Translator
 1. **From Aquarius Codex Pro:** enable the **🤖 AIOCR** pill for book illustrations, or click **🖼️ Translate images (AIOCR)** in the left sidebar to open the standalone AIOCR window.
-2. **Standalone:** double-click `AIOCR Translator\AC AIOCR.vbs` (prefers `..\venv`, then `PATH`) or run `python "AIOCR Translator\image_text_GUI.py"`.
+2. **Standalone:** double-click **`AC PRO - AIOCR Translator.exe`** (in the `AIOCR Translator` folder or the main program folder; the installer also adds a Start menu shortcut). Older ways: `AC AIOCR.vbs` (prefers `..\venv`, then `PATH`) or `python "AIOCR Translator\image_text_GUI.py"`.
+3. **Program window:** interface in 4 languages (**Language 🌐** menu: PL, EN, RU, ZH), built-in guide (**Information → 📘 How to use**), version in the header and a **Support ❤️** menu.
 
 ### AI Models & Limitations
 - Works with local OpenAI-compatible servers (such as **LM Studio** at `http://127.0.0.1:1234/v1` with e.g. `qwen/qwen3-vl-4b` + `google/gemma-4-12b-qat`) or cloud Vision APIs configured in PRO.

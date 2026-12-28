@@ -74,6 +74,9 @@ installer/proba_instalacji.wsb
 !/AIOCR Translator/LICENSE
 !/AIOCR Translator/requirements.txt
 !/AIOCR Translator/example_aiocr_demo.png
+!/AIOCR Translator/AC PRO - AIOCR Translator.exe
+!/AIOCR Translator/i18n/
+!/AIOCR Translator/assets/
 !/AIOCR Translator/slownik_pl/
 !/AIOCR Translator/tests/
 /AIOCR Translator/tests/*

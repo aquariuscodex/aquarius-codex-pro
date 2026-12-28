@@ -1,10 +1,14 @@
 """
-AQUARIUS CODEX PRO — AIOCR · GUI  v2.13.0 (Plan 8C)
+AQUARIUS CODEX PRO — AIOCR · GUI  v2.13.0 (Plan 8C) + wygląd v2.2.0 PRO
+v2.2.0 (PRO): wygląd jak Hybrid AI Book Translator (pasek menu, nagłówek z logo i wersją), interfejs w 4 językach
+         (i18n/aiocr_{pl,en,ru,zh}.json, wybór zapamiętywany), menu „Wsparcie ❤️” (Ko-fi, strona, GitHub, TikTok)
+         oraz wbudowany poradnik „📘 Jak korzystać”. Silnik i jego wersja (APP_VERSION) bez zmian.
 v2.13.0: wybór zestawu silników (Gemma 12B / Gemma 26B po kolei), panel „Karta graficzna” z paskiem VRAM
          odświeżanym co 5 s w tle, ręczne ładowanie/zwalnianie karty z ochroną portu 9379 (AC Alex),
          zapamiętywanie ustawień, zwalnianie naszych modeli przy ZATRZYMAJ i zamknięciu okna.
 v2.1.1: przycisk ⏹ ZATRZYMAJ — miękkie przerwanie po bieżącej ilustracji (threading.Event -> engine.run(stop=...)).
 """
+import base64
 import json
 import os
 import subprocess
@@ -12,6 +16,8 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+
+import webbrowser
 
 import webview
 
@@ -23,13 +29,44 @@ def app_dir():
     return os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 
 
+GUI_LANGS = ("pl", "en", "ru", "zh")
+SUPPORT_URLS = {
+    "kofi": "https://ko-fi.com/jogin87",
+    "www": "https://www.aquariuscodex.com",
+    "github": "https://github.com/aquariuscodex/aquarius-codex-pro",
+    "tiktok": "https://www.tiktok.com/@jogin87",
+}
+
+
+def load_i18n(lang: str) -> dict:
+    """Teksty okna z i18n/aiocr_<lang>.json; brak pliku/klucza = polski tekst wpisany w HTML."""
+    lang = lang if lang in GUI_LANGS else "pl"
+    p = os.path.join(app_dir(), "i18n", f"aiocr_{lang}.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def logo_html() -> str:
+    p = os.path.join(app_dir(), "assets", "aiocr_logo.png")
+    try:
+        with open(p, "rb") as fh:
+            b64 = base64.b64encode(fh.read()).decode("ascii")
+        return f'<img class="logo-img" src="data:image/png;base64,{b64}" alt="Aquarius Codex Pro">'
+    except Exception:
+        return ""
+
+
 def gui_settings_path():
     return os.path.join(app_dir(), "logs", "gui_ustawienia.json")
 
 
 def load_gui_settings() -> dict:
     p = gui_settings_path()
-    out = {"silniki": "gemma12b", "speculative": "off", "zwolnij_po": True, "tryb_modeli": "auto", "jakosc": "wylacz"}
+    out = {"silniki": "gemma12b", "speculative": "off", "zwolnij_po": True, "tryb_modeli": "auto", "jakosc": "wylacz", "gui_lang": "pl"}
     if not os.path.isfile(p):
         return out
     try:
@@ -46,6 +83,8 @@ def load_gui_settings() -> dict:
                 out["tryb_modeli"] = d["tryb_modeli"]
             if d.get("jakosc") in ("wylacz", "auto", "zawsze"):
                 out["jakosc"] = d["jakosc"]
+            if d.get("gui_lang") in GUI_LANGS:
+                out["gui_lang"] = d["gui_lang"]
     except Exception:
         pass
     return out
@@ -66,122 +105,198 @@ def save_gui_settings(data: dict) -> None:
 HTML_CONTENT = """
 <!DOCTYPE html>
 <html lang="pl"><head><meta charset="UTF-8"><style>
-:root{--bg-dark:#0b1526;--bg-panel:#122542;--bg-input:#060c17;--accent:#00e5ff;--text-main:#e0e0e0;--border:#1e3a5f;--warn:#ffb74d;--err:#ff5555;--ok:#00ff88}
-html,body{margin:0;padding:0;height:100%;background:var(--bg-dark);color:var(--text-main);font-family:'Segoe UI',sans-serif;box-sizing:border-box}
-body{padding:12px 16px;display:flex;flex-direction:column;min-height:100vh;overflow-y:auto;gap:10px}
-h1{color:var(--accent);margin:0;font-size:20px;text-shadow:0 0 10px rgba(0,229,255,.3);flex-shrink:0}
+:root{--bg-input:#060f1d;--panel:rgba(13,34,57,.88);--border:rgba(56,189,248,.32);--accent:#38bdf8;--gold:#f5c754;--text-main:#e2f1ff;--muted:#9bc0e0;--warn:#fbbf24;--err:#f87171;--ok:#4ade80}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;color:var(--text-main);font-family:'Segoe UI',system-ui,sans-serif}
+html{background:#061221}
+body{background:radial-gradient(circle at 18% 12%,#133252 0%,#091a2e 55%,#061221 100%);display:flex;flex-direction:column;min-height:100vh;overflow-y:auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;background:rgba(5,15,28,.85);border-bottom:1px solid rgba(56,189,248,.25);padding:5px 16px;font-size:13px;flex-shrink:0;position:sticky;top:0;z-index:50}
+.menu-left{display:flex;gap:12px;align-items:center}
+.menu-item{position:relative;cursor:pointer;color:#cde4f7;padding:4px 8px;border-radius:6px}
+.menu-item:hover{background:rgba(56,189,248,.15);color:#fff}
+.dropdown{display:none;position:absolute;top:100%;left:0;min-width:230px;background:#0d2239;border:1px solid var(--accent);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.6);padding:6px 0;z-index:100}
+.menu-item:hover .dropdown{display:block}
+.dropdown div{padding:8px 14px;color:#e2f1ff;cursor:pointer;white-space:nowrap}
+.dropdown div:hover{background:#16426b;color:#fff}
+.dropdown div.active{color:var(--gold);font-weight:700}
+.dropdown hr{border:none;border-top:1px solid rgba(56,189,248,.2);margin:4px 0}
+.topbar-right{color:#8ec5e8;font-weight:600;font-size:12.5px}
+.container{flex:1;display:flex;flex-direction:column;padding:10px 18px 12px;gap:10px;min-height:0}
+.header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-shrink:0}
+.header-title{font-size:24px;font-weight:800;letter-spacing:.6px;color:#fff;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ver-pill{font-size:12px;font-weight:700;letter-spacing:.3px;color:#bae6fd;border:1px solid rgba(56,189,248,.55);background:rgba(56,189,248,.12);border-radius:999px;padding:2px 9px}
+.header-sub{font-size:13px;color:var(--muted);margin-top:3px}
+.logo-img{height:58px;width:auto;object-fit:contain}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex-shrink:0}
-.panel{background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;padding:11px 13px;min-width:0}
-.panel h3{margin:0 0 8px 0;font-size:12px;color:#a0c0d0;text-transform:uppercase;letter-spacing:1px;display:flex;justify-content:space-between;align-items:center}
-button{background:var(--bg-panel);color:var(--text-main);border:1px solid var(--border);padding:7px 9px;border-radius:5px;cursor:pointer;font-weight:bold;width:100%;margin-bottom:6px;font-size:12px;box-sizing:border-box}
-button:hover:not(:disabled){border-color:var(--accent);background:#1a3357}
+.panel{background:linear-gradient(145deg,rgba(16,44,74,.85),rgba(9,28,49,.9));border:1px solid var(--border);border-radius:14px;padding:11px 14px;min-width:0}
+.panel h3{margin:0 0 9px 0;font-size:12px;color:var(--gold);text-transform:uppercase;letter-spacing:1px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+button{background:rgba(6,19,34,.85);color:var(--text-main);border:1px solid var(--border);padding:7px 9px;border-radius:8px;cursor:pointer;font-weight:600;width:100%;margin-bottom:6px;font-size:12.5px;font-family:inherit}
+button:hover:not(:disabled){border-color:var(--gold);background:#16426b}
 button:disabled{opacity:.45;cursor:not-allowed}
-.path-label{font-size:11px;color:#8ab4d0;margin:0 0 7px 0;word-break:break-all;min-height:14px}
+.path-label{font-size:11.5px;color:var(--accent);margin:0 0 8px 2px;word-break:break-all;min-height:14px;font-weight:600}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.btn-start{background:linear-gradient(90deg,#0055ff,#00e5ff);color:#fff;font-size:15px;padding:11px;border:none}
-.btn-start:disabled{background:#333;color:#777}
 .btn-row{display:flex;gap:10px;flex-shrink:0}
 .btn-row button{margin-bottom:0}
-#btn-start{flex:3}
-#btn-stop{flex:1;background:linear-gradient(90deg,#7a1020,#c02030);color:#fff;font-size:14px;padding:11px;border:1px solid #ff5555}
-#btn-stop:disabled{background:#333;color:#777;border:1px solid var(--border)}
-label{display:block;font-size:11px;color:#a0c0d0;margin-bottom:3px}
-select,input[type=text]{width:100%;padding:5px 7px;background:var(--bg-input);color:var(--text-main);border:1px solid var(--border);border-radius:4px;margin-bottom:6px;box-sizing:border-box;font-size:12px}
+#btn-start{flex:3;background:linear-gradient(180deg,#1680c2 0%,#0c588c 100%);border:2px solid #5ee2ff;color:#fff;font-size:15px;font-weight:800;letter-spacing:.5px;padding:11px}
+#btn-start:hover:not(:disabled){border-color:var(--gold)}
+#btn-start:disabled{background:#1b2a3a;border-color:#2c4258;color:#7d8fa3}
+#btn-stop{flex:1;background:linear-gradient(180deg,#8b1a2b,#5c0f1c);color:#fff;font-size:14px;font-weight:800;padding:11px;border:2px solid #f87171}
+#btn-stop:disabled{background:#1b2a3a;color:#7d8fa3;border-color:#2c4258}
+label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:3px}
+select,input[type=text]{width:100%;padding:6px 8px;background:var(--bg-input);color:var(--text-main);border:1px solid rgba(56,189,248,.45);border-radius:7px;margin-bottom:7px;font-size:12.5px;font-family:inherit}
+select:focus,input[type=text]:focus{outline:none;border-color:var(--gold)}
+select option{background:#081728}
 select:disabled{opacity:.65;cursor:not-allowed}
 .gpu-panel{flex-shrink:0}
 .gpu-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:7px}
 .gpu-bar-wrap{flex:1 1 220px;min-width:180px}
-.gpu-bar-label{display:flex;justify-content:space-between;font-size:11px;color:#b8d4e8;margin-bottom:3px}
+.gpu-bar-label{display:flex;justify-content:space-between;font-size:11.5px;color:#b8d4e8;margin-bottom:3px}
 .gpu-bar{width:100%;height:10px;background:var(--bg-input);border:1px solid var(--border);border-radius:5px;overflow:hidden}
-.gpu-bar-fill{height:100%;width:0%;background:linear-gradient(90deg,#00c853,#00e5ff);transition:width .3s}
-.gpu-bar-fill.warn{background:linear-gradient(90deg,#ff9800,#ff5722)}
-.gpu-bar-fill.full{background:linear-gradient(90deg,#f44336,#ff1744)}
-.gpu-loaded{flex:1 1 260px;font-size:11px;color:#9cc2db;background:var(--bg-input);border:1px solid var(--border);border-radius:4px;padding:5px 8px;min-height:24px;box-sizing:border-box;word-break:break-word}
+.gpu-bar-fill{height:100%;width:0%;background:linear-gradient(90deg,#22c55e,#38bdf8);transition:width .3s}
+.gpu-bar-fill.warn{background:linear-gradient(90deg,#f59e0b,#f97316)}
+.gpu-bar-fill.full{background:linear-gradient(90deg,#ef4444,#f43f5e)}
+.gpu-loaded{flex:1 1 260px;font-size:11.5px;color:#9cc2db;background:var(--bg-input);border:1px solid var(--border);border-radius:7px;padding:5px 8px;min-height:24px;word-break:break-word}
 .gpu-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .gpu-actions button{width:auto;margin-bottom:0;flex:0 0 auto;padding:6px 10px}
 .gpu-mode-wrap{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
 .gpu-mode-wrap label{margin:0;white-space:nowrap}
 .gpu-mode-wrap select{width:auto;margin:0;min-width:165px}
-.chk-inline{display:flex;align-items:center;gap:5px;font-size:11px;color:#b8d4e8;cursor:pointer;user-select:none}
+.chk-inline{display:flex;align-items:center;gap:5px;font-size:11.5px;color:#b8d4e8;cursor:pointer;user-select:none;text-transform:none;letter-spacing:0;margin:0}
 .chk-inline input{margin:0}
-.progress-container{width:100%;background:var(--bg-input);border-radius:5px;height:10px;border:1px solid var(--border);flex-shrink:0}
-.progress-bar{height:100%;background:var(--accent);width:0%;border-radius:4px;transition:width .3s}
+.progress-container{width:100%;background:var(--bg-input);border-radius:6px;height:10px;border:1px solid var(--border);flex-shrink:0;overflow:hidden}
+.progress-bar{height:100%;background:linear-gradient(90deg,#38bdf8,#f5c754);width:0%;transition:width .3s}
 *{user-select:none}input,select{user-select:text}
-.log-wrap{flex:1 1 120px;display:flex;flex-direction:column;min-height:110px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;overflow:hidden}
-.log-head{display:flex;justify-content:space-between;align-items:center;padding:5px 10px;border-bottom:1px solid var(--border);font-size:12px;color:#a0c0d0}
+.log-wrap{flex:1 1 120px;display:flex;flex-direction:column;min-height:110px;background:rgba(6,15,29,.92);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.log-head{display:flex;justify-content:space-between;align-items:center;padding:5px 10px;border-bottom:1px solid var(--border);font-size:12.5px;color:var(--muted);font-weight:600}
 .log-head button{width:auto;margin:0 0 0 6px;padding:3px 8px;font-size:12px}
 .log-line{margin-bottom:2px}.log-time{color:#5f86a8;margin-right:6px}
-.log-box, .log-box *{user-select:text !important;cursor:text}
+.log-box,.log-box *{user-select:text !important;cursor:text}
 .log-box{flex-grow:1;padding:8px 10px;overflow-y:auto;font-family:Consolas,monospace;font-size:12px;color:#a0c0d0;white-space:pre-wrap}
 .log-error{color:var(--err)}.log-success{color:var(--ok)}.log-warn{color:var(--warn)}
-@media (max-width: 820px){
- body{padding:8px 10px;gap:7px}
- h1{font-size:17px}
- .grid{gap:8px}
+.footer{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#6f93b3;flex-shrink:0;padding:0 2px}
+.footer a{color:#8ec5e8;cursor:pointer;text-decoration:none;margin-left:10px}
+.footer a:hover{color:var(--gold)}
+.modal-overlay{display:none;position:fixed;inset:0;padding:12px;background:rgba(3,10,18,.78);backdrop-filter:blur(4px);align-items:center;justify-content:center;z-index:200}
+.modal-overlay.open{display:flex}
+.modal-card{width:700px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);background:#0d2239;border:1.5px solid var(--accent);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
+.modal-head{flex-shrink:0;padding:13px 20px;background:#081728;border-bottom:1px solid rgba(56,189,248,.25);font-size:16px;font-weight:700;color:var(--gold)}
+.modal-body{flex:1;min-height:0;padding:14px 22px;overflow-y:auto;font-size:13.5px;line-height:1.55;color:#e2f1ff;user-select:text}
+.modal-body *{user-select:text}
+.modal-body h4{color:var(--accent);margin:14px 0 4px;font-size:14px}
+.modal-body h4:first-child{margin-top:2px}
+.modal-body ol,.modal-body ul{margin:4px 0 6px 20px;padding:0}
+.modal-body li{margin-bottom:3px}
+.modal-body code{background:#081728;border:1px solid rgba(56,189,248,.25);border-radius:4px;padding:0 4px;font-size:12.5px}
+.modal-body .note{border-left:3px solid var(--gold);background:rgba(245,199,84,.08);padding:7px 10px;border-radius:6px;margin:8px 0}
+.modal-foot{flex-shrink:0;padding:10px 20px;display:flex;justify-content:flex-end;gap:10px;background:#081728;border-top:1px solid rgba(56,189,248,.2)}
+.modal-foot button{width:auto;margin:0;padding:7px 18px}
+@media (max-width:820px){
+ .container{padding:8px 10px;gap:8px}
+ .header-title{font-size:19px}
+ .logo-img{height:44px}
+ .grid{grid-template-columns:1fr;gap:8px}
  .panel{padding:8px 10px}
  .gpu-mode-wrap{margin-left:0}
 }
 </style></head><body>
-<h1>AIOCR · Tłumaczenie napisów na ilustracjach</h1>
-<div class="grid">
- <div class="panel"><h3>Foldery i język</h3>
-  <button onclick="selectFolder('input')">📁 Folder z ilustracjami</button><div id="input-path" class="path-label">Nie wybrano</div>
-  <button onclick="selectFolder('output')">📁 Folder docelowy</button><div id="output-path" class="path-label">Nie wybrano (domyślnie: _aiocr_pl obok ilustracji)</div>
-  <label for="context">Dziedzina (kontekst dla tłumacza):</label><input id="context" type="text" value="" placeholder="auto — dobierana z audytu obrazka (np. chemistry textbook)">
-  <div class="row2">
-   <div><label for="lang-select">Język docelowy:</label>
-    <select id="lang-select"><option value="pl">Polski</option><option value="en">Angielski</option><option value="de">Niemiecki</option><option value="fr">Francuski</option><option value="es">Hiszpański</option><option value="it">Włoski</option><option value="cs">Czeski</option><option value="uk">Ukraiński</option></select>
+<div class="topbar">
+ <div class="menu-left">
+  <div class="menu-item"><span data-i18n="m_info">Informacje</span>
+   <div class="dropdown">
+    <div onclick="openModal('guide')" data-i18n="m_guide">📘 Jak korzystać</div>
+    <div onclick="openModal('about')" data-i18n="m_about">ℹ️ O programie i wersja</div>
+    <hr>
+    <div onclick="openLogs()" data-i18n="m_logs">📂 Folder z logami</div>
    </div>
-   <div><label for="jakosc">Poprawa jakości przed detekcją:</label>
-    <select id="jakosc"><option value="wylacz" selected>Wyłącz (zalecane)</option><option value="auto">Auto (wg audytu)</option><option value="zawsze">Zawsze (eksperymentalne)</option></select>
+  </div>
+  <div class="menu-item"><span data-i18n="m_lang">Język 🌐</span>
+   <div class="dropdown" id="lang-dropdown">
+    <div data-gl="pl" onclick="setGuiLang('pl')">🇵🇱 Polski</div>
+    <div data-gl="en" onclick="setGuiLang('en')">🇬🇧 English</div>
+    <div data-gl="ru" onclick="setGuiLang('ru')">🇷🇺 Русский</div>
+    <div data-gl="zh" onclick="setGuiLang('zh')">🇨🇳 中文</div>
+   </div>
+  </div>
+  <div class="menu-item"><span data-i18n="m_support">Wsparcie ❤️</span>
+   <div class="dropdown">
+    <div onclick="openUrl('kofi')" data-i18n="m_kofi">☕ Postaw kawę (Ko-fi)</div>
+    <div onclick="openUrl('www')" data-i18n="m_www">🌐 Strona aquariuscodex.com</div>
+    <div onclick="openUrl('github')" data-i18n="m_github">📂 GitHub</div>
+    <div onclick="openUrl('tiktok')" data-i18n="m_tiktok">🎵 TikTok (@jogin87)</div>
    </div>
   </div>
  </div>
- <div class="panel"><h3>Modele</h3>
-  <label for="silniki">Zestaw silników:</label>
+ <div class="topbar-right">AIOCR Translator v__VERSION__ · Aquarius Codex Pro</div>
+</div>
+
+<div class="container">
+<div class="header">
+ <div>
+  <div class="header-title">AIOCR TRANSLATOR <span class="ver-pill">v__VERSION__</span></div>
+  <div class="header-sub" data-i18n="hdr_sub">Aquarius Codex Pro · tłumaczenie napisów na ilustracjach, wykresach i schematach</div>
+ </div>
+ __LOGO__
+</div>
+
+<div class="grid">
+ <div class="panel"><h3 data-i18n="p_folders">Foldery i język</h3>
+  <button onclick="selectFolder('input')" data-i18n="btn_input">📁 Folder z ilustracjami</button><div id="input-path" class="path-label" data-i18n="not_selected">Nie wybrano</div>
+  <button onclick="selectFolder('output')" data-i18n="btn_output">📁 Folder docelowy</button><div id="output-path" class="path-label" data-i18n="out_default">Nie wybrano (domyślnie: _aiocr_[kod języka] obok ilustracji, np. _aiocr_pl)</div>
+  <label for="context" data-i18n="lbl_context">Dziedzina (kontekst dla tłumacza):</label><input id="context" type="text" value="" placeholder="auto — dobierana z audytu obrazka (np. chemistry textbook)" data-i18n-ph="ph_context">
+  <div class="row2">
+   <div><label for="lang-select" data-i18n="lbl_target">Język docelowy:</label>
+    <select id="lang-select"><option value="pl" data-i18n="tl_pl">Polski</option><option value="en" data-i18n="tl_en">Angielski</option><option value="de" data-i18n="tl_de">Niemiecki</option><option value="fr" data-i18n="tl_fr">Francuski</option><option value="es" data-i18n="tl_es">Hiszpański</option><option value="it" data-i18n="tl_it">Włoski</option><option value="cs" data-i18n="tl_cs">Czeski</option><option value="uk" data-i18n="tl_uk">Ukraiński</option></select>
+   </div>
+   <div><label for="jakosc" data-i18n="lbl_quality">Poprawa jakości przed detekcją:</label>
+    <select id="jakosc"><option value="wylacz" selected data-i18n="q_off">Wyłącz (zalecane)</option><option value="auto" data-i18n="q_auto">Auto (wg audytu)</option><option value="zawsze" data-i18n="q_always">Zawsze (eksperymentalne)</option></select>
+   </div>
+  </div>
+ </div>
+ <div class="panel"><h3 data-i18n="p_models">Modele</h3>
+  <label for="silniki" data-i18n="lbl_engines">Zestaw silników:</label>
   <select id="silniki" onchange="onEngineChange()">
-   <option value="gemma12b">Qwen-VL + Gemma 12B (jak dotąd)</option>
-   <option value="gemma26b">Qwen-VL + Gemma 26B (szybki, po kolei)</option>
+   <option value="gemma12b" data-i18n="eng_12b">Qwen-VL + Gemma 12B (jak dotąd)</option>
+   <option value="gemma26b" data-i18n="eng_26b">Qwen-VL + Gemma 26B (szybki, po kolei)</option>
   </select>
   <div class="row2">
-   <div><label for="api-url">Adres API (LM Studio):</label><input id="api-url" type="text" value="__API__"></div>
-   <div><label for="detector">Detektor tekstu:</label>
-    <select id="detector"><option value="hybrid">Hybrydowy (DBNet + Piksele)</option><option value="pixel">Klasyczny (Tylko piksele)</option></select>
+   <div><label for="api-url" data-i18n="lbl_api">Adres API (LM Studio):</label><input id="api-url" type="text" value="__API__"></div>
+   <div><label for="detector" data-i18n="lbl_detector">Detektor tekstu:</label>
+    <select id="detector"><option value="hybrid" data-i18n="det_hybrid">Hybrydowy (DBNet + Piksele)</option><option value="pixel" data-i18n="det_pixel">Klasyczny (Tylko piksele)</option></select>
    </div>
   </div>
   <div class="row2">
-   <div><label for="vision">Odczyt napisów (Vision):</label><input id="vision" type="text" value="__VISION__"></div>
-   <div><label for="translator">Tłumacz:</label><input id="translator" type="text" value="__TRANSLATE__"></div>
+   <div><label for="vision" data-i18n="lbl_vision">Odczyt napisów (Vision):</label><input id="vision" type="text" value="__VISION__"></div>
+   <div><label for="translator" data-i18n="lbl_translator">Tłumacz:</label><input id="translator" type="text" value="__TRANSLATE__"></div>
   </div>
   <div class="row2">
-   <div><label for="tryb-modeli">Tryb modelów VRAM:</label>
-    <select id="tryb-modeli" onchange="savePrefs()"><option value="auto">Auto (decyzja z VRAM)</option><option value="razem">Razem (oba w VRAM)</option><option value="po-kolei">Po kolei (4 passy)</option></select>
+   <div><label for="tryb-modeli" data-i18n="lbl_vram_mode">Tryb modelów VRAM:</label>
+    <select id="tryb-modeli" onchange="savePrefs()"><option value="auto" data-i18n="vm_auto">Auto (decyzja z VRAM)</option><option value="razem" data-i18n="vm_together">Razem (oba w VRAM)</option><option value="po-kolei" data-i18n="vm_seq">Po kolei (4 passy)</option></select>
    </div>
-   <div style="display:flex;align-items:flex-end"><button id="btn-check" onclick="checkModels()">🔌 Sprawdź połączenie</button></div>
+   <div style="display:flex;align-items:flex-end"><button id="btn-check" onclick="checkModels()" data-i18n="btn_check">🔌 Sprawdź połączenie</button></div>
   </div>
  </div>
 </div>
 
 <div class="panel gpu-panel">
- <h3><span>Karta graficzna (VRAM)</span>
-  <label class="chk-inline"><input type="checkbox" id="chk-free-after" checked onchange="savePrefs()"> Po zakończeniu zwolnij kartę</label>
+ <h3><span data-i18n="p_gpu">Karta graficzna (VRAM)</span>
+  <label class="chk-inline"><input type="checkbox" id="chk-free-after" checked onchange="savePrefs()"> <span data-i18n="chk_free">Po zakończeniu zwolnij kartę</span></label>
  </h3>
  <div class="gpu-top">
   <div class="gpu-bar-wrap">
-   <div class="gpu-bar-label"><span id="gpu-bar-text">Sprawdzanie karty…</span><span id="gpu-free-text"></span></div>
+   <div class="gpu-bar-label"><span id="gpu-bar-text" data-i18n="gpu_checking">Sprawdzanie karty…</span><span id="gpu-free-text"></span></div>
    <div class="gpu-bar"><div id="gpu-bar-fill" class="gpu-bar-fill"></div></div>
   </div>
-  <div id="gpu-loaded" class="gpu-loaded">Załadowane: sprawdzanie…</div>
+  <div id="gpu-loaded" class="gpu-loaded" data-i18n="gpu_loaded_checking">Załadowane: sprawdzanie…</div>
  </div>
  <div class="gpu-actions">
-  <button class="gpu-btn" id="btn-load-eyes" onclick="gpuLoadEyes()">👁 Załaduj oczy</button>
-  <button class="gpu-btn" id="btn-load-trans" onclick="gpuLoadTranslator()">🌐 Załaduj tłumacza</button>
-  <button class="gpu-btn" id="btn-free-gpu" onclick="gpuFreeCard()">🧹 Zwolnij kartę</button>
-  <button class="gpu-btn" id="btn-bench-26b" onclick="gpuMeasure26b()">⏱ Zmierz szybkość</button>
+  <button class="gpu-btn" id="btn-load-eyes" onclick="gpuLoadEyes()" data-i18n="btn_eyes">👁 Załaduj oczy</button>
+  <button class="gpu-btn" id="btn-load-trans" onclick="gpuLoadTranslator()" data-i18n="btn_trans">🌐 Załaduj tłumacza</button>
+  <button class="gpu-btn" id="btn-free-gpu" onclick="gpuFreeCard()" data-i18n="btn_free">🧹 Zwolnij kartę</button>
+  <button class="gpu-btn" id="btn-bench-26b" onclick="gpuMeasure26b()" data-i18n="btn_bench">⏱ Zmierz szybkość</button>
   <div class="gpu-mode-wrap">
-   <label for="speculative">Tryb Gemmy 26B:</label>
+   <label for="speculative" data-i18n="lbl_spec">Tryb Gemmy 26B:</label>
    <select id="speculative" onchange="savePrefs()">
-    <option value="off">off (najszybszy w pomiarach)</option>
+    <option value="off" data-i18n="spec_off">off (najszybszy w pomiarach)</option>
     <option value="adaptive">adaptive</option>
    </select>
   </div>
@@ -189,22 +304,73 @@ select:disabled{opacity:.65;cursor:not-allowed}
 </div>
 
 <div class="btn-row">
- <button id="btn-start" class="btn-start" onclick="startProcessing()">▶ TŁUMACZ ILUSTRACJE</button>
+ <button id="btn-start" onclick="startProcessing()">▶ TŁUMACZ ILUSTRACJE</button>
  <button id="btn-stop" onclick="stopProcessing()" disabled>⏹ ZATRZYMAJ</button>
 </div>
 <div class="progress-container"><div id="progress-bar" class="progress-bar"></div></div>
 <div class="log-wrap">
- <div class="log-head"><span>📋 Postęp (logi na żywo)</span><span>
-  <button id="btn-copy-logs" onclick="copyLogs()" title="Kopiuj logi do schowka">📋</button>
-  <button onclick="openLogs()" title="Otwórz folder z logami">📂</button>
-  <button onclick="clearLogs()" title="Wyczyść okno logów">🗑</button></span></div>
+ <div class="log-head"><span data-i18n="log_title">📋 Postęp (logi na żywo)</span><span>
+  <button id="btn-copy-logs" onclick="copyLogs()" title="Kopiuj logi do schowka" data-i18n-title="t_copy">📋</button>
+  <button onclick="openLogs()" title="Otwórz folder z logami" data-i18n-title="t_logs">📂</button>
+  <button onclick="clearLogs()" title="Wyczyść okno logów" data-i18n-title="t_clear">🗑</button></span></div>
  <div class="log-box" id="log-box"></div>
 </div>
+<div class="footer"><span>© Michał Chałupczak (@jogin87) · Non-Commercial License</span><span><a onclick="openModal('guide')" data-i18n="m_guide">📘 Jak korzystać</a><a onclick="openUrl('kofi')" data-i18n="f_kofi">☕ Ko-fi</a></span></div>
+</div>
+
+<div class="modal-overlay" id="modal" onclick="if(event.target===this)closeModal()">
+ <div class="modal-card">
+  <div class="modal-head" id="modal-title"></div>
+  <div class="modal-body" id="modal-body"></div>
+  <div class="modal-foot"><button onclick="closeModal()" data-i18n="btn_close">Zamknij</button></div>
+ </div>
+</div>
+
 <script>
 const ENGINES = __ENGINES_JSON__;
+const APP_VERSION = "__VERSION__";
+let I18N = {};
+let GUI_LANG = 'pl';
+function T(k, d){ return (I18N && I18N[k] !== undefined) ? I18N[k] : d; }
+function fmt(s, o){ return String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (o && o[k] !== undefined) ? o[k] : m); }
+function applyI18n(){
+ document.querySelectorAll('[data-i18n]').forEach(el => {
+  const k = el.getAttribute('data-i18n');
+  if(el.dataset.def === undefined) el.dataset.def = el.textContent;
+  el.textContent = T(k, el.dataset.def);
+ });
+ document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+  if(el.dataset.defPh === undefined) el.dataset.defPh = el.getAttribute('placeholder') || '';
+  el.setAttribute('placeholder', T(el.getAttribute('data-i18n-ph'), el.dataset.defPh));
+ });
+ document.querySelectorAll('[data-i18n-title]').forEach(el => {
+  if(el.dataset.defTitle === undefined) el.dataset.defTitle = el.getAttribute('title') || '';
+  el.setAttribute('title', T(el.getAttribute('data-i18n-title'), el.dataset.defTitle));
+ });
+ document.querySelectorAll('#lang-dropdown [data-gl]').forEach(el => el.classList.toggle('active', el.dataset.gl === GUI_LANG));
+ document.documentElement.lang = GUI_LANG;
+ const b = document.getElementById('btn-start'); if(b && !b.disabled) b.textContent = T('btn_start', '▶ TŁUMACZ ILUSTRACJE');
+ const s = document.getElementById('btn-stop'); if(s && s.disabled) s.textContent = T('btn_stop', '⏹ ZATRZYMAJ');
+ ['input','output'].forEach(t => { const el = document.getElementById(t + '-path'); if(el && el.dataset.picked) el.textContent = el.dataset.picked; });
+}
+async function setGuiLang(lang){
+ try{
+  const d = await window.pywebview.api.set_gui_lang(lang);
+  if(d && d.strings){ I18N = d.strings; GUI_LANG = d.lang || lang; applyI18n(); }
+ }catch(e){}
+}
+function openUrl(k){ try{ window.pywebview.api.open_url(k); }catch(e){} }
+function openModal(kind){
+ const title = document.getElementById('modal-title'), body = document.getElementById('modal-body');
+ if(kind === 'guide'){ title.textContent = T('guide_title', '📘 Jak korzystać z AIOCR Translator'); body.innerHTML = T('guide_html', ''); }
+ else { title.textContent = T('about_title', 'ℹ️ O programie'); body.innerHTML = fmt(T('about_html', ''), {v: APP_VERSION}); }
+ document.getElementById('modal').classList.add('open');
+}
+function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeModal(); });
 function addLog(t){const b=document.getElementById('log-box');const e=document.createElement('div');
  e.className='log-line'+((t.includes('❌')||t.includes('Błąd'))?' log-error':t.includes('✅')?' log-success':t.includes('⚠')?' log-warn':'');
- const ts=document.createElement('span');ts.className='log-time';ts.textContent=new Date().toLocaleTimeString('pl-PL');
+ const ts=document.createElement('span');ts.className='log-time';ts.textContent=new Date().toLocaleTimeString();
  const m=document.createElement('span');m.className='log-msg';m.textContent=t;e.appendChild(ts);e.appendChild(m);
  b.appendChild(e);b.scrollTop=b.scrollHeight}
 function clearLogs(){document.getElementById('log-box').innerHTML=''}
@@ -259,30 +425,31 @@ function updateGpuPanel(st){
  const freeTxt=document.getElementById('gpu-free-text');
  const fill=document.getElementById('gpu-bar-fill');
  const loadedEl=document.getElementById('gpu-loaded');
+ barTxt.removeAttribute('data-i18n');loadedEl.removeAttribute('data-i18n');
  if(st.gpu_ok&&st.gpu_total_mib){
   const usedGb=(st.gpu_used_mib/1024).toFixed(1);
   const totGb=(st.gpu_total_mib/1024).toFixed(1);
   const freeGb=(st.gpu_free_mib/1024).toFixed(1);
   const pct=Math.min(100,Math.max(0,Math.round(100*st.gpu_used_mib/st.gpu_total_mib)));
-  barTxt.textContent='Zajęte '+usedGb+' z '+totGb+' GB ('+pct+'%)';
-  freeTxt.textContent='wolne: '+freeGb+' GB ('+st.gpu_free_mib+' MiB)';
+  barTxt.textContent=fmt(T('gpu_used','Zajęte {used} z {total} GB ({pct}%)'),{used:usedGb,total:totGb,pct:pct});
+  freeTxt.textContent=fmt(T('gpu_free','wolne: {free} GB ({mib} MiB)'),{free:freeGb,mib:st.gpu_free_mib});
   fill.style.width=pct+'%';
   fill.className='gpu-bar-fill'+(pct>=90?' full':pct>=70?' warn':'');
  }else{
-  barTxt.textContent='Karta: nie wiadomo (brak nvidia-smi)';
+  barTxt.textContent=T('gpu_unknown','Karta: nie wiadomo (brak nvidia-smi)');
   freeTxt.textContent='';
   fill.style.width='0%';
  }
  const items=[];
  if(st.lms_models&&st.lms_models.length)items.push('LM Studio: '+st.lms_models.join(', '));
- if(st.litert_nasz)items.push('Nasz LiteRT (9380): aktywny');
- if(st.litert_obcy_9379)items.push('⚠ Port 9379 (prawdopodobnie Qwen z AC Alex)');
- loadedEl.textContent='Załadowane: '+(items.length?items.join(' · '):'nic nie załadowane');
+ if(st.litert_nasz)items.push(T('gpu_litert','Nasz LiteRT (9380): aktywny'));
+ if(st.litert_obcy_9379)items.push(T('gpu_9379','⚠ Port 9379 (prawdopodobnie Qwen z AC Alex)'));
+ loadedEl.textContent=T('gpu_loaded','Załadowane: ')+(items.length?items.join(' · '):T('gpu_none','nic nie załadowane'));
 }
 async function selectFolder(type){const p=await window.pywebview.api.select_folder(type);
- if(p&&p.startsWith('ERROR:'))addLog('❌ '+p);else if(p){document.getElementById(type+'-path').textContent=p}}
+ if(p&&p.startsWith('ERROR:'))addLog('❌ '+p);else if(p){const el=document.getElementById(type+'-path');el.dataset.picked=p;el.textContent=p}}
 async function checkModels(){
- addLog('Sprawdzam połączenie i modele…');
+ addLog(T('log_checking','Sprawdzam połączenie i modele…'));
  await window.pywebview.api.check_models_async(v('api-url'),v('vision'),v('translator'),v('silniki'));
 }
 async function gpuLoadEyes(){
@@ -294,14 +461,14 @@ async function gpuLoadTranslator(){
 async function gpuFreeCard(){
  const r=await window.pywebview.api.gpu_free_card();
  if(r&&r.confirm_extra&&r.extra_models&&r.extra_models.length){
-  const ok=window.confirm('W LM Studio są jeszcze załadowane inne modele:\\n'+r.extra_models.join('\\n')+'\\n\\nWyładować także te modele?');
+  const ok=window.confirm(fmt(T('confirm_extra','W LM Studio są jeszcze załadowane inne modele:\\n{list}\\n\\nWyładować także te modele?'),{list:r.extra_models.join('\\n')}));
   if(ok){await window.pywebview.api.gpu_free_extra_lms(r.extra_models);}
  }
 }
 async function gpuMeasure26b(){
  await window.pywebview.api.gpu_measure_26b(v('speculative'));
 }
-async function startProcessing(){const b=document.getElementById('btn-start');b.disabled=true;b.textContent='⏳ PRZETWARZANIE...';setProgress(0);
+async function startProcessing(){const b=document.getElementById('btn-start');b.disabled=true;b.textContent=T('btn_working','⏳ PRZETWARZANIE...');setProgress(0);
  setGpuButtonsDisabled(true);
  const r=await window.pywebview.api.start_processing(
   v('api-url'),v('vision'),v('translator'),v('lang-select'),v('context'),
@@ -310,13 +477,18 @@ async function startProcessing(){const b=document.getElementById('btn-start');b.
  );
  addLog(r);
  if(r!=='Rozpoczęto.')resetButton();else document.getElementById('btn-stop').disabled=false}
-async function stopProcessing(){const s=document.getElementById('btn-stop');s.disabled=true;s.textContent='⏳ ZATRZYMYWANIE...';
+async function stopProcessing(){const s=document.getElementById('btn-stop');s.disabled=true;s.textContent=T('btn_stopping','⏳ ZATRZYMYWANIE...');
  addLog(await window.pywebview.api.stop_processing())}
-function resetButton(){const b=document.getElementById('btn-start');b.disabled=false;b.textContent='▶ TŁUMACZ ILUSTRACJE';
- const s=document.getElementById('btn-stop');s.disabled=true;s.textContent='⏹ ZATRZYMAJ';
+function resetButton(){const b=document.getElementById('btn-start');b.disabled=false;b.textContent=T('btn_start','▶ TŁUMACZ ILUSTRACJE');
+ const s=document.getElementById('btn-stop');s.disabled=true;s.textContent=T('btn_stop','⏹ ZATRZYMAJ');
  setGpuButtonsDisabled(false)}
 window.addEventListener('pywebviewready',async()=>{
- addLog('System gotowy.');
+ try{
+  const d=await window.pywebview.api.get_i18n();
+  if(d&&d.strings){I18N=d.strings;GUI_LANG=d.lang||'pl';}
+ }catch(e){}
+ applyI18n();
+ addLog(T('log_ready','System gotowy.'));
  try{
   const prefs=await window.pywebview.api.get_preferences();
   if(prefs){
@@ -342,6 +514,8 @@ def build_html() -> str:
         .replace("__VISION__", engine.DEFAULT_VISION_MODEL)
         .replace("__TRANSLATE__", engine.DEFAULT_TRANSLATE_MODEL)
         .replace("__ENGINES_JSON__", json.dumps(engines_cfg, ensure_ascii=False))
+        .replace("__VERSION__", str(getattr(engine, "APP_VERSION", "")))
+        .replace("__LOGO__", logo_html())
     )
 
 
@@ -395,8 +569,29 @@ class Api:
             if prefs.get("jakosc") in ("wylacz", "auto", "zawsze"):
                 self._prefs["jakosc"] = prefs["jakosc"]
                 self._jakosc = prefs["jakosc"]
+            if prefs.get("gui_lang") in GUI_LANGS:
+                self._prefs["gui_lang"] = prefs["gui_lang"]
             save_gui_settings(self._prefs)
         return dict(self._prefs)
+
+    def get_i18n(self) -> dict:
+        lang = self._prefs.get("gui_lang", "pl")
+        return {"lang": lang, "strings": load_i18n(lang)}
+
+    def set_gui_lang(self, lang: str) -> dict:
+        lang = lang if lang in GUI_LANGS else "pl"
+        self.save_preferences({"gui_lang": lang})
+        return {"lang": lang, "strings": load_i18n(lang)}
+
+    def open_url(self, key: str) -> dict:
+        url = SUPPORT_URLS.get(str(key or ""))
+        if not url:
+            return {"ok": False}
+        try:
+            webbrowser.open(url)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def start_gpu_polling(self):
         if self._poll_thread is not None and self._poll_thread.is_alive():
