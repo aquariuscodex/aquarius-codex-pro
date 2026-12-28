@@ -1,5 +1,5 @@
 # ============================================================================
-# Aquarius Codex Pro v2.2.0 | Hybrid AI Book Translator + AIOCR Translator
+# Hybrid AI Book Translator + AIOCR Translator | Aquarius Codex Pro v2.2.0
 # Python 3.10-3.13 required (3.12 recommended)
 # Install:  Install.bat   (or: python -m pip install -r requirements.txt)
 # ============================================================================

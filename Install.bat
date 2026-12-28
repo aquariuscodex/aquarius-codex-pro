@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   AQUARIUS CODEX PRO v2.2.0 ^| HYBRID AI BOOK TRANSLATOR - INSTALATOR (Win)
+echo   HYBRID AI BOOK TRANSLATOR ^| AQUARIUS CODEX PRO v2.2.0 - INSTALATOR (Win)
 echo ============================================================================
 echo.
 

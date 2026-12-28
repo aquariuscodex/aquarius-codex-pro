@@ -9,7 +9,9 @@
   <a href="assets/ZH_README.md">🇨🇳 中文</a>
 </p>
 
-# Aquarius Codex Pro v2.2.0 | Hybrid AI Book Translator & AIOCR
+# Hybrid AI Book Translator & AIOCR
+
+**Aquarius Codex Pro** · v2.2.0 · PDF / EPUB → HTML + PDF + EPUB 3
 
 **Aquarius Codex Pro** is a privacy-first, source-available (non-commercial) desktop application for translating, proofreading, auditing, and maintaining full-length **PDF** and **EPUB** books across **29 target languages (including RTL)** into clean **HTML**, **PDF (with interactive bookmarks/TOC)**, and **EPUB 3** formats — now with the built-in **AIOCR Translator** illustration engine.
 
