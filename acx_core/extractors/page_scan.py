@@ -371,3 +371,12 @@ def scan_all_pages(
             doc.close()
         except Exception:
             logger.debug("Zamykanie dokumentu pypdfium2 nie powiodło się", exc_info=True)
+
+
+def pages_with_images(audit_data: dict, min_share: float = 0.02) -> list[int]:
+    """Pages with a real picture according to the no-AI scan of ALL pages. Full-page scans are not pictures inside text."""
+    out = []
+    for k, v in ((audit_data or {}).get("pages") or {}).items():
+        if str(k).isdigit() and isinstance(v, dict) and not v.get("is_scan") and float(v.get("image_area_share") or 0) > min_share:
+            out.append(int(k))
+    return sorted(out)

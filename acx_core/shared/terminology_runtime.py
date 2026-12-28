@@ -501,13 +501,38 @@ def extract_ai_glossary_updates_from_response(raw_html: str) -> tuple[str, dict[
     return cleaned, updates
 
 
+def _glossary_term_stem(word: str) -> str:
+    """Light inflection stem for English/European glossary matching (e.g. integration <-> integrating)."""
+    w = (word or "").strip().lower()
+    if len(w) < 6 or not w.isalpha():
+        return w
+    for sfx in ("ations", "ation", "ising", "izing", "ments", "ment", "ness", "ings", "ing", "ies", "ied", "ion", "es", "ed", "ly", "s"):
+        if w.endswith(sfx) and len(w) - len(sfx) >= 4:
+            return w[: -len(sfx)]
+    return w
+
+
+def _term_matches_text(term_low: str, lower_text: str, text_words: set[str]) -> bool:
+    if term_low in lower_text:
+        return True
+    toks = re.findall(r"[a-z]{3,}", term_low)
+    if not toks:
+        return False
+    # Match single- or multi-word terms by inflection stem (at least 5-char stem to avoid false hits)
+    stems = [_glossary_term_stem(t) for t in toks]
+    if any(len(st) < 5 for st in stems):
+        return False
+    return all(any(tw.startswith(st) for tw in text_words) for st in stems)
+
+
 def filter_glossary_for_text(glossary: dict[str, str], text: str, max_terms: int = 25) -> dict[str, str]:
     if not glossary or not text:
         return {}
     lower_text = text.lower()
+    text_words = set(re.findall(r"[a-z]{4,}", lower_text))
     matched: dict[str, str] = {}
     for orig in sorted(glossary.keys(), key=len, reverse=True):
-        if orig.lower() in lower_text:
+        if _term_matches_text(orig.lower(), lower_text, text_words):
             matched[orig] = glossary[orig]
             if len(matched) >= max_terms:
                 break
@@ -519,8 +544,9 @@ def format_glossary_prompt(filtered_glossary: dict[str, str]) -> str:
         return ""
     pairs = "; ".join(f"{k} = {v}" for k, v in filtered_glossary.items())
     return (
-        f"Strictly use these translations for key terms (do not invent alternatives), "
-        f"and inflect/decline them naturally to match target-language grammar: {pairs}."
+        "MANDATORY GLOSSARY REPLACEMENTS — replace any literal/machine-translated variants in <DRAFT_HTML> "
+        "with these exact approved translations (including inflected/plural/verbal forms of each term), "
+        f"declining them naturally to match target-language grammar: {pairs}."
     )
 
 def format_human_corrections_prompt(entries: list[dict], text: str, max_terms: int = 25) -> str:

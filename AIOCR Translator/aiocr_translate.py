@@ -34,6 +34,7 @@ import aiocr_vram as _vram
 from aiocr_vram import VramError
 
 from aiocr_filters import (
+    IUPAC_ELEMENTS_EN_PL,
     _ABBR_KEEP,
     _APOS,
     _ARTICLE_ONLY,
@@ -41,6 +42,7 @@ from aiocr_filters import (
     _CONNECT,
     _DIG_ASCII,
     _EN_2_WORDS,
+    _CHEM_ELEMENTS,
     _GENITIVE_PREPS,
     _GREEK,
     _LOWER_KEEP,
@@ -88,6 +90,9 @@ from aiocr_filters import (
     _is_chem_token,
     _is_title_src,
     _join_lines,
+    lookup_iupac_fuzzy,
+    lookup_iupac_translation,
+    normalize_pipe_spacing,
     _new_label,
     _ocr_hallucination,
     _plain,
@@ -812,7 +817,7 @@ class AI:
             n_lines += 1
             i = int(m.group(1)) - 1
             if 0 <= i < len(items) and not out[i]:
-                out[i] = clean_translation(m.group(2))
+                out[i] = normalize_pipe_spacing(items[i], clean_translation(m.group(2)))
         bad = [i for i, (s_, t_) in enumerate(zip(items, out))
                if not translation_ok(s_, t_, lang) or _is_logo_hallucination(s_, t_, g_low)]
         # v2.7.7 (B1) + v2.9.1 (4A): wykryj skopiowane/przesuniete tlumaczenie miedzy niepodobnymi zrodlami (difflib < 0.5)
@@ -855,7 +860,10 @@ class AI:
             last_cand = out[i]
             for im_ in im_seq:
                 try:
-                    cand = clean_translation((self._ask(p1, im_, 1).strip().splitlines() or [""])[0])
+                    cand = normalize_pipe_spacing(
+                        items[i],
+                        clean_translation((self._ask(p1, im_, 1).strip().splitlines() or [""])[0]),
+                    )
                 except Exception:
                     cand = ""
                 if cand:
@@ -1045,6 +1053,11 @@ def validate_image_translations(sources: list[str], translations: list[str], ai:
                 if not unk_words:
                     continue
                 spell_done.add(s_)
+                # Fast exact/fuzzy IUPAC recovery for clipped/mangled chemical element names before calling LLM
+                _iupac_fix = lookup_iupac_fuzzy(s_, lang)
+                if _iupac_fix:
+                    out[i] = _iupac_fix
+                    continue
                 bad_parts = []
                 for uw in unk_words:
                     sugs = spell.suggest(uw, limit=4)
@@ -1063,8 +1076,12 @@ def validate_image_translations(sources: list[str], translations: list[str], ai:
                 )
                 cand_sp = ""
                 try:
-                    # Deterministyczne (temperature=0.0) zapytanie korekcyjne ze wskazaniem błędnych słów
-                    cand_sp = clean_translation((ai._ask(p_sp, None, 1).strip().splitlines() or [""])[0])
+                    # Slight temperature (0.25) avoids deterministically repeating the same nonexistent neologism
+                    try:
+                        _raw_sp = ai._ask(p_sp, None, 1, temperature=0.25)
+                    except TypeError:
+                        _raw_sp = ai._ask(p_sp, None, 1)
+                    cand_sp = clean_translation((_raw_sp.strip().splitlines() or [""])[0])
                 except Exception:
                     cand_sp = ""
                 is_single_latin_word = (
@@ -1833,10 +1850,22 @@ def extend_clipped_text_lines(
         new_txts = ai.read_snippets(reread_crops)
         for (_, l), raw_nt in zip(expanded, new_txts):
             nt = normalize_ocr(raw_nt)
-            if nt and not _arabic_noise(nt):
-                if callable(log) and nt != l.get("text"):
-                    log(f"      [7G.4] rozszerzono ucięty wiersz {l['box']}: {l.get('text')!r} -> {nt!r}")
-                l["text"] = nt
+            old_txt = (l.get("text") or "").strip()
+            if not nt or _arabic_noise(nt):
+                continue
+            # [7G.4] Reject script switches (Latin -> Arabic/CJK hallucinations) and severe truncations (e.g. -> '4' / '2')
+            if _RE_RTL.search(nt) or _RE_CJK.search(nt):
+                continue
+            old_ns = old_txt.replace(" ", "")
+            nt_ns = nt.replace(" ", "")
+            if len(old_ns) >= 4 and len(nt_ns) < max(3, int(len(old_ns) * 0.85)):
+                continue
+            if len(old_ns) >= 5 and old_txt.lower() not in nt.lower():
+                if difflib.SequenceMatcher(None, old_txt.lower(), nt.lower()).ratio() < 0.35:
+                    continue
+            if callable(log) and nt != old_txt:
+                log(f"      [7G.4] rozszerzono ucięty wiersz {l['box']}: {old_txt!r} -> {nt!r}")
+            l["text"] = nt
     return len(expanded)
 
 
@@ -2809,6 +2838,23 @@ def process_image(path: str, ai: AI | None, cfg, fonts: dict, glossary: dict, ca
         vh_orig = int(vb["lines"][0].get("h") or 0)
         if _ocr_hallucination(t, vh_orig, page_txt) or _arabic_noise(t):
             t, mode = "", ""
+        # Guard against short false-positive vertical readings inside dense horizontal tables (e.g. 'Ac [227]' -> 'unit 271')
+        if t and mode in ("cw", "ccw") and vb.get("box"):
+            vx0, vy0, vx1, vy1 = vb["box"]
+            vw, vh_b = max(1, vx1 - vx0), max(1, vy1 - vy0)
+            n_gl = len(vb["lines"][0].get("glyphs") or [])
+            if vh_b < 3.0 * vw and n_gl <= 6:
+                v_area = float(vw * vh_b)
+                h_overlap = 0.0
+                for hb in blocks:
+                    if not (hb.get("text") or "").strip():
+                        continue
+                    hx0, hy0, hx1, hy1 = hb["box"]
+                    ix = max(0, min(vx1, hx1) - max(vx0, hx0))
+                    iy = max(0, min(vy1, hy1) - max(vy0, hy0))
+                    h_overlap += ix * iy
+                if h_overlap >= 0.15 * v_area:
+                    t, mode = "", ""
         vb["lines"][0]["text"], vb["vmode"] = t, mode
     for k, ab in enumerate(ablocks):
         t0_ = normalize_ocr(texts[n_ang0 + 2 * k])
@@ -2980,6 +3026,18 @@ def process_image(path: str, ai: AI | None, cfg, fonts: dict, glossary: dict, ca
         b["status"] = reason or "do tłumaczenia"
         if not reason:
             todo.append(b)
+    # Periodic-table / chemistry context guard: when >=6 distinct chemical element symbols appear on the figure,
+    # protect colliding 2-letter symbols (At, He, Be, As, In, No) from being translated as English words.
+    _elem_syms_on_fig = {
+        (b.get("text") or "").strip()
+        for b in blocks
+        if (b.get("text") or "").strip() in _CHEM_ELEMENTS
+    }
+    if len(_elem_syms_on_fig) >= 6:
+        for b in todo:
+            if (b.get("text") or "").strip() in _CHEM_ELEMENTS:
+                b["status"] = "wzór chemiczny"
+        todo = [b for b in todo if b["status"] == "do tłumaczenia"]
     # v2.4.9: strażnik spójności — urywany fragment tytułu zostaje w oryginale całościowo
     _consistency_guard(blocks)
     todo = [b for b in todo if b["status"] == "do tłumaczenia"]
@@ -3031,6 +3089,20 @@ def process_image(path: str, ai: AI | None, cfg, fonts: dict, glossary: dict, ca
     ))
     need = [_qsrc(b) for b in todo if _qsrc(b) not in cache and _qsrc(b).strip().lower() not in g_low]
     need = list(dict.fromkeys(need))
+    # Static IUPAC 118-element lookup (EN -> PL): instant, exact periodic-table translations without LLM calls
+    # (never override an explicit term from the book's glossary g_low, e.g. 'aluminum = aluminium')
+    if need and cfg.target_lang == "pl":
+        _rem_need: list[str] = []
+        for _s_iupac in need:
+            if _s_iupac.strip().lower() in g_low:
+                _rem_need.append(_s_iupac)
+                continue
+            _iupac_tr = lookup_iupac_translation(_s_iupac, cfg.target_lang)
+            if _iupac_tr:
+                cache[_s_iupac] = _iupac_tr
+            else:
+                _rem_need.append(_s_iupac)
+        need = _rem_need
     need_set = set(need)
     # v2.12.1: dziedzina „auto” (puste pole / "auto") — dobierana z audytu obrazka (okladka, komiks, schemat...)
     eff_context = effective_context(getattr(cfg, "context", ""), rec.get("audit"))
@@ -3247,6 +3319,24 @@ def process_image(path: str, ai: AI | None, cfg, fonts: dict, glossary: dict, ca
     aplans = [p for p in aplans if id(p["b"]) not in _withdrawn]
     cplans = [cp for cp in cplans if not any(id(cb) in _withdrawn for cb in cp["ch"])]
     agplans = [ag for ag in agplans if not any(id(ab) in _withdrawn for ab in ag["grp"])]
+    # Dense schematic all-or-nothing coverage guard: if a dense diagram (>=20 labels) translated <75%, keep original clean
+    _audit_typ = str((rec.get("audit") or {}).get("typ") or "").strip().lower()
+    if _audit_typ in ("schemat", "") and len(todo) >= 20:
+        _planned_blk_ids = (
+            {id(p["b"]) for p in plans}
+            | {id(p["b"]) for p in vplans}
+            | {id(p["b"]) for p in aplans}
+            | {id(cb) for cp in cplans for cb in cp["ch"]}
+            | {id(ab) for ag in agplans for ab in ag["grp"]}
+        )
+        _cov_ratio = len(_planned_blk_ids) / max(1, len(todo))
+        if 0 < _cov_ratio < 0.75:
+            log(f"      ⚠️ pokrycie schematu zbyt niskie ({len(_planned_blk_ids)}/{len(todo)} = {_cov_ratio:.0%} < 75%) — zachowuję oryginał")
+            for _tb in todo:
+                if id(_tb) in _planned_blk_ids:
+                    _tb["status"] = "częściowe tłumaczenie schematu — zachowano oryginał"
+                    _tb["translation"] = ""
+            plans, vplans, aplans, cplans, agplans = [], [], [], [], []
     # v2.9.2 (4B): renderowanie wieloliniowych lancuchow tytulowych (wypelnienie wszystkich ramek lacznie z THE/OF,
     #              rozmieszczenie linii rowno w pionie w SUMIE obszaru, wspolna czcionka i wyrownanie)
     for cp in cplans:

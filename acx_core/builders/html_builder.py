@@ -74,6 +74,9 @@ def _convert_chem_mhchem(chem_inner: str) -> str:
 def _preprocess_latex_for_render(expr: str) -> str:
     s = html_lib.unescape(expr or "").strip()
     s = normalize_spaced_docling_latex(s)
+    # Docling artifacts: stray \L before isotope scripts (\L_{27}^{60}Co, \L n) and stray "\ F e" spacing
+    s = re.sub(r"\\L(?=\s*(?:[_^]|[A-Za-z]))", "", s)
+    s = re.sub(r"\\\s+(?=[A-Za-z])", "", s)
     s = re.sub(r"\\displaystyle\b", "", s)
     s = re.sub(r"\\ce\{([^{}]+)\}", lambda m: _convert_chem_mhchem(m.group(1)), s)
     return s.strip()
@@ -197,14 +200,33 @@ def render_latex_math_in_html(html_str: str) -> tuple[str, int]:
 
 
 APPENDIX_TITLES = {
-    "pl": ("Załącznik: Glosariusz pojęć", "Załącznik: Glosariusz (uzupełnienie Indeksu)", "Oryginał", "Tłumaczenie"),
-    "en": ("Appendix: Glossary of Key Terms", "Appendix: Glossary (Index Supplement)", "Original", "Translation"),
+    "ar": ("ملحق: مسرد المصطلحات الرئيسية", "ملحق: مسرد المصطلحات (تكملة الفهرس)", "الأصل", "الترجمة"),
+    "bg": ("Приложение: Речник на термините", "Приложение: Речник (допълнение към показалеца)", "Оригинал", "Превод"),
+    "cs": ("Příloha: Slovníček pojmů", "Příloha: Slovníček (doplněk rejstříku)", "Originál", "Překlad"),
+    "da": ("Bilag: Ordliste", "Bilag: Ordliste (indekstillæg)", "Original", "Oversættelse"),
     "de": ("Anhang: Glossar", "Anhang: Glossar (Index-Ergänzung)", "Original", "Übersetzung"),
-    "fr": ("Annexe : Glossaire", "Annexe : Glossaire (Complément d'index)", "Original", "Traduction"),
+    "en": ("Appendix: Glossary of Key Terms", "Appendix: Glossary (Index Supplement)", "Original", "Translation"),
     "es": ("Apéndice: Glosario", "Apéndice: Glosario (Suplemento del índice)", "Original", "Traducción"),
+    "fi": ("Liite: Sanasto", "Liite: Sanasto (hakemistoliite)", "Alkuperäinen", "Käännös"),
+    "fr": ("Annexe : Glossaire", "Annexe : Glossaire (Complément d'index)", "Original", "Traduction"),
+    "he": ("נספח: מילון מונחים", "נספח: מילון מונחים (תוספת למפתח)", "מקור", "תרגום"),
+    "hi": ("परिशिष्ट: प्रमुख शब्दों की शब्दावली", "परिशिष्ट: शब्दावली (अनुक्रमणिका पूरक)", "मूल शब्द", "अनुवाद"),
+    "hr": ("Dodatak: Pojmovnik", "Dodatak: Pojmovnik (dopuna kazala)", "Izvornik", "Prijevod"),
+    "hu": ("Függelék: Fogalomtár", "Függelék: Fogalomtár (tárgymutató-kiegészítés)", "Eredeti", "Fordítás"),
     "it": ("Appendice: Glossario", "Appendice: Glossario (Supplemento all'indice)", "Originale", "Traduzione"),
+    "ja": ("付録：用語集", "付録：用語集（索引補遺）", "原語", "訳語"),
+    "ko": ("부록: 주요 용어집", "부록: 용어집 (색인 보충)", "원어", "번역"),
+    "nl": ("Bijlage: Begrippenlijst", "Bijlage: Begrippenlijst (indexaanvulling)", "Origineel", "Vertaling"),
+    "no": ("Vedlegg: Ordliste", "Vedlegg: Ordliste (indekstillegg)", "Original", "Oversettelse"),
+    "pl": ("Załącznik: Glosariusz pojęć", "Załącznik: Glosariusz (uzupełnienie Indeksu)", "Oryginał", "Tłumaczenie"),
+    "pt": ("Apêndice: Glossário", "Apêndice: Glossário (Suplemento do índice)", "Original", "Tradução"),
+    "ro": ("Anexă: Glosar de termeni", "Anexă: Glosar (supliment la index)", "Original", "Traducere"),
     "ru": ("Приложение: Глоссарий терминов", "Приложение: Глоссарий (дополнение к указателю)", "Оригинал", "Перевод"),
+    "sk": ("Príloha: Slovník pojmov", "Príloha: Slovník (doplnok registra)", "Originál", "Preklad"),
+    "sv": ("Bilaga: Ordlista", "Bilaga: Ordlista (indextillägg)", "Original", "Översättning"),
     "th": ("ภาคผนวก: อภิธานศัพท์", "ภาคผนวก: อภิธานศัพท์ (ส่วนเสริมดัชนี)", "ต้นฉบับ", "คำแปล"),
+    "tr": ("Ek: Terimler Sözlüğü", "Ek: Terimler Sözlüğü (Dizin Eki)", "Özgün", "Çeviri"),
+    "uk": ("Додаток: Глосарій термінів", "Додаток: Глосарій (доповнення до покажчика)", "Оригінал", "Переклад"),
     "vi": ("Phụ lục: Bảng thuật ngữ", "Phụ lục: Bảng thuật ngữ (Bổ sung chỉ mục)", "Bản gốc", "Bản dịch"),
     "zh": ("附录：术语表", "附录：术语表（索引补充）", "原文", "译文"),
 }

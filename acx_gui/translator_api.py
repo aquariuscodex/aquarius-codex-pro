@@ -66,13 +66,14 @@ from acx_gui.translator_config import (
     test_engine_chat,
     verify_activation_key_online,
 )
+from acx_gui.local_models import LocalModelsMixin
 from acx_gui.ui_loader import load_ui_html
 
 logger = logging.getLogger(__name__)
 
 HTML_UI = load_ui_html("translator")
 
-class HermesAPI:
+class HermesAPI(LocalModelsMixin):
     def __init__(self):
         self._window = None
         self._process = None
@@ -1015,21 +1016,60 @@ class HermesAPI:
             f.write(DEFAULT_PROMPT_TEMPLATE_TXT)
         return {"ok": True, "prompt_template": DEFAULT_PROMPT_TEMPLATE_TXT}
 
-    def answer_book_profile(self, answer_path: str, accept: list) -> dict:
-        """v1.8.1: odpowiedź z okna „Profil książki” (audyt Vision) — plik czytany przez tłumacza."""
+    def answer_book_profile(self, answer_path: str, accept: list, tools: dict | None = None, mode: str = "") -> dict:
+        """v1.8.1 / v2.2: odpowiedź z okna „Profil książki” (audyt Vision + tryb AUTO/MANUAL i narzędzia ON/OFF)."""
         try:
             ap = os.path.abspath(str(answer_path or ""))
             if not ap.endswith("_profile_answer.json") or not os.path.isdir(os.path.dirname(ap)):
                 return {"ok": False}
             allowed = {"start_p1", "start_p2", "scientific", "no_toc_numbers", "careful_filters", "translate_image_labels"}
+            allowed_tools = {
+                "vision_direct_latex",
+                "docling_ocr",
+                "pdf_script_restore",
+                "careful_filters",
+                "vector_crop",
+                "aiocr_labels",
+                "skip_dense_charts",
+            }
             keys = [str(k) for k in (accept or []) if str(k) in allowed]
+            clean_tools: dict[str, bool] = {}
+            if isinstance(tools, dict):
+                for tk, tv in tools.items():
+                    if str(tk) in allowed_tools and isinstance(tv, bool):
+                        clean_tools[str(tk)] = tv
+            chosen_mode = "auto" if str(mode or "").strip().lower() == "auto" else ("manual" if str(mode or "").strip().lower() == "manual" else "")
+            if chosen_mode in ("auto", "manual"):
+                self._cfg["vision_audit_control"] = chosen_mode
+                save_config(self._cfg)
+            payload_out: dict = {"accept": keys}
+            if clean_tools:
+                payload_out["tools"] = clean_tools
+            if chosen_mode:
+                payload_out["mode"] = chosen_mode
             tmp = ap + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"accept": keys}, f)
+                json.dump(payload_out, f)
             os.replace(tmp, ap)
-            return {"ok": True}
+            return {"ok": True, "mode": chosen_mode or self._cfg.get("vision_audit_control", "auto")}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    def set_vision_audit_control(self, mode: str) -> dict:
+        """Przełącznik trybu Audytu Vision: 'auto' (autonomiczny) lub 'manual' (ręczny wybór narzędzi ON/OFF)."""
+        val = "manual" if str(mode or "").strip().lower() == "manual" else "auto"
+        self._cfg["vision_audit_control"] = val
+        save_config(self._cfg)
+        return {"ok": True, "vision_audit_control": val}
+
+    def set_ui_scale(self, scale: str) -> dict:
+        """Zapisuje wybraną skalę interfejsu ('auto', '85', '90', '100', '110')."""
+        s = str(scale or "auto").strip().lower()
+        if s not in ("auto", "85", "90", "95", "100", "110"):
+            s = "auto"
+        self._cfg["ui_scale"] = s
+        save_config(self._cfg)
+        return {"ok": True, "ui_scale": s}
 
     def answer_audit_mode(self, answer_path: str, mode: str) -> dict:
         """PRO 6: wybór trybu audytu (full / fast) dla dużych książek (> 800 stron)."""
@@ -1099,6 +1139,7 @@ class HermesAPI:
         from acx_core.shared.book_plan import load_book_plan_pair
 
         autopilot = bool(self._cfg.get("autopilot", True))
+        vision_ctrl = "manual" if str(self._cfg.get("vision_audit_control", "auto")).lower() == "manual" else "auto"
         pause_ans = getattr(self, "_pause_answer_path", "") or ""
         paused_stage = getattr(self, "_paused_stage_id", "") or ""
         is_paused = bool(paused_stage and pause_ans and getattr(self, "_process", None) is not None)
@@ -1109,6 +1150,7 @@ class HermesAPI:
                 "ok": True,
                 "has_plan": False,
                 "autopilot": autopilot,
+                "vision_audit_control": vision_ctrl,
                 "paused": is_paused,
                 "paused_stage": paused_stage,
                 "backup_dir": "",
@@ -1127,6 +1169,7 @@ class HermesAPI:
                 "ok": True,
                 "has_plan": False,
                 "autopilot": autopilot,
+                "vision_audit_control": vision_ctrl,
                 "paused": is_paused,
                 "paused_stage": paused_stage,
                 "backup_dir": bdir,
@@ -1140,6 +1183,7 @@ class HermesAPI:
             "ok": True,
             "has_plan": True,
             "autopilot": autopilot,
+            "vision_audit_control": vision_ctrl,
             "paused": is_paused,
             "paused_stage": paused_stage,
             "backup_dir": bdir,
@@ -1150,6 +1194,21 @@ class HermesAPI:
             "total_chunks": int(plan.get("total_chunks") or 0),
             "stages": list(plan.get("stages") or []),
         }
+
+    def set_plan_stage_tool(self, stage_id: str, tool_key: str, enabled: bool, target_lang: str = "") -> dict:
+        """Tryb MANUAL w zakładce Plan książki: włącza lub wygasza wybrane narzędzie dla etapu 2X."""
+        from acx_core.shared.book_plan import load_book_plan_pair, set_stage_tool_override
+
+        bdir = self._find_book_plan_dir(target_lang=target_lang)
+        if not bdir:
+            return {"ok": False, "error": "Nie znaleziono planu książki."}
+        md_path = os.path.join(bdir, "plan_ksiazki_etapy.md")
+        js_path = os.path.join(bdir, "plan_ksiazki.json")
+        plan = load_book_plan_pair(md_path, js_path)
+        if not plan:
+            return {"ok": False, "error": "Nie można odczytać planu książki."}
+        set_stage_tool_override(plan, str(stage_id or ""), str(tool_key or ""), bool(enabled), md_path=md_path, json_path=js_path)
+        return self.get_book_plan(target_lang=target_lang)
 
     def set_autopilot(self, enabled: bool) -> dict:
         """PRO 6 (Podetap 5A): przełącznik Autopilot wł./wył."""
@@ -1638,6 +1697,8 @@ class HermesAPI:
         env["AQUARIUS_DYNAMIC_GLOSSARY_AI"] = "1" if payload.get("dynamic_glossary_ai", True) else "0"
         env["AQUARIUS_AI_IMAGE_CAPTIONING"] = "1" if payload.get("ai_image_captioning", True) else "0"
         env["AQUARIUS_VISION_AUDIT"] = "1" if payload.get("vision_audit", True) else "0"
+        _v_ctrl = str(payload.get("vision_audit_control") or self._cfg.get("vision_audit_control", "auto") or "auto").strip().lower()
+        env["AQUARIUS_VISION_AUDIT_CONTROL"] = "manual" if _v_ctrl == "manual" else "auto"
         _img_ocr = str(payload.get("image_ocr_engine", self._cfg.get("image_ocr_engine", "off")) or "off").strip().lower()
         _img_ocr = _img_ocr if _img_ocr in ("rapidocr", "aiocr") else "off"
         env["AQUARIUS_IMAGE_OCR"] = _img_ocr
@@ -1646,6 +1707,9 @@ class HermesAPI:
         _aiocr_dir = str(payload.get("aiocr_dir") or self._cfg.get("aiocr_dir") or "").strip()
         if _aiocr_dir:
             env["AQUARIUS_AIOCR_DIR"] = _aiocr_dir
+        _eyes = str(self._cfg.get("aiocr_vision_model") or "").strip()
+        if _eyes:  # empty = the default of AIOCR's own set
+            env["AQUARIUS_AIOCR_VISION_MODEL"] = _eyes
         env["AQUARIUS_VISION_AUDIT_CONFIRM"] = "1"
         env["AQUARIUS_GLOSSARY_DIR"] = GLOSSARY_DIR
         env["AQUARIUS_GLOSSARY_PROFILE"] = (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip()
@@ -2309,6 +2373,16 @@ class HermesAPI:
             "dynamic_glossary_ai": bool(payload.get("dynamic_glossary_ai", True)),
             "ai_image_captioning": bool(payload.get("ai_image_captioning", True)),
             "vision_audit": bool(payload.get("vision_audit", True)),
+            "vision_audit_control": (
+                "manual"
+                if str(payload.get("vision_audit_control") or self._cfg.get("vision_audit_control", "auto")).strip().lower() == "manual"
+                else "auto"
+            ),
+            "ui_scale": (
+                str(payload.get("ui_scale") or self._cfg.get("ui_scale", "auto")).strip().lower()
+                if str(payload.get("ui_scale") or self._cfg.get("ui_scale", "auto")).strip().lower() in ("auto", "85", "90", "95", "100", "110")
+                else "auto"
+            ),
             "image_ocr_engine": (str(payload.get("image_ocr_engine") or "off").strip().lower()
                                  if str(payload.get("image_ocr_engine") or "off").strip().lower() in ("rapidocr", "aiocr") else "off"),
             "glossary_profile": (payload.get("glossary_profile") or self._cfg.get("glossary_profile", "default") or "default").strip(),

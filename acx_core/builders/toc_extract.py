@@ -277,31 +277,64 @@ def extract_text_toc_via_llm(pdf_path: str, expert_chain: list[dict], pages_only
         print(f"Skalibrowano przesunięcie numeracji stron: {page_offset:+d} str.")
 
     # Naprawa oczywistych literówek drukarskich w numerach stron (np. pag. 1144 -> 144, pag. 1147 -> 147)
+    # Bezpieczeństwo dla wycinków/próbek: nie ucinamy cyfr (np. 405 -> 5, 114 -> 14), gdy plik zawiera tylko
+    # fragment pełnej książki albo gdy dany tytuł w ogóle nie występuje na docelowej stronie.
     total_doc_pages = len(doc.pages)
     valid_pages = [
         (bp + page_offset) if (1 <= (bp + page_offset) <= total_doc_pages) else None
         for _, _, bp in raw_entries
     ]
-    for e_idx, (lvl, title, book_page) in enumerate(raw_entries):
-        pdf_page = book_page + page_offset
-        if 1 <= pdf_page <= total_doc_pages:
-            continue
-        prev_pg = next((valid_pages[k] for k in range(e_idx - 1, -1, -1) if valid_pages[k] is not None), 1)
-        next_pg = next((valid_pages[k] for k in range(e_idx + 1, len(raw_entries)) if valid_pages[k] is not None), total_doc_pages)
-        bp_str = str(book_page)
-        cands: list[int] = []
-        if len(bp_str) >= 3:
-            for cut_i in range(len(bp_str)):
-                c_str = bp_str[:cut_i] + bp_str[cut_i + 1:]
-                if c_str.isdigit():
-                    c_pdf = int(c_str) + page_offset
-                    if prev_pg <= c_pdf <= next_pg and 1 <= c_pdf <= total_doc_pages:
-                        cands.append(int(c_str))
-        if cands:
-            fixed_bp = min(cands, key=lambda c: abs((c + page_offset) - ((prev_pg + next_pg) / 2.0)))
-            print(f"🔧 Naprawiono literówkę numeru strony w Spisie treści: '{title}' (str. {book_page} → {fixed_bp}).")
-            raw_entries[e_idx] = [lvl, title, fixed_bp]
-            valid_pages[e_idx] = fixed_bp + page_offset
+    oob_count = sum(1 for v in valid_pages if v is None)
+    is_partial_excerpt = len(raw_entries) >= 6 and (oob_count / len(raw_entries)) >= 0.45
+    _page_norm_cache: dict[int, str] = {}
+
+    def _title_on_page(p_1based: int, title_txt: str) -> bool:
+        if p_1based not in _page_norm_cache:
+            try:
+                _page_norm_cache[p_1based] = _normalize_text(doc.pages[p_1based - 1].extract_text() or "")
+            except Exception:
+                _page_norm_cache[p_1based] = ""
+        ptxt = _page_norm_cache[p_1based]
+        if not ptxt:
+            return False
+        nt = _normalize_text(title_txt)
+        if nt and len(nt) >= 4 and nt in ptxt:
+            return True
+        toks = [w for w in nt.split() if len(w) >= 4]
+        return len(toks) >= 2 and all(w in ptxt for w in toks[:3])
+
+    if not is_partial_excerpt:
+        for e_idx, (lvl, title, book_page) in enumerate(raw_entries):
+            pdf_page = book_page + page_offset
+            if 1 <= pdf_page <= total_doc_pages:
+                continue
+            # Jeśli sąsiedni wpis również leży blisko poza zakresem (np. 405 i 414), to dalsza część książki, nie literówka
+            neighbor_oob_near = any(
+                0 <= k < len(raw_entries)
+                and valid_pages[k] is None
+                and abs(raw_entries[k][2] - book_page) <= 30
+                for k in (e_idx - 1, e_idx + 1)
+            )
+            if neighbor_oob_near:
+                continue
+            prev_pg = next((valid_pages[k] for k in range(e_idx - 1, -1, -1) if valid_pages[k] is not None), 1)
+            next_pg = next((valid_pages[k] for k in range(e_idx + 1, len(raw_entries)) if valid_pages[k] is not None), total_doc_pages)
+            has_next_valid = any(valid_pages[k] is not None for k in range(e_idx + 1, len(raw_entries)))
+            bp_str = str(book_page)
+            cands: list[int] = []
+            if len(bp_str) >= 3:
+                for cut_i in range(len(bp_str)):
+                    c_str = bp_str[:cut_i] + bp_str[cut_i + 1:]
+                    if c_str.isdigit():
+                        c_pdf = int(c_str) + page_offset
+                        if prev_pg <= c_pdf <= next_pg and 1 <= c_pdf <= total_doc_pages:
+                            if _title_on_page(c_pdf, title) or (has_next_valid and not _page_norm_cache.get(c_pdf, "")):
+                                cands.append(int(c_str))
+            if cands:
+                fixed_bp = min(cands, key=lambda c: abs((c + page_offset) - ((prev_pg + next_pg) / 2.0)))
+                print(f"🔧 Naprawiono literówkę numeru strony w Spisie treści: '{title}' (str. {book_page} → {fixed_bp}).")
+                raw_entries[e_idx] = [lvl, title, fixed_bp]
+                valid_pages[e_idx] = fixed_bp + page_offset
 
     calibrated = []
     skipped_oob = 0
@@ -504,6 +537,32 @@ def _extract_pypdf_toc(reader: PdfReader) -> list[list]:
     return toc
 
 
+def drop_absent_bookmarks(raw_toc: list[list], pdf_path: str, title_idx: int = 1) -> tuple[list[list], list[str]]:
+    """Files with pages cut out keep bookmarks such as "cover", "copyright page", "contents", all pointing at one page.
+    When 3 or more top-level bookmarks share a page, those whose title is not printed there are dropped (each would
+    become an empty chapter page). Returns (kept, dropped titles)."""
+    groups: dict[int, list[int]] = {}
+    for i, it in enumerate(raw_toc):
+        if int(it[0]) == 1:
+            groups.setdefault(int(it[2]), []).append(i)
+    drop: set[int] = set()
+    for page_no, idxs in groups.items():
+        if len(idxs) < 3:
+            continue
+        try:
+            page = PdfReader(pdf_path).pages[page_no - 1]
+            text = re.sub(r"[\W_]+", "", (page.extract_text() or "").lower())
+        except Exception:
+            continue
+        if len(text) < 40:
+            continue
+        found = [i for i in idxs if (t := re.sub(r"[\W_]+", "", str(raw_toc[i][min(title_idx, len(raw_toc[i]) - 1)]).lower())) and t in text]
+        keep = found or [idxs[0]]
+        # a bookmark with its own sub-entries is a real part of the book
+        drop.update(i for i in idxs if i not in keep and not (i + 1 < len(raw_toc) and int(raw_toc[i + 1][0]) > 1))
+    return [it for i, it in enumerate(raw_toc) if i not in drop], [str(raw_toc[i][1]) for i in sorted(drop)]
+
+
 def _extract_pdfium_toc(pdf_path: str) -> list[list]:
     """Odczytuje zakładki PDF bezpośrednio przez silnik PDFium (Chrome/Edge) — odporny na złożone drzewa stron."""
     toc: list[list] = []
@@ -624,7 +683,7 @@ def extract_and_translate_toc(
             return cached
         ok_cached, m_c, s_c = validate_pdf_toc_pages(pdf_path, cached, title_idx=3)
         if ok_cached:
-            return cached
+            return drop_absent_bookmarks(cached, pdf_path, title_idx=3)[0]
         print(f"⚠️ Zapisane zakładki w progress.json mają błędne numery stron ({m_c}/{s_c}) — odświeżam Spis treści przez PDFium...")
         for it in cached:
             if isinstance(it, list) and len(it) > 3 and it[3] and it[1]:
@@ -661,6 +720,10 @@ def extract_and_translate_toc(
             except Exception:
                 logger.debug("Checking embedded PDF bookmarks failed", exc_info=True)
 
+    if raw_toc and not is_epub:
+        raw_toc, _absent = drop_absent_bookmarks(raw_toc, pdf_path)
+        if _absent:
+            print(f"🔖 Pominięto {len(_absent)} zakładek PDF bez treści w książce (strony, których w pliku nie ma): {', '.join(_absent[:8])}.")
     if raw_toc:
         src_label = "EPUB" if is_epub else "PDF"
         print(f"Znaleziono {len(raw_toc)} zakładek w {src_label}. Tłumaczenie na {target_lang_name}...")
@@ -852,6 +915,16 @@ def extract_source_book_title(file_path: str, epub_meta_title: str = "") -> str:
     return cleaned or base
 
 
+def _capitalize_book_title(title: str) -> str:
+    t = (title or "").strip()
+    if not t:
+        return t
+    # Capitalize leading lowercase letter unless camelCase brand like "iPhone" / "eBay"
+    if t[0].islower() and (len(t) == 1 or not t[1].isupper()):
+        return t[0].upper() + t[1:]
+    return t
+
+
 def translate_book_title(
     source_title: str,
     target_lang: str,
@@ -868,7 +941,7 @@ def translate_book_title(
             try:
                 tr_g = _google_translate_segment(source_title, target_lang).strip()
                 if 1 <= len(tr_g) <= 140:
-                    return tr_g
+                    return _capitalize_book_title(tr_g)
             except Exception:
                 continue
 
@@ -913,7 +986,7 @@ def translate_book_title(
                     r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9\u0400-\u04FF\u4e00-\u9fff\u0600-\u06FF\u0E00-\u0E7F\u1E00-\u1EFF\u0900-\u097F\u3040-\u30FF\uAC00-\uD7AF\u0590-\u05FF]",
                     first_line,
                 ):
-                    return first_line
+                    return _capitalize_book_title(first_line)
         except Exception as e:
             err_low = str(e).lower()
             if not eng["api_url"].lower().startswith("http://") and ("timed out" in err_low or isinstance(e, TimeoutError)):

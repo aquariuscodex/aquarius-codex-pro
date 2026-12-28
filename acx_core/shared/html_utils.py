@@ -117,7 +117,7 @@ def _strip_leading_chapter_num(norm_text: str) -> str:
 
 def _strip_existing_toc_number(title: str) -> str:
     s = (title or "").strip()
-    s = re.sub(r"^\s*\d+(?:\.\d+)*\s*[\.\)\-–—:]\s+", "", s)
+    s = re.sub(r"^\s*(?:\d+(?:\.\d+)+\.?|\d+\s*[\.\)\-–—:])\s+", "", s)
     return s.strip()
 
 

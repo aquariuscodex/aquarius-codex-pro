@@ -28,7 +28,7 @@ def _compute_image_sig(img_path: str) -> tuple[int, int, tuple[float, ...], floa
     if not img_path or not os.path.isfile(img_path):
         return None
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
 
         def _dh(pil_g):
             px = pil_g.resize((9, 8), Image.Resampling.BILINEAR).tobytes()
@@ -48,7 +48,8 @@ def _compute_image_sig(img_path: str) -> tuple[int, int, tuple[float, ...], floa
             cropped = gray.crop((mx, my, max(mx + 4, w - mx), max(my + 4, h - my)))
             center_h = _dh(cropped)
             grid16 = tuple(float(v) for v in cropped.resize((16, 16), Image.Resampling.BILINEAR).tobytes())
-            return (full_h, center_h, grid16, aspect)
+            fine = ImageOps.autocontrast(cropped).resize((32, 32), Image.Resampling.BOX).tobytes()
+            return (full_h, center_h, grid16, aspect, fine)
     except Exception:
         return None
 
@@ -79,6 +80,30 @@ def _shift_tolerant_corr16(g1: tuple[float, ...], g2: tuple[float, ...]) -> floa
     return best_corr
 
 
+def _same_picture(f1: bytes, f2: bytes) -> bool:
+    """Second look at a suspected copy: 32x32 detail with a shift of up to 3 px. Two different drawn portraits agree in
+    the coarse signature (dark hair, white sheet) but not here; a cropped or recompressed copy still does."""
+    if not f1 or not f2:
+        return True
+    a = [f1[r * 32 + c] for r in range(3, 29) for c in range(3, 29)]
+    am = sum(a) / len(a)
+    a0 = [v - am for v in a]
+    an = math.sqrt(sum(v * v for v in a0))
+    for dy in range(-3, 4):
+        for dx in range(-3, 4):
+            b = [f2[(r + dy) * 32 + c + dx] for r in range(3, 29) for c in range(3, 29)]
+            bm = sum(b) / len(b)
+            bn = math.sqrt(sum((v - bm) ** 2 for v in b))
+            if an < 1e-6 or bn < 1e-6:
+                return True
+            if sum(x * (y - bm) for x, y in zip(a0, b)) / (an * bn) >= _SAME_PICTURE_CORR:
+                return True
+    return False
+
+
+_SAME_PICTURE_CORR = 0.55  # different pictures gave up to 0.40, cropped and recompressed copies at least 0.68
+
+
 def _is_duplicate_visual_sig(
     sig: tuple[int, int, tuple[float, ...], float] | None,
     seen_sigs: list[tuple[int, int, tuple[float, ...], float]],
@@ -87,17 +112,16 @@ def _is_duplicate_visual_sig(
     """Wykrywa identyczne oraz lekko przycięte/przesunięte kopie tego samego zdjęcia (bez usuwania różnych klatek ruchu)."""
     if sig is None:
         return False
-    fh, ch, g16, asp = sig
-    for pfh, pch, pg16, pasp in seen_sigs:
-        if (fh ^ pfh).bit_count() <= max_dist:
-            return True
+    fh, ch, g16, asp = sig[:4]
+    for prev in seen_sigs:
+        pfh, pch, pg16, pasp = prev[:4]
         asp_ratio = min(asp, pasp) / max(asp, pasp, 0.01)
-        if (ch ^ pch).bit_count() <= 10 and asp_ratio >= 0.72:
-            return True
-        if asp_ratio >= 0.72:
+        alike = (fh ^ pfh).bit_count() <= max_dist or ((ch ^ pch).bit_count() <= 10 and asp_ratio >= 0.72)
+        if not alike and asp_ratio >= 0.72:
             corr = _shift_tolerant_corr16(g16, pg16)
-            if corr >= 0.935 or (corr >= 0.905 and (ch ^ pch).bit_count() <= 18):
-                return True
+            alike = corr >= 0.935 or (corr >= 0.905 and (ch ^ pch).bit_count() <= 18)
+        if alike and _same_picture(sig[4] if len(sig) > 4 else b"", prev[4] if len(prev) > 4 else b""):
+            return True
     return False
 
 
@@ -173,6 +197,7 @@ def relocate_html_images(
     page_range: tuple[int, int] = (0, 0),
     global_seen_sigs: list | None = None,
     docling_pics: list[dict] | None = None,
+    skipped_pages: set[int] | None = None,
 ) -> str:
     soup = BeautifulSoup(html_str, "html.parser")
     html_dir = os.path.dirname(html_file_path)
@@ -185,6 +210,20 @@ def relocate_html_images(
     # Mając mapę obrazków (strona + ramka każdego slotu) przypisujemy grafiki tylko do slotów ich własnej strony.
     _slots = soup.find_all("div", class_="docling-image-slot")
     _p_start = page_range[0] if page_range else 0
+    _p_end_cfg = page_range[1] if (page_range and page_range[1] >= _p_start) else _p_start
+    _skip_set = set(skipped_pages or ())
+    _active_pages = (
+        [p for p in range(_p_start, _p_end_cfg + 1) if p not in _skip_set]
+        if _p_start > 0 else []
+    )
+
+    def _resolve_docling_page(rel_pg: int) -> int:
+        if rel_pg <= 0:
+            return 0
+        if _active_pages and 1 <= rel_pg <= len(_active_pages):
+            return _active_pages[rel_pg - 1]
+        return _p_start + rel_pg - 1
+
     if docling_pics and _slots and _p_start > 0:
         n_s, n_d = len(_slots), len(docling_pics)
         if n_s == n_d:
@@ -203,7 +242,7 @@ def relocate_html_images(
             for i in range(n_s):
                 d = docling_pics[_map[i]]
                 pg = int(d.get("page") or 0)
-                s_pages.append(_p_start + pg - 1 if pg > 0 else 0)
+                s_pages.append(_resolve_docling_page(pg))
                 bb = d.get("bbox")
                 try:
                     w_b, h_b = abs(float(bb[2]) - float(bb[0])), abs(float(bb[1]) - float(bb[3]))
@@ -305,6 +344,8 @@ def relocate_html_images(
     # Rozmieszczenie pozostałych zdjęć proporcjonalnie wg numeru strony (zamiast zrzutu na sam koniec paczki)
     p_start, p_end = page_range
     body_paras = [p for p in soup.find_all("p") if p.parent is not None and not p.find_parent("figure") and len(p.get_text(strip=True)) > 0]
+    last_inserted_after: dict[int, object] = {}
+    used_dp_indices: set[int] = set()
     for leftover_file in fallback_queue:
         if leftover_file in used_files:
             continue
@@ -339,11 +380,25 @@ def relocate_html_images(
             cap_p = next((p for p in _all_ps if len(p.get_text(" ", strip=True)) <= 220 and _cap_rx.match(p.get_text(" ", strip=True))), None)
             if cap_p is not None:
                 # etykiety osi/rysunku wyciągnięte jako tekst („-3 -2 -1 0 1”, „50”, „x”) tuż nad podpisem — usuwamy
+                # WAŻNE: nigdy nie usuwamy prawdziwych wzorów/równań LaTeX (np. $$y = \frac{1}{10}x^2 + C.$$)
                 prev = cap_p.find_previous_sibling()
                 n_junk = 0
                 while prev is not None and getattr(prev, "name", None) == "p" and n_junk < 20:
+                    if prev.find(["svg", "math", "img"]):
+                        break
                     pt = prev.get_text(" ", strip=True)
-                    if pt and len(pt) <= 40 and re.fullmatch(r"[\s\d\-−–.,:;()$\\{}^_/=+a-zA-Zα-ωΔθ]*", pt) and len(re.findall(r"[^\W\d_]{3,}", pt)) <= 1:
+                    if (
+                        "$$" in pt
+                        or "\\[" in pt
+                        or "\\(" in pt
+                        or "\\frac" in pt
+                        or "\\int" in pt
+                        or "\\sqrt" in pt
+                        or ("$" in pt and "=" in pt)
+                        or ("=" in pt and len(pt) >= 8)
+                    ):
+                        break
+                    if pt and len(pt) <= 40 and re.fullmatch(r"[\s\d\-−–.,:;()^_/=+a-zA-Zα-ωΔθ]*", pt) and len(re.findall(r"[^\W\d_]{3,}", pt)) <= 1:
                         nxt = prev.find_previous_sibling()
                         prev.decompose()
                         prev = nxt
@@ -368,14 +423,22 @@ def relocate_html_images(
                 # v2.0: jeśli Docling zapisał współrzędną y grafiki na stronie, kotwiczymy dokładnie po jej pozycji y (0..1)
                 y_norm = 0.85
                 if docling_pics:
-                    rel_pg = img_pg - p_start + 1
-                    for dp in docling_pics:
-                        if int(dp.get("page") or 0) in (rel_pg, img_pg):
+                    for dp_i, dp in enumerate(docling_pics):
+                        if dp_i in used_dp_indices:
+                            continue
+                        dp_pg = int(dp.get("page") or 0)
+                        if _resolve_docling_page(dp_pg) == img_pg or dp_pg == img_pg:
                             yr = compute_figure_y_ratio(dp.get("bbox"))
                             if yr is not None:
                                 y_norm = yr
+                                used_dp_indices.add(dp_i)
                                 break
-                ratio = (img_pg - p_start + y_norm) / max(1.0, float(p_end - p_start + 1))
+                if _active_pages and img_pg in _active_pages:
+                    eff_pos = _active_pages.index(img_pg)
+                    eff_span = max(1.0, float(len(_active_pages)))
+                    ratio = (eff_pos + y_norm) / eff_span
+                else:
+                    ratio = (img_pg - p_start + y_norm) / max(1.0, float(p_end - p_start + 1))
                 t_idx = max(0, min(len(body_paras) - 1, int(round(ratio * (len(body_paras) - 1)))))
                 # Jeśli w pobliżu jest krótki akapit podpisu (np. 'Si-Fu Baker...', 'Mistrz Yang...'), przypnij zdjęcie tuż przed nim
                 for cand_i in range(max(0, t_idx - 2), min(len(body_paras), t_idx + 3)):
@@ -389,7 +452,9 @@ def relocate_html_images(
                         inserted = True
                         break
                 if not inserted:
-                    body_paras[t_idx].insert_after(zone)
+                    anchor = last_inserted_after.get(t_idx, body_paras[t_idx])
+                    anchor.insert_after(zone)
+                    last_inserted_after[t_idx] = zone
                     inserted = True
         if not inserted:
             soup.append(zone)

@@ -120,6 +120,18 @@ AUTOPILOT = os.environ.get("AQUARIUS_AUTOPILOT", os.environ.get("AUTOPILOT", "1"
 # GUI pokazuje okno „Profil książki” i odsyła wybór plikiem; bez GUI zalecenia stosowane od razu
 VISION_AUDIT_CONFIRM = os.environ.get("AQUARIUS_VISION_AUDIT_CONFIRM", "0").strip() == "1"
 VISION_AUDIT_CONFIRM_TIMEOUT = 120
+# Audyt Vision 2.0: tryb sterowania narzędziami ("auto" = w 100% autonomiczny dobór i wygaszanie narzędzi,
+# "manual" = okno wyboru i ręczne przełączniki ON/OFF dla użytkownika)
+VISION_AUDIT_CONTROL = (
+    "manual"
+    if os.environ.get("AQUARIUS_VISION_AUDIT_CONTROL", "auto").strip().lower() == "manual"
+    else "auto"
+)
+# Flagi narzędzi sterowane dynamicznie przez Reżysera per książka i per etap 2A..2N:
+VECTOR_CROP_ENABLED = os.environ.get("AQUARIUS_VECTOR_CROP", "1").strip() != "0"
+SKIP_DENSE_CHARTS = os.environ.get("AQUARIUS_SKIP_DENSE_CHARTS", "1").strip() != "0"
+STAGE_VISION_DIRECT_LATEX = False  # gdy >=50% stron etapu ma wzory -> od razu Vision+LaTeX (wygasza wolne wzory Doclinga)
+STAGE_QG_PROFILE = ""              # "prose" | "scientific_calc" | "manual_steps" | "catalog_citations"
 
 
 _TOC_NUMBERS_FROM_ORIGINAL = False

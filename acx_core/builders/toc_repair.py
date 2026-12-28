@@ -489,10 +489,30 @@ def _count_printed_toc_entries(pdf_path: str) -> int:
         reader = PdfReader(pdf_path)
         total_p = len(reader.pages)
         cnt = 0
+        in_range_cnt = 0
+        far_oob_cnt = 0
         for pg in sorted(toc_extract._TEXT_TOC_PAGES):
             for ln in (reader.pages[pg - 1].extract_text() or "").splitlines():
-                if _is_toc_entry_line(ln.strip(), max_page=total_p, allow_single_space=True):
+                s = ln.strip()
+                if re.fullmatch(
+                    r"(?:chapter|rozdział|part|część|section|unit|book|volume|tom|глава|часть)\s+\d{1,4}",
+                    s,
+                    flags=re.IGNORECASE,
+                ):
+                    continue
+                if _is_toc_entry_line(s, max_page=total_p, allow_single_space=True):
                     cnt += 1
+                    m_num = re.search(r"(\d{1,4})\s*$", s)
+                    if m_num:
+                        p_num = int(m_num.group(1))
+                        if p_num <= total_p:
+                            in_range_cnt += 1
+                        elif p_num > total_p + 25:
+                            far_oob_cnt += 1
+        # Sample/excerpt PDF containing the full printed TOC of a much larger book:
+        # count only entries whose target pages fall within this PDF slice.
+        if cnt >= 5 and far_oob_cnt >= max(3, int(cnt * 0.5)):
+            return in_range_cnt
         return cnt
     except Exception:
         return 0
@@ -849,11 +869,26 @@ def audit_and_repair_toc(
     if toc_pages and allow_llm:
         try:
             _rd = PdfReader(input_pdf)
-            _toc_txt = " ".join(_normalize_text(_rd.pages[_p - 1].extract_text() or "") for _p in sorted(toc_pages)
-                                if 1 <= _p <= len(_rd.pages))
+            _total_p = len(_rd.pages)
+            _toc_entry_lines_norm: list[str] = []
+            for _p in sorted(toc_pages):
+                if not (1 <= _p <= _total_p):
+                    continue
+                for _ln in (_rd.pages[_p - 1].extract_text() or "").splitlines():
+                    _s = _ln.strip()
+                    if not _is_toc_entry_line(_s, max_page=_total_p, allow_single_space=True):
+                        continue
+                    _m_pg = re.search(r"(\d{1,4})\s*$", _s)
+                    if _m_pg and int(_m_pg.group(1)) > _total_p + 25:
+                        continue
+                    _toc_entry_lines_norm.append(_normalize_text(_strip_running_header_digits(_s)))
             _have = [_normalize_text(_strip_running_header_digits(str(it[3] if len(it) > 3 and it[3] else it[1]))) for it in toc]
-            rh_missing = [h for h in detect_running_headers(input_pdf)
-                          if len(h) >= 8 and h in _toc_txt and not any(x and (h in x or x in h) for x in _have)]
+            rh_missing = [
+                h for h in detect_running_headers(input_pdf)
+                if len(h) >= 8
+                and any(h == tl or (len(tl) <= len(h) + 12 and h in tl) for tl in _toc_entry_lines_norm)
+                and not any(x and (h in x or x in h) for x in _have)
+            ]
         except Exception:
             rh_missing = []
     # 1) spis niekompletny → odczyt wszystkich stron spisu + tłumaczenie tytułów

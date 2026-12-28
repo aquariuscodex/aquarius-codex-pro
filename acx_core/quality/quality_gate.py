@@ -73,12 +73,32 @@ _QG_ADDR_CODE_RE = re.compile(r"\b(?:[A-Z]{1,3}-\d{3,5}|\d{2}-\d{3}|\d{4,6}|[A-Z
 _QG_ADDR_TITLE_RE = re.compile(r"\b(?:Dr|Prof|Dipl|Ing|Inc|Ltd|GmbH|Str|Box|Tel|Fax)\b\.?")
 
 
+_QG_CATALOG_MARK_RE = re.compile(r"\b(?:f|ff|fol|k|ur|zm|str|p|pp|nr|ms|mss|dr|mr|pan|vol|tom)\b\.?", re.I)
+
+
 def _qg_looks_like_address_list(plain: str) -> bool:
     """v1.8.1: lista adresów / instytucji / nazw własnych („Prof. E. A. Muller, D-3400 Gottingen, West Germany”)
-    zostaje w oryginale — to nie jest nieprzetłumaczony tekst. Zwykła proza ma słowa funkcyjne i małe litery."""
+    oraz katalogi/rejestry nazwisk i numerów folii/stron zostają w oryginale — to nie jest błąd braku polskich znaków."""
     words = re.findall(r"[^\W\d_]{2,}", plain)
     if len(words) < 4:
         return False
+    # Rejestr nazwisk i numerów folii/stron rozdzielony średnikami (np. katalog rękopisów)
+    from acx_core import runtime as _rt_qg
+    _is_cat_prof = getattr(_rt_qg, "STAGE_QG_PROFILE", "") == "catalog_citations"
+    _min_cat = 2 if _is_cat_prof else 3
+    semicolons = plain.count(";")
+    nums = len(re.findall(r"\b\d{1,4}\b", plain))
+    if semicolons >= _min_cat and nums >= _min_cat:
+        long_w = [w for w in words if len(w) >= 3 and w.lower() not in ("pan", "sir", "von", "van", "del", "der", "den", "des", "und", "the", "and", "for")]
+        en_hits = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"])
+        if long_w and sum(1 for w in long_w if w[0].isupper()) / len(long_w) >= 0.55 and en_hits <= max(2, len(words) // 15):
+            if len(_QG_CATALOG_MARK_RE.findall(plain)) >= _min_cat:
+                return True
+    folio_refs = len(re.findall(r"\bf{1,2}\.\s*(?:\d+\s*[ab]?\b|[;,.]|$)", plain, flags=re.IGNORECASE))
+    if semicolons >= _min_cat and folio_refs >= _min_cat:
+        en_hits = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"])
+        if en_hits <= 1:
+            return True
     stop = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"] or w.lower() in _LANG_STOPWORDS["pl"])
     if stop > max(2, len(words) // 8):
         return False
@@ -168,8 +188,13 @@ def _qg_check_block_lang(text: str, src_words: set[str], target_lang: str) -> st
             return "NO_PL"
 
     if src_words and len(plain) >= 110:
-        # v1.7.9: liczby rzymskie to nie słowa; akapit z nazwami własnymi ma obok nich słowa przetłumaczone
-        out_words = {w for w in words if len(w) >= 4 and not re.fullmatch(r"[ivxlcdm]+", w)}
+        # v1.7.9: liczby rzymskie i nazwy własne z wielkiej litery nie są dowodem braku tłumaczenia
+        lower_tokens = [
+            w.lower()
+            for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", plain)
+            if not re.fullmatch(r"[ivxlcdm]+", w.lower())
+        ]
+        out_words = set(lower_tokens)
         if len(out_words) >= 10:
             overlap = len(src_words & out_words) / len(out_words)
             new_set = out_words - src_words
@@ -214,10 +239,22 @@ def _qg_check_language_by_paragraphs(
         p.get_text(" ", strip=True) for p in soup.find_all(["p", "li"])
         if p.get_text(" ", strip=True) and not any(id(par) in _ids for par in p.parents)
     ]
-    # v1.8.1: do zbieżności z oryginałem nie liczymy adresów www/e-mail ani wyrazów z wielkiej litery (nazwy własne)
-    _ov_plain = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", html_plain)
+    eval_p_qg = [
+        t for idx_t, t in enumerate(all_p_qg)
+        if not _is_citation_text(t)
+        and not _qg_looks_like_address_list(t)
+        and not (
+            len(t) <= 260
+            and t.lstrip()[:1] in ('„', '"', '«', '“')
+            and idx_t + 1 < len(all_p_qg)
+            and len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", all_p_qg[idx_t + 1])) >= 2
+        )
+    ]
+    eval_plain = " ".join(eval_p_qg).strip() if eval_p_qg else ""
+    # v1.8.1: do zbieżności z oryginałem nie liczymy adresów www/e-mail, bloków katalogowych/cytatów ani wyrazów z wielkiej litery
+    _ov_plain = re.sub(r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?", " ", eval_plain)
     _ov_words = {w.lower() for w in re.findall(r"(?<![\w])[a-zà-öø-ÿąćęłńóśźż][A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", _ov_plain)}
-    cit_share = (sum(1 for t in all_p_qg if _is_citation_text(t)) / len(all_p_qg)) if all_p_qg else 0.0
+    cit_share = ((len(all_p_qg) - len(eval_p_qg)) / len(all_p_qg)) if all_p_qg else 0.0
     tgt_prof = get_script_profile(target_lang)
     if len(html_plain) >= 90 and cit_share < 0.5:  # v1.7.6 (T5): paczka-bibliografia pomija miarę całościową
         if tgt_prof["is_non_latin"]:
@@ -266,6 +303,15 @@ def _qg_check_language_by_paragraphs(
     flagged: set[int] = set()
     for idx_p, txt in enumerate(p_texts):
         hit = _qg_check_block_lang(txt, src_words, target_lang)
+        if (
+            hit == "ORIG"
+            and len(txt) <= 260
+            and txt.lstrip()[:1] in ('„', '"', '«', '“')
+            and idx_p + 1 < len(p_texts)
+            and not _qg_check_block_lang(p_texts[idx_p + 1], src_words, target_lang)
+        ):
+            # Quoted original title directly followed by its translation in the next block
+            hit = ""
         if hit:
             counts[hit] += 1
             flagged.add(idx_p)
@@ -295,7 +341,7 @@ def _qg_detect_duplicate_blocks(soup: BeautifulSoup) -> tuple[int, int, int]:
     blocks: list[tuple[str, set[str], bool, str]] = []
     heading_norms: list[str] = []
 
-    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p"]):
+    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p", "li"]):
         raw = tag.get_text(" ", strip=True)
         # v1.8.1: wzory LaTeX ($…$, $$…$$) nie liczą się do podobieństwa — różne wzory mają te same \text, \frac, 10^{n}
         norm = _normalize_text(re.sub(r"\$\$.*?\$\$|\$[^$]*\$", " ", raw, flags=re.S))
@@ -786,6 +832,18 @@ def _qg_audit_single_chunk(
 
     if _QG_ARTIFACT_HTML_RE.findall(raw_html):
         warn.append("wyciek tagów HTML")
+    # Detect proofreading sub-blocks that fell back to raw draft after all engines were rejected
+    _m_rej = re.search(r"<!--\s*ACX_PROOFREAD_REJECTED_BLOCKS:(\d+)\s*-->", raw_html)
+    if _m_rej:
+        _n_rej = int(_m_rej.group(1))
+        if _n_rej >= 2:
+            crit.append(f"ODRZUCONE POD-BLOKI KOREKTY AI ({_n_rej} szt. — surowy szkic)")
+        elif _n_rej == 1:
+            warn.append("odrzucony pod-blok korekty AI (1 szt. — surowy szkic)")
+    # Detect unmatched display-math delimiters ($$) left in chunk HTML
+    _odd_dd = sum(1 for _p in soup.find_all("p") if _p.get_text().count("$$") % 2 == 1)
+    if _odd_dd > 0:
+        warn.append(f"niedomknięte wzory blokowe $$: {_odd_dd}")
     if target_lang == "pl" and _QG_UNTRANSLATED_LABELS_RE.findall(html_plain):
         warn.append("nieprzetłumaczone etykiety")
     for p in soup.find_all("p"):

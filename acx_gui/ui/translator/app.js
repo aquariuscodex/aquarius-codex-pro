@@ -582,6 +582,7 @@
     const titleEl = document.getElementById('engine-cfg-title');
     if (titleEl) titleEl.textContent = t.engine_cfg_modal_title || '⚙️ AI Engine Configuration';
     modal.classList.add('open');
+    setTimeout(mdlRefresh, 150);
   }
 
   function closeEngineModal() {
@@ -676,7 +677,15 @@
       pr_profile_mini: [t.tip_pr_profile_mini_title || '📜 Active glossary\\ profile', t.tip_pr_profile_mini_body || 'Select which reusable rules.txt & prompt_template.txt profile the AI Teacher uses for this book.'],
       typo_btn: [t.tip_typo_title || '🔤 Book Font & Chapter Style', t.tip_typo_body || 'Choose font family, body text size, chapter heading size, bold, and underline (applies to PDF & EPUB 3).'],
       img_cap: [t.tip_img_cap_title || '🖼️ AI Image Captioning (Vision)', t.tip_img_cap_body || 'Generates short captions ONLY for images that have no original author caption and no embedded text. Existing captions stay 1:1 untouched.'],
-      vision_audit: [t.tip_vision_audit_title || '👁️ Vision Audit of the book', t.tip_vision_audit_body || 'Before translating, a vision model looks at ~20 pages and recommends settings for this book type. You confirm them in a window before the start.'],
+      vision_audit: [t.tip_vision_audit_title || '👁️ Vision Audit of the book', t.tip_vision_audit_body || 'Before translation a vision model inspects the book pages: detects cover, TOC, formulas, tables, scans and illustrations, builds homogeneous ranges and autonomously activates/extinguishes pipeline tools per stage.'],
+      vision_audit_ctrl: [
+        t.tip_vision_ctrl_title || '🤖 AUTO / 🎛️ MANUAL — Vision Audit tool control',
+        t.tip_vision_ctrl_body || '🤖 AUTO (default): Vision Audit autonomously activates needed tools (e.g. direct Vision+LaTeX when ≥50% pages have formulas) and extinguishes unneeded ones — zero popups.\n🎛️ MANUAL: opens the tool matrix window and lets you toggle tools ON/OFF yourself (before start or per stage in Book Plan).'
+      ],
+      ui_scale: [
+        t.tip_ui_scale_title || '🔍 Program UI Scale',
+        t.tip_ui_scale_body || 'Auto: scales the entire interface smoothly when the window is not maximized so no option hides off-screen.\n85%–110%: fixed zoom level (Ctrl + / Ctrl - / Ctrl 0).'
+      ],
       img_ocr_rapid: [t.tip_rapidocr_title || '🔤 RapidOCR — text on illustrations', t.tip_rapidocr_body || 'Local OCR finds the exact position of every label (0 tokens); the AI model only translates the list of labels. Only letter pixels are replaced; an illustration is translated only as a whole. Requires: pip install rapidocr_onnxruntime. Turning it on turns AIOCR off.'],
       img_ocr_ai: [t.tip_aiocr_title || '🤖 AIOCR — text on illustrations (built-in)', t.tip_aiocr_body || 'Built-in AIOCR engine detects, translates (with the glossary), and replaces text on diagrams and charts. Requires a vision model (e.g. LM Studio); on error the original image is kept. Turning it on turns RapidOCR off.'],
       queue_manager: [_qL('tip_title'), _qL('tip_body')],
@@ -1295,10 +1304,18 @@
       o.innerHTML = '<b></b><small></small>';
       o.querySelector('b').textContent = name;
       o.querySelector('small').textContent = desc;
-      o.onclick = (e) => { e.stopPropagation(); setModeProfile(mode, p); menu.classList.remove('open'); };
+      o.onclick = (e) => { e.stopPropagation(); setModeProfile(mode, p); menu.classList.remove('open', 'open-up'); };
       menu.appendChild(o);
     });
+    menu.classList.remove('open-up');
     menu.classList.add('open');
+    try {
+      const panel = document.getElementById('panel-engine');
+      const mRect = menu.getBoundingClientRect();
+      const pRect = panel ? panel.getBoundingClientRect() : { bottom: window.innerHeight };
+      const limitBottom = Math.min(window.innerHeight - 8, pRect.bottom - 4);
+      if (mRect.bottom > limitBottom) menu.classList.add('open-up');
+    } catch (e) {}
   }
   // v1.7.9w: Tylko lokalny + szkic Google Translate. Rezerwa GCT: EKO — nigdy, STANDARD — za zgodą, PREMIUM — tak (z powiadomieniem)
   let GCT_HOME = null;
@@ -1715,8 +1732,11 @@
     setTxt('lbl-pill-reas', t.pill_no_think || 'No Think');
     setTxt('lbl-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pill-audit', t.pill_vision_audit || 'Vision Audit');
+    setTxt('opt-scale-auto', t.ui_scale_auto || 'Auto');
+    renderVisionAuditControlUI();
     setTxt('lbl-pill-rapidocr', t.pill_rapidocr || 'RapidOCR');
     setTxt('lbl-pill-aiocr', t.pill_aiocr || 'AIOCR');
+    mdlTexts();
     setTxt('btn-open-aiocr', t.btn_open_aiocr || '🖼️ Translate images (AIOCR)');
     setTxt('lbl-pr-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pr-pill-toc', t.pill_number_toc || 'TOC No.');
@@ -2188,6 +2208,8 @@
       dynamic_glossary_ai: document.getElementById('dynamic-glossary-ai')?.checked !== false,
       ai_image_captioning: document.getElementById('ai-image-captioning')?.checked !== false,
       vision_audit: document.getElementById('vision-audit')?.checked !== false,
+      vision_audit_control: STATE.vision_audit_control || 'auto',
+      ui_scale: STATE.ui_scale || 'auto',
       image_ocr_engine: currentImageOcr(),
       autopilot: STATE.autopilot !== false,
       glossary_profile: document.getElementById('glossary-profile')?.value || 'default',
@@ -2502,8 +2524,168 @@
   }
   function clearPasswordField() { document.getElementById('email-pass').value = ""; }
 
+  // Dziennik: przewinięty w górę zostaje w miejscu, a przycisk „Wróć na dół” znów włącza podążanie za końcem
+  let LOG_PINNED = true, LOG_POINTER = false;
+  function logInit(box) {
+    if (box._sticky) return;
+    box._sticky = true;
+    box.addEventListener('scroll', () => {
+      if (!box.clientHeight) return;   // zwinięty panel nie jest „przewinięciem w górę”
+      LOG_PINNED = (box.scrollHeight - box.scrollTop - box.clientHeight) <= 60;
+      document.getElementById('log-jump')?.classList.toggle('show', !LOG_PINNED);
+    });
+    box.addEventListener('pointerdown', () => { LOG_POINTER = true; });
+    window.addEventListener('pointerup', () => { LOG_POINTER = false; });
+    window.addEventListener('pointercancel', () => { LOG_POINTER = false; });
+  }
+  function logFollow(box) {
+    const sel = window.getSelection ? window.getSelection() : null;
+    const marking = !!(sel && !sel.isCollapsed && box.contains(sel.anchorNode));
+    if (LOG_PINNED && !LOG_POINTER && !marking) box.scrollTop = box.scrollHeight;
+    else document.getElementById('log-jump')?.classList.add('show');
+  }
+  function logToBottom() {
+    const box = document.getElementById('log-content');
+    window.getSelection()?.removeAllRanges();
+    LOG_PINNED = true;
+    box.scrollTop = box.scrollHeight;
+    document.getElementById('log-jump')?.classList.remove('show');
+  }
+
+  // ===== Karta graficzna i modele lokalne =====
+  const MDL = { t: 0, busy: false, st: null, ask: null, rows: [], skip: '' };
+  const mdlT = (k, v) => { let s = (STATE.i18n || {})['mdl_' + k] || k; Object.entries(v || {}).forEach(([a, b]) => { s = s.split('{' + a + '}').join(b); }); return s; };
+  const mdlGB = m => (m / 1024).toFixed(1).replace('.', STATE.gui_lang === 'pl' || STATE.gui_lang === 'ru' ? ',' : '.');
+  const mdlEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const mdlSame = (a, b) => { const f = x => String(x || '').trim().toLowerCase().replace(/:\d+$/, ''); a = f(a); b = f(b); return !!a && !!b && (a === b || a.endsWith('/' + b) || b.endsWith('/' + a)); };
+  const mdlUrl = () => { const u = (document.getElementById('api-url')?.value || '').trim(); return u.toLowerCase().startsWith('http://') ? u : ''; };
+
+  function mdlTexts() {
+    const set = (id, k) => { const e = document.getElementById(id); if (e) e.textContent = mdlT(k); };
+    set('mdl-title', 'title'); set('mdl-gpu-n', 'gpu'); set('mdl-ram-n', 'ram'); set('mdl-aiocr-title', 'aiocr'); set('mdl-eyes-lbl', 'eyes'); set('mdl-text-lbl', 'text');
+    set('mdl-eyes-load', 'load'); set('mdl-text-load', 'load'); set('btn-settings-models', 'open'); set('log-jump', 'log_bottom');
+    set('mdl-ask-title', 'ask_title'); set('mdl-ask-cancel', 'cancel'); set('mdl-ask-go', 'go'); set('mdl-ask-load', 'load_go');
+    if (!MDL.busy) set('mdl-free', 'free');
+    if (MDL.st) mdlDraw(MDL.st);
+  }
+  function mdlBar(id, d) {
+    const i = document.getElementById(id), t = document.getElementById(id + '-t');
+    if (!d) { i.style.width = '0'; t.textContent = mdlT('unknown'); return; }
+    const p = Math.round(100 * d.used / Math.max(1, d.total));
+    i.style.width = p + '%'; i.className = p >= 93 ? 'full' : p >= 75 ? 'much' : '';
+    t.innerHTML = mdlEsc(mdlT('used', { a: mdlGB(d.used), b: mdlGB(d.total) })) + ' · <b>' + mdlEsc(mdlT('free_gb', { a: mdlGB(d.free) })) + '</b>';
+  }
+  function mdlLed(id, st, model) {
+    const on = st.loaded.some(m => mdlSame(m, model)), has = st.installed.some(m => mdlSame(m, model));
+    const e = document.getElementById(id + '-led'), b = document.getElementById(id + '-load');
+    e.className = 'led ' + (on ? 'ok' : has ? 'warn' : 'err');
+    e.style.background = on ? '#4ade80' : has ? '#f59e0b' : '#ef4444';
+    e.title = mdlT(!st.server ? 'st_server_off' : on ? 'st_loaded' : has ? 'st_installed' : 'st_missing');
+    if (!MDL.busy) { b.disabled = on || !st.here || !model; b.textContent = on ? mdlT('on_card') : mdlT('load'); }
+  }
+  function mdlDraw(st) {
+    MDL.st = st;
+    if (st.gpu) document.getElementById('mdl-gpu-n').textContent = st.gpu.name || mdlT('gpu');
+    mdlBar('mdl-gpu', st.gpu); mdlBar('mdl-ram', st.ram);
+    const who = st.loaded.map(m => 'LM Studio: ' + m).concat(st.others);
+    document.getElementById('mdl-who').innerHTML = !st.server ? '⚠️ ' + mdlEsc(mdlT('st_server_off')) + (st.others.length ? ' ' + mdlEsc(mdlT('on')) + ' ' + st.others.map(x => `<b>${mdlEsc(x)}</b>`).join(' · ') : '')
+      : who.length ? mdlEsc(mdlT('on')) + ' ' + who.map(x => `<b>${mdlEsc(x)}</b>`).join(' · ') : mdlEsc(mdlT('nothing'));
+    const sel = document.getElementById('mdl-eyes');
+    if (document.activeElement !== sel) {
+      const list = (st.vision.length ? st.vision : st.installed).slice();
+      if (!list.some(m => mdlSame(m, st.eyes))) list.unshift(st.eyes);
+      sel.innerHTML = list.map(m => `<option value="${mdlEsc(m)}">${mdlEsc(m)}</option>`).join('');
+      sel.value = list.find(m => mdlSame(m, st.eyes)) || st.eyes;
+    }
+    document.getElementById('mdl-text').textContent = st.text || '—';
+    mdlLed('mdl-eyes', st, st.eyes); mdlLed('mdl-text', st, st.text);
+  }
+  async function mdlRefresh() {
+    clearTimeout(MDL.t);
+    const open = document.getElementById('engine-config-modal').classList.contains('open');
+    if (!open) return;
+    if (!MDL.busy && !document.hidden) { try { const s = await pywebview.api.models_status(mdlUrl(), document.getElementById('model-id')?.value || ''); if (s && s.ok) mdlDraw(s); } catch (e) {} }
+    clearTimeout(MDL.t); MDL.t = setTimeout(mdlRefresh, 4000);
+  }
+  function openModelsCard() { openEngineModal('models'); }
+  function mdlResult(r, model) {
+    const k = { loaded: 'r_loaded', already: 'r_loaded', missing: 'r_missing', remote: 'r_remote', no_lms: 'r_no_lms', server_off: 'st_server_off', bad_name: 'r_missing', failed: 'r_failed', left: 'r_left', freed: 'r_freed', empty: 'nothing' }[r && r.code] || 'r_failed';
+    let s = (r && r.ok ? '✅ ' : '⚠️ ') + mdlT(k, { m: model || (r && r.detail) || '', d: (r && r.detail) || '' });
+    if (r && r.code === 'freed' && r.gained != null) s += ' ' + mdlT('gained', { a: mdlGB(r.gained), b: mdlGB(r.free) });
+    if (r && r.code === 'loaded' && r.free != null && r.free < 1024) s += ' ⚠️ ' + mdlT('tight', { a: mdlGB(r.free) });
+    return s;
+  }
+  async function mdlLoad(which) {
+    if (MDL.busy || !MDL.st) return;
+    const model = which === 'eyes' ? MDL.st.eyes : MDL.st.text, b = document.getElementById(`mdl-${which}-load`), msg = document.getElementById('mdl-msg');
+    MDL.busy = true; b.disabled = true; b.textContent = mdlT('loading'); msg.textContent = mdlT('loading_m', { m: model });
+    let r; try { r = await pywebview.api.models_load(model, mdlUrl(), which === 'eyes' ? 8192 : 16384); } catch (e) { r = { ok: false, code: 'failed', detail: String(e) }; }
+    MDL.busy = false; msg.textContent = mdlResult(r, model); showToast(msg.textContent, r && r.ok ? 'info' : 'warn');
+    mdlRefresh();
+  }
+  async function mdlFree() {
+    if (MDL.busy) return;
+    const b = document.getElementById('mdl-free'), msg = document.getElementById('mdl-msg');
+    MDL.busy = true; b.disabled = true; b.textContent = mdlT('freeing');
+    let r = null;
+    try {
+      r = await pywebview.api.models_free(mdlUrl(), false);
+      if (r && r.code === 'confirm') {
+        const q = (r.busy ? mdlT('free_busy') + '\n\n' : '') + mdlT('free_ask') + '\n' + r.models.map(m => '• ' + m).join('\n');
+        r = confirm(q) ? await pywebview.api.models_free(mdlUrl(), true) : null;
+      }
+    } catch (e) { r = { ok: false, code: 'failed', detail: String(e) }; }
+    MDL.busy = false; b.disabled = false; b.textContent = mdlT('free');
+    if (r) { msg.textContent = mdlResult(r); showToast(msg.textContent, r.ok ? 'info' : 'warn'); }
+    mdlRefresh();
+  }
+  async function mdlSetEyes(model) { try { await pywebview.api.models_set_eyes(model); } catch (e) {} document.getElementById('mdl-eyes').blur(); mdlRefresh(); }
+
+  // Przed startem: czy modele lokalne, których potrzebuje ten przebieg, są na karcie
+  function mdlAskDraw() {
+    document.getElementById('mdl-ask-rows').innerHTML = MDL.rows.map(r => `<div class="mdl-ask"><span class="led" style="background:${r.state === 'loaded' || r.state === 'served' ? '#4ade80' : r.state === 'installed' ? '#f59e0b' : '#ef4444'}"></span>`
+      + `<span><b>${mdlEsc(r.model)}</b> — ${mdlEsc(mdlT('role_' + r.role))}<br>${mdlEsc(r.note || mdlT('st_' + r.state))}</span></div>`).join('');
+  }
+  function mdlAskDone(go) {
+    if (MDL.busy) return;
+    document.getElementById('mdl-modal').classList.remove('open');
+    const f = MDL.ask; MDL.ask = null; if (f) f(go);
+  }
+  async function mdlAskLoad() {
+    if (MDL.busy) return;
+    const btns = ['mdl-ask-load', 'mdl-ask-go', 'mdl-ask-cancel'].map(i => document.getElementById(i));
+    MDL.busy = true; btns.forEach(b => { b.disabled = true; }); btns[0].textContent = mdlT('loading');
+    let all = true;
+    for (const r of MDL.rows) {
+      if (r.state === 'loaded' || r.state === 'served') continue;
+      r.note = mdlT('loading_m', { m: r.model }); mdlAskDraw();
+      let x; try { x = await pywebview.api.models_load(r.model, r.url, r.ctx); } catch (e) { x = { ok: false, code: 'failed', detail: String(e) }; }
+      if (x && x.ok) r.state = 'loaded'; else all = false;
+      r.note = mdlResult(x, r.model); mdlAskDraw();
+    }
+    MDL.busy = false; btns.forEach(b => { b.disabled = false; }); btns[0].textContent = mdlT('load_go');
+    if (all) mdlAskDone(true);
+  }
+  async function mdlBeforeStart(payload) {
+    let c = null;
+    try { c = await pywebview.api.models_check(payload); } catch (e) { return true; }
+    if (!c || !c.lacking) return true;
+    if (c.soft) { showToast('🎮 ' + mdlT('soft', { m: c.rows.filter(r => !['loaded', 'served'].includes(r.state)).map(r => r.model).join(', ') }), 'warn'); return true; }
+    const sig = c.rows.map(r => r.model + ':' + r.state).join('|');
+    if (MDL.skip === sig) return true;   // w tej sesji użytkownik już wybrał „Startuj mimo to” przy tym samym stanie
+    MDL.rows = c.rows;
+    const hard = c.rows.some(r => r.state === 'missing' || r.state === 'server_off');
+    document.getElementById('mdl-ask-intro').textContent = mdlT(hard ? 'ask_hard' : 'ask_soft');
+    document.getElementById('mdl-ask-note').textContent = mdlT(payload.ai_mode === 'local' ? 'note_local' : 'note_hybrid');
+    document.getElementById('mdl-ask-load').style.display = c.rows.some(r => r.can_load && (r.state === 'installed' || r.state === 'server_off')) ? '' : 'none';
+    mdlTexts(); mdlAskDraw();
+    document.getElementById('mdl-modal').classList.add('open');
+    return new Promise(done => { MDL.ask = go => { if (go && MDL.rows.some(r => !['loaded', 'served'].includes(r.state))) MDL.skip = sig; done(go); }; });
+  }
+
   function appendLog(text) {
     const box = document.getElementById('log-content');
+    logInit(box);
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
     const ts = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} | ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())} :`;
@@ -2536,10 +2718,10 @@
       }
       box.appendChild(row);
     }
-    box.scrollTop = box.scrollHeight;
+    logFollow(box);
   }
 
-  function clearLogs() { document.getElementById('log-content').innerHTML = ""; }
+  function clearLogs() { document.getElementById('log-content').innerHTML = ""; logToBottom(); }
   async function copyLogs() {
     const rows = document.querySelectorAll('#log-content .log-line');
     const text = Array.from(rows).map(r => {
@@ -2801,6 +2983,7 @@
     const vplan = await resolveVersionPlan(target_lang, payload.ai_mode, false);
     if (vplan === null) return;
     payload.version_plan = vplan;
+    if (!(await mdlBeforeStart(payload))) return;
     const res = await pywebview.api.start_translation(payload);
     if (res && res.error) alert(res.error);
   }
@@ -3281,6 +3464,7 @@
       email: document.getElementById("email-user").value,
       password: document.getElementById("email-pass").value,
     };
+    if (!(await mdlBeforeStart(payload))) return;
     const res = await pywebview.api.start_translation(payload);
     if (res && res.error) alert(res.error);
   }
@@ -3307,6 +3491,7 @@
     const vplan = await resolveVersionPlan(target_lang, payload.ai_mode, true);
     if (vplan === null) return;
     payload.version_plan = vplan;
+    if (!(await mdlBeforeStart(payload))) return;
     const res = await pywebview.api.start_translation(payload);
     if (res && res.error) alert(res.error);
   }
@@ -3329,19 +3514,101 @@
   }
   function closeModal() { document.getElementById('modal').classList.remove('open'); }
 
-  // ---- v1.8.1: okno „Profil książki” po audycie Vision ----
+  // ---- v1.8.1 / v2.2: okno „Profil książki” + tryb AUTO / MANUAL i Matryca Narzędzi ON/OFF ----
   let BP_STATE = null;
+  const STAGE_TOOL_META = [
+    ['vision_direct_latex', 'bp_tool_vision_latex', '👁️ Vision + LaTeX (≥50% formulas — skips slow Docling)'],
+    ['docling_ocr', 'bp_tool_docling_ocr', '📄 Docling OCR (scanned pages without text layer)'],
+    ['pdf_script_restore', 'bp_tool_scripts', 'ⁿ Super/subscripts from PDF layout (H₂O, 10⁻¹⁵)'],
+    ['careful_filters', 'bp_tool_careful', '🛡️ Careful layout filters (equations, tables, steps)'],
+    ['vector_crop', 'bp_tool_vector', '📐 Vector diagram cropping from PDF'],
+    ['aiocr_labels', 'bp_tool_aiocr', '🖼️ Illustration label translation (AIOCR / RapidOCR)'],
+    ['skip_dense_charts', 'bp_tool_dense', '🧩 Protect dense reference charts (>150 micro-labels)'],
+  ];
+
+  function renderVisionAuditControlUI() {
+    const t = STATE.i18n || {};
+    const isManual = (STATE.vision_audit_control || 'auto') === 'manual';
+    const badge = document.getElementById('btn-audit-ctrl');
+    if (badge) {
+      badge.textContent = isManual ? (t.audit_ctrl_manual_short || 'MANUAL') : (t.audit_ctrl_auto_short || 'AUTO');
+      badge.classList.toggle('is-manual', isManual);
+      badge.classList.toggle('is-auto', !isManual);
+    }
+    const planBtn = document.getElementById('btn-plan-tools-mode');
+    if (planBtn) {
+      planBtn.classList.toggle('active', !isManual);
+      planBtn.textContent = isManual
+        ? (t.plan_tools_manual || '🎛️ Narzędzia: MANUAL')
+        : (t.plan_tools_auto || '🤖 Narzędzia: AUTO');
+    }
+  }
+
+  async function toggleVisionAuditControl(ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    const next = (STATE.vision_audit_control || 'auto') === 'manual' ? 'auto' : 'manual';
+    STATE.vision_audit_control = next;
+    renderVisionAuditControlUI();
+    if (PLAN_STATE.stages && PLAN_STATE.stages.length) {
+      renderBookPlanPanel({
+        has_plan: true,
+        autopilot: STATE.autopilot !== false,
+        vision_audit_control: next,
+        paused: PLAN_STATE.paused,
+        paused_stage: PLAN_STATE.paused_stage,
+        md_path: PLAN_STATE.md_path,
+        report_path: PLAN_STATE.report_path,
+        book_title: PLAN_STATE.book_title,
+        total_pages: PLAN_STATE.total_pages,
+        total_chunks: PLAN_STATE.total_chunks,
+        stages: PLAN_STATE.stages,
+      });
+    }
+    try { await pywebview.api.set_vision_audit_control(next); } catch (e) {}
+  }
+
+  function setBpModalMode(mode) {
+    if (!BP_STATE) return;
+    const t = STATE.i18n || {};
+    const m = mode === 'auto' ? 'auto' : 'manual';
+    BP_STATE.mode = m;
+    document.getElementById('bp-btn-mode-auto')?.classList.toggle('active', m === 'auto');
+    document.getElementById('bp-btn-mode-manual')?.classList.toggle('active', m === 'manual');
+    const hintEl = document.getElementById('bp-auto-hint');
+    const recsEl = document.getElementById('bp-recs');
+    const toolsBox = document.getElementById('bp-tools-box');
+    if (hintEl) {
+      hintEl.style.display = m === 'auto' ? 'block' : 'none';
+      hintEl.textContent = t.bp_auto_desc || '🤖 AUTO mode: Vision Audit autonomously activates needed tools and extinguishes unnecessary ones for each page range.';
+    }
+    if (recsEl) recsEl.style.opacity = m === 'auto' ? '0.72' : '1';
+    if (toolsBox) toolsBox.style.opacity = m === 'auto' ? '0.72' : '1';
+    document.querySelectorAll('#bp-recs input, #bp-tools input').forEach(inp => { inp.disabled = (m === 'auto'); });
+  }
+
   function showBookProfile(d) {
     const t = STATE.i18n || {};
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     const esc = (v) => String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     if (BP_STATE && BP_STATE.timer) clearInterval(BP_STATE.timer);
-    BP_STATE = { answer: d.answer, recs: d.recs || [], left: parseInt(d.timeout || 120, 10) - 5, timer: null };
-    set('bp-title', t.bp_title || '👁️ Book profile — recommended settings');
+    const initMode = d.control_mode === 'auto' ? 'auto' : 'manual';
+    BP_STATE = {
+      answer: d.answer,
+      recs: d.recs || [],
+      tools: d.tools || {},
+      mode: initMode,
+      left: parseInt(d.timeout || 120, 10) - 5,
+      timer: null,
+    };
+    set('bp-title', t.bp_title || '👁️ Book profile — Vision Audit & tool matrix');
     set('bp-book', d.book || '');
-    set('bp-intro', t.bp_intro || 'A vision model looked at ~20 pages of this book. Untick what you do not want, then click Apply.');
+    set('bp-intro', t.bp_intro || 'Vision Audit inspected the book and prepared a tool plan. Switch tools ON/OFF in MANUAL mode or let AUTO run autonomously.');
     set('bp-keep', t.bp_keep || 'Keep my settings');
+    set('bp-apply-auto', t.bp_apply_auto || '🤖 Switch to AUTO & start');
     set('bp-apply', t.bp_apply || '✅ Apply');
+    set('bp-btn-mode-auto', t.bp_mode_auto_btn || '🤖 AUTO (autonomous)');
+    set('bp-btn-mode-manual', t.bp_mode_manual_btn || '🎛️ MANUAL (toggle tools ON/OFF)');
+    set('bp-tools-title', t.bp_tools_title || '🛠️ Pipeline tools (checked = ON / unchecked = OFF):');
     const kind = t['bp_kind_' + (d.kind || 'unknown')] || d.kind || '?';
     const yes = t.bp_yes || 'yes', no = t.bp_no || 'no';
     const pages = (a) => (a && a.length) ? a.join(', ') : '—';
@@ -3375,7 +3642,10 @@
       const stg = Array.isArray(d.plan_stages) ? d.plan_stages : [];
       if (stg.length) {
         planEl.style.display = 'block';
-        planEl.innerHTML = '<b style="color:#38bdf8;">🎬 ' + esc(t.bp_plan_title || 'Plan etapowy książki (Reżyser)') + ':</b><div style="margin-top:5px; line-height:1.55;">' + stg.map(s => '<div><b>[' + esc(s.id || '') + '] ' + esc(s.title || '') + '</b> — <span style="color:#94a3b8;">' + esc(s.recipe || '') + '</span></div>').join('') + '</div>';
+        planEl.innerHTML = '<b style="color:#38bdf8;">🎬 ' + esc(t.bp_plan_title || 'Plan etapowy książki (Reżyser)') + ':</b><div style="margin-top:5px; line-height:1.55;">' + stg.map(s => {
+          const tl = s.tools_text ? '<div style="color:#6ee7b7; font-size:11px; margin-left:10px;">🛠️ ' + esc(s.tools_text) + '</div>' : '';
+          return '<div><b>[' + esc(s.id || '') + '] ' + esc(s.title || '') + '</b> — <span style="color:#94a3b8;">' + esc(s.recipe || '') + '</span>' + tl + '</div>';
+        }).join('') + '</div>';
       } else {
         planEl.style.display = 'none';
         planEl.innerHTML = '';
@@ -3390,23 +3660,41 @@
       translate_image_labels: '🖼️ Translate text labels inside illustrations (Vision beta, ≥85% confidence gate)',
     };
     document.getElementById('bp-recs').innerHTML = BP_STATE.recs.length
-      ? BP_STATE.recs.map(k => '<label class="check-row" style="font-size:13px;"><input type="checkbox" class="bp-chk" value="' + esc(k) + '" checked><span>' + esc(t['bp_rec_' + k] || fb[k] || k) + '</span></label>').join('')
-      : '<i>' + esc(t.bp_none || 'No changes needed — your settings fit this book.') + '</i>';
+      ? BP_STATE.recs.map(k => '<label class="check-row" style="font-size:12.5px;"><input type="checkbox" class="bp-chk" value="' + esc(k) + '" checked><span>' + esc(t['bp_rec_' + k] || fb[k] || k) + '</span></label>').join('')
+      : '<i>' + esc(t.bp_none || 'No global setting changes needed — see stage tools below.') + '</i>';
+    const toolsEl = document.getElementById('bp-tools');
+    if (toolsEl) {
+      const tm = BP_STATE.tools || {};
+      toolsEl.innerHTML = STAGE_TOOL_META.map(([tKey, i18nKey, fbLbl]) => {
+        const isOn = tm[tKey] !== undefined ? !!tm[tKey] : false;
+        return '<label class="check-row" style="font-size:12px; color:#e2f1ff;"><input type="checkbox" class="bp-tool-chk" value="' + esc(tKey) + '"' + (isOn ? ' checked' : '') + '><span>' + esc(t[i18nKey] || fbLbl) + '</span></label>';
+      }).join('');
+    }
+    setBpModalMode(initMode);
     const tick = () => {
       set('bp-timer', (t.bp_timer || 'Without an answer the recommendations are applied in {n} s.').replace('{n}', Math.max(0, BP_STATE.left)));
-      if (BP_STATE.left-- <= 0) answerBookProfile(true);
+      if (BP_STATE.left-- <= 0) answerBookProfile(true, '');
     };
     tick();
     BP_STATE.timer = setInterval(tick, 1000);
     document.getElementById('bp-modal').classList.add('open');
   }
-  async function answerBookProfile(apply) {
+  async function answerBookProfile(apply, forceMode = '') {
     if (!BP_STATE) return;
     const st = BP_STATE; BP_STATE = null;
     if (st.timer) clearInterval(st.timer);
+    const chosenMode = forceMode || st.mode || 'manual';
     const keys = apply ? Array.from(document.querySelectorAll('#bp-recs .bp-chk')).filter(c => c.checked).map(c => c.value) : [];
+    const toolsMap = {};
+    if (apply && chosenMode === 'manual') {
+      document.querySelectorAll('#bp-tools .bp-tool-chk').forEach(c => { toolsMap[c.value] = !!c.checked; });
+    }
+    if (chosenMode === 'auto' || chosenMode === 'manual') {
+      STATE.vision_audit_control = chosenMode;
+      renderVisionAuditControlUI();
+    }
     document.getElementById('bp-modal').classList.remove('open');
-    try { await pywebview.api.answer_book_profile(st.answer, keys); } catch (e) {}
+    try { await pywebview.api.answer_book_profile(st.answer, keys, toolsMap, chosenMode); } catch (e) {}
   }
 
   // ---- PRO 6 (Podetap 5A): Panel „Plan książki” (Reżyser & Autopilot) ----
@@ -3449,15 +3737,39 @@
     });
   }
 
+  const PLAN_TOOL_CHIPS = [
+    ['vision_direct_latex', '👁️ Vision+LaTeX'],
+    ['docling_ocr', '📄 OCR'],
+    ['pdf_script_restore', 'ⁿ Indeksy'],
+    ['careful_filters', '🛡️ Filtry'],
+    ['aiocr_labels', '🖼️ AIOCR'],
+  ];
+
+  async function toggleStageToolChip(stageId, toolKey, nextEnabled) {
+    if ((STATE.vision_audit_control || 'auto') !== 'manual') return;
+    try {
+      const lang = document.getElementById('target-lang')?.value || 'pl';
+      const res = await pywebview.api.set_plan_stage_tool(stageId, toolKey, !!nextEnabled, lang);
+      if (res && res.ok) renderBookPlanPanel(res);
+    } catch (e) {}
+  }
+
   function renderBookPlanPanel(data) {
     const esc = (v) => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     if (typeof data?.autopilot === 'boolean') STATE.autopilot = data.autopilot;
+    if (data?.vision_audit_control === 'manual' || data?.vision_audit_control === 'auto') {
+      STATE.vision_audit_control = data.vision_audit_control;
+    }
     renderPlanAutopilotButton();
+    renderVisionAuditControlUI();
 
     PLAN_STATE.paused = !!data?.paused;
     PLAN_STATE.paused_stage = data?.paused_stage || '';
     PLAN_STATE.md_path = data?.md_path || '';
     PLAN_STATE.report_path = data?.report_path || '';
+    PLAN_STATE.book_title = data?.book_title || '';
+    PLAN_STATE.total_pages = data?.total_pages || 0;
+    PLAN_STATE.total_chunks = data?.total_chunks || 0;
     PLAN_STATE.stages = Array.isArray(data?.stages) ? data.stages : [];
 
     const contBtn = document.getElementById('btn-plan-continue');
@@ -3510,12 +3822,26 @@
         ? ' <button type="button" class="btn-mini" style="padding:1px 6px; font-size:10.5px;" onclick="event.stopPropagation(); retryPlanStageById(\'' + esc(sid) + '\')">🔁</button>'
         : '';
       const resTxt = (st.result_line && st.result_line !== '—') ? ('<div class="plan-stage-sub" style="color:#cbd5e1;">Wynik: ' + esc(st.result_line) + '</div>') : '';
+      let toolsHtml = '';
+      const stTools = st?.recipe?.tools;
+      const isManualCtrl = (STATE.vision_audit_control || 'auto') === 'manual';
+      if (sid.startsWith('2') && stTools && typeof stTools === 'object') {
+        toolsHtml = '<div class="plan-tools-chips">' + PLAN_TOOL_CHIPS.map(([tk, lbl]) => {
+          const on = !!stTools[tk];
+          const cls = 'plan-tool-chip' + (on ? ' on' : '') + (isManualCtrl ? ' clickable' : '');
+          const clk = isManualCtrl ? (' onclick="event.stopPropagation(); toggleStageToolChip(\'' + esc(sid) + '\', \'' + esc(tk) + '\', ' + (!on) + ')"') : '';
+          return '<span class="' + cls + '"' + clk + '>' + esc(lbl) + ': ' + (on ? 'ON' : 'OFF') + '</span>';
+        }).join('') + '</div>';
+      } else if (st.tools_text) {
+        toolsHtml = '<div class="plan-stage-sub" style="color:#6ee7b7;">🛠️ ' + esc(st.tools_text) + '</div>';
+      }
       return '<div class="' + rowCls + '" data-stage-id="' + esc(sid) + '" onclick="selectPlanStage(\'' + esc(sid) + '\')">' +
         '<div class="plan-stage-top">' +
           '<span>' + ico + ' [' + esc(sid) + '] ' + esc(st.title || sid) + '</span>' +
           '<span>' + _planScoreBadgeHtml(st, esc) + retryMini + '</span>' +
         '</div>' +
         '<div class="plan-stage-sub"><b>Zakres:</b> ' + esc(st.scope_text || '—') + ' · <b>Receptura:</b> ' + esc(st.recipe_text || '—') + '</div>' +
+        toolsHtml +
         resTxt +
       '</div>';
     }).join('');
@@ -3833,19 +4159,50 @@
 
   function fitWindowScale() {
     const logsCollapsed = !!document.getElementById('log-row')?.classList.contains('logs-collapsed');
-    const BASE_W = 1140, BASE_H = logsCollapsed ? 635 : 840;
+    const BASE_W = 1160, BASE_H = logsCollapsed ? 690 : 915;
     const w = window.innerWidth || BASE_W, h = window.innerHeight || BASE_H;
-    const scale = Math.max(0.5, Math.min(1, w / BASE_W, h / BASE_H));
-    if (scale < 0.999) {
+    const pref = String(STATE.ui_scale || 'auto').toLowerCase();
+    const autoScale = Math.max(0.55, Math.min(1, w / BASE_W, h / BASE_H));
+    let scale = autoScale;
+    if (pref !== 'auto' && !isNaN(parseInt(pref, 10))) {
+      scale = Math.max(0.6, Math.min(1.2, parseInt(pref, 10) / 100));
+    }
+    const needsScroll = (pref !== 'auto' && (w / scale < 900 || h / scale < (logsCollapsed ? 620 : 830))) || (w < 680 || h < 500);
+    document.body.classList.toggle('compact-scroll', needsScroll);
+    if (Math.abs(scale - 1) > 0.005) {
       document.body.style.zoom = scale;
       document.body.style.width = (w / scale) + 'px';
-      document.body.style.height = (h / scale) + 'px';
+      document.body.style.height = needsScroll ? 'auto' : ((h / scale) + 'px');
+      document.body.style.minHeight = (h / scale) + 'px';
     } else {
       document.body.style.zoom = 1;
       document.body.style.width = '100vw';
-      document.body.style.height = '100vh';
+      document.body.style.height = needsScroll ? 'auto' : '100vh';
+      document.body.style.minHeight = '100vh';
     }
   }
+  async function onUiScaleChanged(val) {
+    const s = ['auto', '85', '90', '95', '100', '110'].includes(String(val)) ? String(val) : 'auto';
+    STATE.ui_scale = s;
+    const sel = document.getElementById('ui-scale-sel');
+    if (sel) sel.value = s;
+    fitWindowScale();
+    try { await pywebview.api.set_ui_scale(s); } catch (e) {}
+  }
+  window.addEventListener('keydown', (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    const order = ['85', '90', '95', '100', '110'];
+    if (ev.key === '0') { ev.preventDefault(); onUiScaleChanged('auto'); }
+    else if (ev.key === '+' || ev.key === '=') {
+      ev.preventDefault();
+      const idx = order.indexOf(String(STATE.ui_scale));
+      onUiScaleChanged(order[Math.min(order.length - 1, idx >= 0 ? idx + 1 : 3)]);
+    } else if (ev.key === '-') {
+      ev.preventDefault();
+      const idx = order.indexOf(String(STATE.ui_scale));
+      onUiScaleChanged(order[Math.max(0, idx >= 0 ? idx - 1 : 2)]);
+    }
+  });
   window.addEventListener('resize', fitWindowScale);
   window.addEventListener('load', fitWindowScale);
 
@@ -3908,6 +4265,10 @@
     syncDynamicGlossaryAI(init.cfg.dynamic_glossary_ai !== false);
     syncAiImageCaptioning(init.cfg.ai_image_captioning !== false);
     { const va = document.getElementById('vision-audit'); if (va) va.checked = init.cfg.vision_audit !== false; syncOptionPills(); }
+    STATE.vision_audit_control = init.cfg.vision_audit_control === 'manual' ? 'manual' : 'auto';
+    STATE.ui_scale = init.cfg.ui_scale || 'auto';
+    { const scSel = document.getElementById('ui-scale-sel'); if (scSel) scSel.value = STATE.ui_scale; }
+    renderVisionAuditControlUI();
     { const eng = String(init.cfg.image_ocr_engine || 'off'); const r = document.getElementById('img-ocr-rapid'); const a = document.getElementById('img-ocr-ai');
       if (r) r.checked = eng === 'rapidocr'; if (a) a.checked = eng === 'aiocr'; syncOptionPills(); }
     document.getElementById('model-id').value = init.cfg.model_id;

@@ -8,6 +8,7 @@ import difflib
 import io
 import json
 import logging
+import os
 import re
 from typing import Any, Callable
 
@@ -42,6 +43,101 @@ _AUDIT_KIND_PL = {
     "manual": "instrukcja / podręcznik praktyczny",
     "unknown": "nieokreślony",
 }
+
+STAGE_TOOL_KEYS = (
+    "vision_direct_latex",
+    "docling_ocr",
+    "pdf_script_restore",
+    "careful_filters",
+    "vector_crop",
+    "aiocr_labels",
+    "skip_dense_charts",
+)
+
+
+def compute_tools_matrix(
+    *,
+    span_pages: int,
+    formulas_pages: int = 0,
+    tables_pages: int = 0,
+    figures: int = 0,
+    scanned_pages: int = 0,
+    lists_pages: int = 0,
+    regime: str = "plain_text",
+    book_kind: str = "unknown",
+    scientific: bool = False,
+    careful_filters: bool = False,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Decide which pipeline tools to activate (ON) and extinguish (OFF) for a page span or stage."""
+    n_pages = max(1, int(span_pages or 1))
+    f_cnt = max(0, int(formulas_pages or 0))
+    t_cnt = max(0, int(tables_pages or 0))
+    fig_cnt = max(0, int(figures or 0))
+    sc_cnt = max(0, int(scanned_pages or 0))
+    lst_cnt = max(0, int(lists_pages or 0))
+
+    f_ratio = f_cnt / n_pages
+    t_ratio = t_cnt / n_pages
+    sc_ratio = sc_cnt / n_pages
+    reg = (regime or "plain_text").strip().lower()
+    bkind = (book_kind or "unknown").strip().lower()
+
+    # >=50% pages with formulas -> direct Vision + LaTeX transcription, extinguishing slow Docling formula_enrichment
+    vision_direct_latex = bool(f_ratio >= 0.50)
+    docling_ocr = bool(sc_ratio >= 0.50 and not vision_direct_latex)
+    sci_on = bool(scientific or vision_direct_latex or f_ratio >= 0.25 or (reg == "formulas_tables" and f_cnt > 0))
+    pdf_script_restore = bool((sci_on or f_cnt > 0 or t_cnt > 0) and sc_ratio < 0.80)
+    careful_on = bool(
+        careful_filters
+        or sci_on
+        or f_cnt > 0
+        or t_cnt > 0
+        or t_ratio >= 0.20
+        or (lst_cnt / n_pages) >= 0.35
+        or bkind in ("scientific", "manual")
+    )
+    vector_crop = bool(sc_ratio < 0.70 and (fig_cnt > 0 or f_cnt > 0 or bkind == "scientific"))
+    aiocr_labels = bool(fig_cnt > 0 and sc_ratio < 0.85)
+    skip_dense_charts = True
+
+    if reg in ("index", "bibliography", "notes") or (sc_ratio >= 0.50 and bkind in ("nonfiction", "unknown") and f_cnt == 0):
+        qg_profile = "catalog_citations"
+    elif sci_on or f_cnt > 0:
+        qg_profile = "scientific_calc"
+    elif t_cnt > 0 or bkind == "manual":
+        qg_profile = "manual_steps"
+    else:
+        qg_profile = "prose"
+
+    flags: dict[str, bool] = {
+        "vision_direct_latex": vision_direct_latex,
+        "docling_ocr": docling_ocr,
+        "pdf_script_restore": pdf_script_restore,
+        "careful_filters": careful_on,
+        "vector_crop": vector_crop,
+        "aiocr_labels": aiocr_labels,
+        "skip_dense_charts": skip_dense_charts,
+    }
+    if isinstance(overrides, dict):
+        for k, v in overrides.items():
+            if k in flags and isinstance(v, bool):
+                flags[k] = v
+            elif k == "qg_profile" and str(v).strip() in ("prose", "scientific_calc", "manual_steps", "catalog_citations"):
+                qg_profile = str(v).strip()
+
+    tools_on = [k for k in STAGE_TOOL_KEYS if flags.get(k)]
+    tools_off = [k for k in STAGE_TOOL_KEYS if not flags.get(k)]
+    if flags["vision_direct_latex"]:
+        tools_off.insert(0, "docling_formula_enrichment")
+
+    return {
+        **flags,
+        "docling_formula_enrichment": bool(sci_on and not flags["vision_direct_latex"]),
+        "qg_profile": qg_profile,
+        "tools_on": tools_on,
+        "tools_off": tools_off,
+    }
 
 _AUDIT_PROMPT = (
     "You are auditing a book before machine translation. You see several of its pages.\n"
@@ -501,6 +597,20 @@ def render_audit_sheet_uri(pdf_path: str, sheet: dict, doc=None) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+_AUDIT_FAILS: dict[tuple[str, str], int] = {}
+_AUDIT_MAX_FAILS = 3
+_AUDIT_FATAL = ("unexpected endpoint", "10061", "refused", "failed to establish", "401", "402", "403")
+
+
+def _audit_engine_key(eng: dict) -> tuple[str, str]:
+    return str(eng.get("api_url") or "").rstrip("/").lower(), str(eng.get("model_id") or "").lower()
+
+
+def _audit_chain_usable(chain: list[dict]) -> bool:
+    """False, gdy żaden silnik nie ma szans: bez tego 33 arkusze kończyły się 33 razy tym samym błędem."""
+    return any(_audit_engine_key(e) not in _NON_VISION_ENGINES and _AUDIT_FAILS.get(_audit_engine_key(e), 0) < _AUDIT_MAX_FAILS for e in chain or [])
+
+
 def _audit_call_sheet(chain: list[dict], pages: list[int], sheet_uri: str) -> dict | None:
     """Call Vision chain with a single mosaic sheet containing numbered tiles P<page>."""
     pages_csv = ", ".join(f"P{p}" for p in pages)
@@ -516,7 +626,8 @@ def _audit_call_sheet(chain: list[dict], pages: list[int], sheet_uri: str) -> di
     ]
     for eng in chain:
         u, k, m = eng["api_url"], eng["api_key"], eng["model_id"]
-        if (u.rstrip("/").lower(), m.lower()) in _NON_VISION_ENGINES:
+        ek = _audit_engine_key(eng)
+        if ek in _NON_VISION_ENGINES or _AUDIT_FAILS.get(ek, 0) >= _AUDIT_MAX_FAILS:
             continue
         is_local = u.lower().startswith("http://")
         payload = {"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 2500, "temperature": 0.0}
@@ -532,10 +643,14 @@ def _audit_call_sheet(chain: list[dict], pages: list[int], sheet_uri: str) -> di
             if any(tok in low_e for tok in ("image", "vision", "multimodal", "content must be a string", "unsupported",
                                             "content.type", '"1210"', "404", "model_not_found", "does not exist")):
                 _NON_VISION_ENGINES.add((u.rstrip("/").lower(), m.lower()))
+            _AUDIT_FAILS[ek] = _AUDIT_MAX_FAILS if any(t in low_e for t in _AUDIT_FATAL) else _AUDIT_FAILS.get(ek, 0) + 1
             print(f"   ↪ Audyt (arkusz): {m} — błąd: {str(exc)[:90]}", flush=True)
+            if _AUDIT_FAILS[ek] >= _AUDIT_MAX_FAILS:
+                print(f"   ⛔ {m} nie działa pod adresem {u} — pomijam go do końca audytu. Sprawdź adres i model w ustawieniach.", flush=True)
             continue
         data = _audit_parse(raw)
         if data:
+            _AUDIT_FAILS.pop(ek, None)
             data["_engine"] = m
             return data
     return None
@@ -743,6 +858,17 @@ def build_homogeneous_ranges(scan_pages: list[dict], vision_pages: dict[int, dic
             recs_local.append("translate_image_labels")
 
         p_lbl = f"s. {p_start}" if p_start == p_end else f"s. {p_start}–{p_end}"
+        tools_local = compute_tools_matrix(
+            span_pages=span_len,
+            formulas_pages=f_pages,
+            tables_pages=t_pages,
+            figures=figs_total,
+            scanned_pages=scan_pages_cnt,
+            lists_pages=lists_cnt,
+            regime=reg,
+            scientific=sci_rec,
+            careful_filters=careful_rec,
+        )
         zakresy.append({
             "start_page": p_start,
             "end_page": p_end,
@@ -759,8 +885,38 @@ def build_homogeneous_ranges(scan_pages: list[dict], vision_pages: dict[int, dic
             "scientific": sci_rec,
             "careful_filters": careful_rec,
             "recommendations": recs_local,
+            "tools": tools_local,
         })
     return zakresy
+
+
+_P1_TOC_HEAD_RE = re.compile(
+    r"(?:^|\n)\s*(?:table\s+of\s+contents|contents|spis\s+tre[śs]ci|inhaltsverzeichnis|sommaire|[íi]ndice)\s*(?:\n|$)",
+    flags=re.IGNORECASE,
+)
+_P1_TOC_LINE_RE = re.compile(r"(?:\.{2,}\s*\d{1,4}|\s{2,}\d{1,4})\s*$")
+
+
+def _pdf_page_looks_like_toc(pdf_path: str, page_num: int = 1) -> bool:
+    """Detect printed Table of Contents on page 1 so Vision does not misclassify it as a cover."""
+    if not pdf_path or not os.path.isfile(pdf_path):
+        return False
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(pdf_path)
+        if page_num < 1 or page_num > len(reader.pages):
+            return False
+        txt = (reader.pages[page_num - 1].extract_text() or "").strip()
+        if len(txt) < 80:
+            return False
+        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        numbered = sum(1 for ln in lines if _P1_TOC_LINE_RE.search(ln) or re.match(r"^\d+(?:\.\d+)+\s+\S+", ln))
+        if _P1_TOC_HEAD_RE.search(txt) and numbered >= 2:
+            return True
+        return numbered >= 6 and (numbered / max(1, len(lines))) >= 0.35
+    except Exception:
+        return False
 
 
 def build_book_profile_from_audit(
@@ -774,6 +930,7 @@ def build_book_profile_from_audit(
     audit_mode: str = "full",
     contradictions_fixed: int = 0,
     audit_time_estimate: str = "",
+    page1_is_toc: bool = False,
 ) -> dict:
     """Compute backward-compatible book_profile dict from full (or fast) page audit + homogeneous ranges (2D)."""
     scan_by_p = {int(s["page"]): s for s in (scan_pages or []) if int(s.get("page") or 0) > 0}
@@ -804,8 +961,19 @@ def build_book_profile_from_audit(
         if bool((scan_by_p.get(pg) or {}).get("is_scan"))
         or (pg not in scan_by_p and int((vision_pages.get(pg) or {}).get("_txt_len", 100)) < 40)
     )
-    p1_chars = int((scan_by_p.get(1) or {}).get("char_count", 100))
-    has_cover = _ptype(1) == "cover" or (_ptype(1) in ("", "other", "title") and p1_chars < 40 and total_pages > 4)
+    p1_scan = scan_by_p.get(1) or {}
+    p1_chars = int(p1_scan.get("char_count", 100))
+    p1_img_share = float(p1_scan.get("image_area_share", 0.0) or 0.0)
+    p1_text_only_dense = p1_chars >= 350 and p1_img_share < 0.20 and not p1_scan.get("is_scan")
+    p1_is_toc = bool(page1_is_toc) or _ptype(1) == "toc"
+    has_cover = (
+        not p1_is_toc
+        and not p1_text_only_dense
+        and (
+            _ptype(1) == "cover"
+            or (_ptype(1) in ("", "other", "title") and p1_chars < 40 and total_pages > 4)
+        )
+    )
 
     clean_kinds = [k for k in (kinds or []) if k in _AUDIT_KINDS]
     kind = max(set(clean_kinds), key=clean_kinds.count) if clean_kinds else "unknown"
@@ -820,6 +988,23 @@ def build_book_profile_from_audit(
     if sci_ranges and kind != "scientific":
         spans_txt = ", ".join(f"s. {z['start_page']}–{z['end_page']}" for z in sci_ranges[:4])
         range_recs.append(f"tryb naukowy dla zakresów: {spans_txt}")
+
+    tables_body = sum(
+        1 for pg in body
+        if bool((vision_pages.get(pg) or {}).get("tables")) or int((scan_by_p.get(pg) or {}).get("table_count") or 0) > 0
+    )
+    global_tools = compute_tools_matrix(
+        span_pages=max(1, len(body) or len(all_seen) or total_pages),
+        formulas_pages=len(formula_pages),
+        tables_pages=tables_body,
+        figures=figures,
+        scanned_pages=scanned,
+        lists_pages=lists,
+        regime="formulas_tables" if (len(formula_pages) / max(1, len(body))) >= 0.45 else ("scanned" if (scanned / max(1, len(body))) >= 0.5 else "plain_text"),
+        book_kind=kind,
+        scientific=(kind == "scientific"),
+        careful_filters=(kind in ("scientific", "manual")),
+    )
 
     return {
         "version": _AUDIT_PROFILE_VERSION,
@@ -840,6 +1025,7 @@ def build_book_profile_from_audit(
         "chapter_numbering": (max(set(clean_num), key=clean_num.count) if clean_num else ""),
         "notes": list(notes or [])[:3],
         "zakresy": zakresy,
+        "tools": global_tools,
         "range_recommendations": range_recs,
         "contradictions_fixed": contradictions_fixed,
         "audit_time_estimate": audit_time_estimate,
@@ -908,6 +1094,9 @@ def _vision_book_audit_full(
             if call_batch_fn is not None:
                 # Test hook: passes [(pg, f"sheet:{mode}")] or rendered sheet URI
                 data = call_batch_fn(chain, [(pg, f"sheet:{sheet['mode']}") for pg in sheet_pages])
+            elif not _audit_chain_usable(chain):
+                print("   ⛔ Audyt Vision przerwany: żaden silnik z obrazem nie odpowiada.", flush=True)
+                break
             else:
                 uri = render_audit_sheet_uri(pdf_path, sheet, doc=doc)
                 if not uri:
@@ -1007,6 +1196,10 @@ def _vision_book_audit_full(
         )
 
     # Step 2D: Homogeneous ranges and full-book profile
+    _p1_toc = _pdf_page_looks_like_toc(pdf_path, 1)
+    if _p1_toc and isinstance(vision_pages.get(1), dict) and str(vision_pages[1].get("type") or "").lower() == "cover":
+        vision_pages[1] = {**vision_pages[1], "type": "toc"}
+        audit_data.setdefault("vision", {})["1"] = vision_pages[1]
     prof = build_book_profile_from_audit(
         total_pages=total_pages,
         scan_pages=scan_pages,
@@ -1018,6 +1211,7 @@ def _vision_book_audit_full(
         audit_mode="full",
         contradictions_fixed=fixed_count,
         audit_time_estimate=est["summary"],
+        page1_is_toc=_p1_toc,
     )
     audit_data["zakresy"] = prof.get("zakresy") or []
     if audit_file:

@@ -207,6 +207,7 @@ def proofread_html_chunk(
         f"{target_lang_name}.\n"
         "- Maintain strict grammatical gender, person, and pronoun consistency for narrators and characters based on context in <SOURCE_TEXT>.\n"
         "- Keep personal names, surnames, places, brands, and organizations faithful to <SOURCE_TEXT> (never distort or literally translate surnames).\n"
+        "- In archival/catalog or historical texts, preserve standard bibliographic abbreviations (f., ff., fol., ib., Ms., Mss., 4to, 8vo, 12mo) and Latin or historical foreign-language book titles/quotes instead of expanding or mistranslating them.\n"
         f"- Translate any leftover untranslated headings/subheadings into {target_lang_name} and fix awkward grammatical cases in headings.{headings_rule}\n"
         if has_source
         else (
@@ -261,6 +262,7 @@ def proofread_html_chunk(
 
     final_blocks: list[str] = []
     any_block_improved = False
+    rejected_blocks = 0
     cum_chars = 0
 
     for b_idx, (blk_html, blk_txt_len) in enumerate(blocks, start=1):
@@ -275,9 +277,9 @@ def proofread_html_chunk(
             else:
                 s_pos = max(0, int(start_ratio * len(src_clean)))
                 e_pos = min(len(src_clean), int(end_ratio * len(src_clean)))
-                # v1.7.6 (T1): granice wycinka na początku/końcu ZDANIA, nie na końcu linii druku
-                s_pos = _snap_excerpt_start(src_clean, s_pos)
-                e_pos = _snap_excerpt_end(src_clean, e_pos)
+                # v1.7.6 (T1): granice wycinka na początku/końcu ZDANIA, nie na końcu linii druku (tighter overlap prevents boundary dupes)
+                s_pos = _snap_excerpt_start(src_clean, s_pos, max_back=180)
+                e_pos = _snap_excerpt_end(src_clean, e_pos, max_fwd=220)
                 max_blk_src = max(1000, int(blk_txt_len * 1.45) + 250)
                 src_excerpt = _trim_to_sentence_boundary(src_clean[s_pos:e_pos].strip(), max_blk_src)
             user_msg = f"<SOURCE_TEXT>\n{src_excerpt}\n</SOURCE_TEXT>\n\n<DRAFT_HTML>\n{blk_html}\n</DRAFT_HTML>"
@@ -285,6 +287,7 @@ def proofread_html_chunk(
             user_msg = blk_html
 
         blk_result = blk_html
+        blk_improved = False
         struct_rejected = False  # v1.7.9b: chmura odrzucona za strukturę akapitów → lokalny model zrobi to samo
         for eng in _order_engines_by_health(proofread_chain):
             if _is_google_translate_engine(eng) or not _has_valid_api_key(eng.get("api_url", ""), eng.get("api_key", ""), eng.get("model_id", "")):
@@ -365,6 +368,9 @@ def proofread_html_chunk(
                     corr_p_count = len(corr_soup.find_all("p"))
 
                     _pr_prof = get_script_profile(target_lang_name)
+                    # Dense CJK source (e.g. classical Chinese) legitimately expands further during literary proofreading
+                    _src_is_cjk = bool(has_source and src_excerpt and len(re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]", src_excerpt)) >= max(15, int(len(src_excerpt) * 0.25)))
+                    _cjk_src_boost = 1.25 if (_src_is_cjk and not _pr_prof["is_cjk"]) else 1.0
                     if _pr_prof["is_cjk"]:
                         if blk_txt_len >= 100:
                             min_len = int(blk_txt_len * 0.72)
@@ -377,14 +383,14 @@ def proofread_html_chunk(
                             max_len = max(120, int(blk_txt_len * 2.5))
                     elif blk_txt_len >= 600:
                         min_len = int(blk_txt_len * 0.78)
-                        max_len = int(blk_txt_len * 1.32)
+                        max_len = int(blk_txt_len * 1.32 * _cjk_src_boost)
                     elif blk_txt_len >= 250:
                         # v1.8.1: krótki blok — korektor uzupełnia zgubione zdanie ze źródła (+1 zdanie = +40%)
                         min_len = int(blk_txt_len * 0.75)
-                        max_len = int(blk_txt_len * 1.5)
+                        max_len = int(blk_txt_len * 1.5 * _cjk_src_boost)
                     elif blk_txt_len >= 80:
                         min_len = int(blk_txt_len * 0.68)
-                        max_len = int(blk_txt_len * 1.45)
+                        max_len = int(blk_txt_len * 1.45 * _cjk_src_boost)
                     else:
                         min_len = 3
                         max_len = max(220, int(blk_txt_len * 2.5))
@@ -420,11 +426,16 @@ def proofread_html_chunk(
                         c_last = [t for t in c_last if t and not re.fullmatch(r"ACXIMGSLOT\d+END", t)]
                         if d_last and c_last and _text_ends_sentence(d_last[-1]) and not _text_ends_sentence(c_last[-1]):
                             lang_ok, lang_reason = False, "urwany koniec bloku (zdanie bez zakończenia — dopisek/ucięcie ze źródła)"
-                    # v1.7.5 (P4): blok zaczyna się kontynuacją zdania (mała litera) — AI nie może jej wyciąć
+                    # v1.7.5 (P4): blok zaczyna się kontynuacją zdania (mała litera) — AI nie może jej wyciąć,
+                    # ale może poprawić błędne pierwsze słowo szkicu (np. 'ukryta funkcja' -> 'funkcja uwikłana').
                     if lang_ok and _text_starts_lowercase(blk_plain):
-                        d_first = (_normalize_text(blk_plain).split() or [""])[0][:4]
-                        c_first = _normalize_text(corr_plain)[:120]
-                        if d_first and d_first not in c_first:
+                        d_lead_words = [w[:4] for w in _normalize_text(blk_plain).split()[:5] if len(w) >= 3]
+                        c_first = _normalize_text(corr_plain)[:200]
+                        d_first_p = (blk_soup.find("p").get_text(" ", strip=True) if blk_soup.find("p") else blk_plain)
+                        c_first_p = (corr_soup.find("p").get_text(" ", strip=True) if corr_soup.find("p") else corr_plain)
+                        lead_hit = any(w in c_first for w in d_lead_words) if d_lead_words else True
+                        first_p_len_ok = len(c_first_p) >= int(len(d_first_p) * 0.65)
+                        if not lead_hit and not first_p_len_ok:
                             lang_ok, lang_reason = False, "zgubiony początek bloku (kontynuacja zdania z poprzedniej strony)"
 
                     m_sig = _eng_sig(eng["api_url"], eng["model_id"])
@@ -462,6 +473,7 @@ def proofread_html_chunk(
                         if saved_u:
                             print("  ✨ [Nauczyciel AI → Glosariusz] Dopisano: " + ", ".join(f"{o} → {t}" for o, t in saved_u), flush=True)
                     blk_result = corrected
+                    blk_improved = True
                     any_block_improved = True
                     break
             except Exception as e:
@@ -475,6 +487,9 @@ def proofread_html_chunk(
             finally:
                 _supervisor_release(eng["api_url"], eng["model_id"])
 
+        if not blk_improved:
+            rejected_blocks += 1
+            print(f"  ⚠️ [Korekta] Pod-blok {b_idx}/{len(blocks)} pozostał bez korekty AI (wszystkie silniki odrzucone).")
         final_blocks.append(blk_result)
 
     if not any_block_improved:
@@ -491,6 +506,8 @@ def proofread_html_chunk(
             logger.debug("Failed to trim block boundary overlap", exc_info=True)
 
     merged_corrected = "\n".join(final_blocks)
+    if rejected_blocks > 0:
+        merged_corrected += f"\n<!-- ACX_PROOFREAD_REJECTED_BLOCKS:{rejected_blocks} -->"
     try:
         mc_soup = BeautifulSoup(merged_corrected, "html.parser")
         n_rs = _merge_restarted_paragraphs_soup(mc_soup)

@@ -552,6 +552,10 @@ def rejoin_sentences_split_by_figures(chunk_sections: list[str]) -> tuple[list[s
             c_txt = _vis(c)
             if not (c_txt[:1].isalpha() and c_txt[:1].islower()):
                 continue
+            # Never reorder plain prose/formula paragraphs unless an actual <figure>/<img> separates them
+            has_real_fig = any(m.name == "figure" or m.find("img") is not None for m in moved)
+            if moved and not has_real_fig:
+                continue
             if not moved and not empties and len(a_txt) < 40:
                 continue
             a.append(" ")

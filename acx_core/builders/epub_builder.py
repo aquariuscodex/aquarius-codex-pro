@@ -14,6 +14,8 @@ import zipfile
 from datetime import datetime, timezone
 from bs4 import BeautifulSoup, Comment
 
+from acx_core import runtime
+
 logger = logging.getLogger(__name__)
 
 
@@ -125,17 +127,22 @@ def _to_xhtml_safe(fragment: str) -> str:
 CHAPTER_START_MAX = 150
 
 
-def mark_chapter_starts(chunk_sections: list[str], toc_meta: list[tuple[int, str, str]]) -> tuple[list[str], int]:
+def mark_chapter_starts(
+    chunk_sections: list[str],
+    toc_meta: list[tuple[int, str, str]],
+    max_chapters: int | None = None,
+) -> tuple[list[str], int]:
     """
     v1.7.6: oznacza początki rozdziałów (wpisy TOC poziomu 1) klasą 'chapter-start' →
     w PDF każdy rozdział zaczyna się od nowej strony, a EPUB dzieli się na osobne pliki rozdziałów.
     """
+    limit = CHAPTER_START_MAX if max_chapters is None else max(1, int(max_chapters))
     targets = {t for lvl, _ti, t in toc_meta if int(lvl) == 1 and t not in ("cover-page", "glossary-appendix")}
     if not targets:
         return chunk_sections, 0
-    if len(targets) > CHAPTER_START_MAX:
+    if len(targets) > limit:
         # v1.7.8: bezpiecznik — setki „rozdziałów” na poziomie 1 (płaski spis, listy, wiersze) dałyby setki pustych stron
-        print(f"ℹ️ Rozdziały od nowej strony: pominięto — {len(targets)} wpisów na najwyższym poziomie spisu (limit {CHAPTER_START_MAX}); skład ciągły.")
+        print(f"ℹ️ Rozdziały od nowej strony: pominięto — {len(targets)} wpisów na najwyższym poziomie spisu (limit {limit}); skład ciągły.")
         return chunk_sections, 0
     out = list(chunk_sections)
     marked = 0
@@ -218,8 +225,9 @@ def export_html_to_epub(
         _ep_h2_em = round(max(1.05, BOOK_HEADING_SIZE_PT / max(8.5, BOOK_FONT_SIZE_PT)), 2)
         _ep_h3_em = round(max(1.00, (BOOK_HEADING_SIZE_PT - 1.5) / max(8.5, BOOK_FONT_SIZE_PT)), 2)
         _ep_body_em = round(BOOK_FONT_SIZE_PT / 11.5, 2)
+        _ep_sci_num = " font-variant-numeric: lining-nums tabular-nums;" if runtime.SCIENTIFIC_MODE else ""
         epub_css = f"""
-body {{ font-family: {_lang_body_font_css(target_lang)}; font-size: {_ep_body_em}em; line-height: 1.55; margin: 1em; text-align: justify; }}
+body {{ font-family: {_lang_body_font_css(target_lang)}; font-size: {_ep_body_em}em; line-height: 1.55; margin: 1em; text-align: justify;{_ep_sci_num} }}
 h1, h2, h3, h4 {{ font-family: {BOOK_HEADING_FONT_CSS}; font-weight: {_h_weight} !important; text-align: left; page-break-after: avoid; margin-top: 1.2em; margin-bottom: 0.45em; }}
 h1 {{ font-size: {_ep_h1_em}em; {_h_under} }}
 h2 {{ font-size: {_ep_h2_em}em; {_h_under} }}

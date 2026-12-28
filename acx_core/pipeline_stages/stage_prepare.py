@@ -67,7 +67,7 @@ def run_stage_prepare(ctx: dict) -> None:
     # v1.8.1 / PRO 6: wzrokowy audyt książki (pełny 4-etapowy lub szybki ~21 stron) — zapis w audyt_stron.json i progress.json
     if runtime.VISION_AUDIT and not runtime.PROOFREAD_ONLY:
         try:
-            from acx_core.extractors.page_scan import load_page_audit_json, save_page_audit_json, scan_all_pages
+            from acx_core.extractors.page_scan import load_page_audit_json, pages_with_images, save_page_audit_json, scan_all_pages
             from acx_core.extractors.vision_audit import (
                 build_book_profile_from_audit,
                 estimate_book_run as _estimate_book_run,
@@ -90,7 +90,11 @@ def run_stage_prepare(ctx: dict) -> None:
                         save_page_audit_json(audit_file, _ad_ep)
                         progress["book_profile"] = _profile
                         save_progress(progress_file, progress)
-            elif not _profile or _profile.get("version") != _AUDIT_PROFILE_VERSION:
+            elif (
+                not _profile
+                or _profile.get("version") != _AUDIT_PROFILE_VERSION
+                or _profile.get("audit_mode") == "scan_only"  # poprzednio Vision nie zadziałał — przy wznowieniu próbujemy jeszcze raz
+            ):
                 _a_chain = build_vision_engine_chain(
                     ai_mode, local_engine if ai_mode == "local" else None,
                     expert_chain, cloud_slots, env_proofread_chain or [])
@@ -222,13 +226,25 @@ def run_stage_prepare(ctx: dict) -> None:
                 if runtime.BOOK_KIND in ("scientific", "manual"):
                     _recs["careful_filters"] = "ostrożne filtry składu (bez usuwania podobnych zdań w obliczeniach i procedurach)"
                 _env_img_tr = os.environ.get("AQUARIUS_TRANSLATE_IMAGE_LABELS", "").strip()
-                if int(_profile.get("figures") or 0) >= 1 and _env_img_tr != "0":
+                # Skan bez AI ogląda KAŻDĄ stronę, więc obrazek w środku książki włącza AIOCR także przy szybkim lub nieudanym audycie Vision.
+                _img_pages = pages_with_images(load_page_audit_json(audit_file))
+                if _img_pages and int(_profile.get("figures") or 0) < 1:
+                    print(f"   🖼️ Skan stron: obrazki na {len(_img_pages)} str. ({', '.join(map(str, _img_pages[:12]))}{'…' if len(_img_pages) > 12 else ''}) — przekażę je do AIOCR.", flush=True)
+                if (_img_pages or int(_profile.get("figures") or 0) >= 1) and _env_img_tr != "0":
                     _recs["translate_image_labels"] = (
                         "włączono tłumaczenie napisów na ilustracjach ("
                         + ("RapidOCR" if runtime.IMAGE_OCR_ENGINE == "rapidocr" else "AIOCR / Vision")
                         + ", zasada „wszystko albo nic”)"
                     )
                 _accepted: list[str] = list(_recs)
+                _tool_overrides: dict[str, bool] = {}
+                _prof_tools = dict(_profile.get("tools") or {})
+                if not _fresh_audit and isinstance(_profile.get("tool_overrides"), dict):
+                    _tool_overrides = {
+                        str(k): bool(v)
+                        for k, v in _profile["tool_overrides"].items()
+                        if isinstance(v, bool)
+                    }
                 if not _fresh_audit and isinstance(_profile.get("accepted"), list):
                     _accepted = [k for k in _profile["accepted"] if k in _recs or k == "careful_filters"]
                     if "careful_filters" in _accepted and "careful_filters" not in _recs:
@@ -241,7 +257,7 @@ def run_stage_prepare(ctx: dict) -> None:
                         and not _profile.get("image_labels_decided")
                     ):
                         _accepted.append("translate_image_labels")
-                elif _fresh_audit and _recs and runtime.VISION_AUDIT_CONFIRM:
+                elif _fresh_audit and (_recs or _prof_tools) and runtime.VISION_AUDIT_CONFIRM and runtime.VISION_AUDIT_CONTROL == "manual":
                     _ans_path = os.path.join(output_dir, f"{base_name}_{lang_upper}_profile_answer.json")
                     try:
                         if os.path.exists(_ans_path):
@@ -272,7 +288,12 @@ def run_stage_prepare(ctx: dict) -> None:
                             book_title=base_name,
                         )
                         _preview_plan_stages = [
-                            {"id": s["id"], "title": s["title"], "recipe": s.get("recipe_text", "")}
+                            {
+                                "id": s["id"],
+                                "title": s["title"],
+                                "recipe": s.get("recipe_text", ""),
+                                "tools_text": s.get("tools_text", ""),
+                            }
                             for s in (_p_plan.get("stages") or [])
                         ]
                     except Exception:
@@ -282,6 +303,8 @@ def run_stage_prepare(ctx: dict) -> None:
                                                          "imprint_pages", "engine", "scanned_pages", "two_column_pages")}
                     _msg.update({
                         "recs": list(_recs),
+                        "tools": _prof_tools,
+                        "control_mode": runtime.VISION_AUDIT_CONTROL,
                         "answer": _ans_path,
                         "timeout": runtime.VISION_AUDIT_CONFIRM_TIMEOUT,
                         "book": os.path.basename(input_pdf),
@@ -292,7 +315,7 @@ def run_stage_prepare(ctx: dict) -> None:
                         "plan_stages": _preview_plan_stages,
                     })
                     print("@@BOOK_PROFILE:" + json.dumps(_msg, ensure_ascii=False) + "@@", flush=True)
-                    print(f"   ⏳ Czekam na potwierdzenie profilu w oknie programu (maks. {runtime.VISION_AUDIT_CONFIRM_TIMEOUT} s; "
+                    print(f"   ⏳ [Tryb MANUAL] Czekam na wybór narzędzi w oknie Profilu książki (maks. {runtime.VISION_AUDIT_CONFIRM_TIMEOUT} s; "
                           "potem stosuję zalecenia)…", flush=True)
                     _t_end = time.time() + runtime.VISION_AUDIT_CONFIRM_TIMEOUT
                     while time.time() < _t_end:
@@ -301,8 +324,20 @@ def run_stage_prepare(ctx: dict) -> None:
                             try:
                                 with open(_ans_path, "r", encoding="utf-8") as _af:
                                     _ans = json.load(_af)
-                                _accepted = [k for k in (_ans.get("accept") or []) if k in _recs]
-                                print("   ✅ Profil książki potwierdzony w oknie programu.", flush=True)
+                                if str(_ans.get("mode") or "").lower() == "auto":
+                                    runtime.VISION_AUDIT_CONTROL = "auto"
+                                    _accepted = list(_recs)
+                                    _tool_overrides = {}
+                                    print("   🤖 Przełączono na tryb AUTO — stosuję autonomiczny plan narzędzi Audytu Vision.", flush=True)
+                                else:
+                                    _accepted = [k for k in (_ans.get("accept") or []) if k in _recs]
+                                    if isinstance(_ans.get("tools"), dict):
+                                        _tool_overrides = {
+                                            str(tk): bool(tv)
+                                            for tk, tv in _ans["tools"].items()
+                                            if isinstance(tv, bool)
+                                        }
+                                    print("   ✅ Profil książki i ręczny wybór narzędzi (MANUAL) potwierdzone w oknie programu.", flush=True)
                             except Exception:
                                 logger.debug("Failed to read book profile answer file", exc_info=True)
                             try:
@@ -312,13 +347,32 @@ def run_stage_prepare(ctx: dict) -> None:
                             break
                         time.sleep(0.5)
                     else:
-                        print("   ⏱️ Brak odpowiedzi — stosuję zalecenia audytu.", flush=True)
+                        print("   ⏱️ Brak odpowiedzi — stosuję autonomiczne zalecenia audytu.", flush=True)
+                elif _fresh_audit and _prof_tools:
+                    _t_on = ", ".join(_prof_tools.get("tools_on") or []) or "standard"
+                    _t_off = ", ".join(_prof_tools.get("tools_off") or []) or "—"
+                    print(
+                        f"   🤖 Audyt Vision [AUTO]: autonomicznie dobrano narzędzia planu (ON: {_t_on} | OFF: {_t_off}).",
+                        flush=True,
+                    )
                 if _fresh_audit:
                     _profile["accepted"] = _accepted
+                    _profile["tool_overrides"] = _tool_overrides
                     if "translate_image_labels" in _recs:
                         _profile["image_labels_decided"] = True
                     progress["book_profile"] = _profile
                     save_progress(progress_file, progress)
+                _eff_tools = dict(_prof_tools)
+                _eff_tools.update(_tool_overrides)
+                if "vector_crop" in _eff_tools:
+                    runtime.VECTOR_CROP_ENABLED = bool(_eff_tools["vector_crop"])
+                if "skip_dense_charts" in _eff_tools:
+                    runtime.SKIP_DENSE_CHARTS = bool(_eff_tools["skip_dense_charts"])
+                if "aiocr_labels" in _tool_overrides:
+                    if _tool_overrides["aiocr_labels"] and "translate_image_labels" not in _accepted and "translate_image_labels" in _recs:
+                        _accepted.append("translate_image_labels")
+                    elif not _tool_overrides["aiocr_labels"] and "translate_image_labels" in _accepted:
+                        _accepted = [k for k in _accepted if k != "translate_image_labels"]
                 _chg: list[str] = []
                 if "start_p2" in _accepted or "start_p1" in _accepted:
                     start_page = _want_start
@@ -363,10 +417,33 @@ def run_stage_prepare(ctx: dict) -> None:
             except Exception as err:
                 logger.warning("Nie udało się zapisać pliku postępu (progress.json): %s", err)
 
+    # Paczki przetłumaczone, zanim program umiał odczytać liczby zapisane jako obrazki, wracają do tłumaczenia (tylko one)
+    if not is_epub and not runtime.PROOFREAD_ONLY and (not rebuild_only or runtime.REBUILD_HEAL):
+        from acx_core.extractors.inline_images import set_aside_chunks
+
+        _again = set_aside_chunks(progress, output_dir, f"{base_name}_{lang_upper}",
+                                  (ctx.get("inline_text_info") or {}).get("replaced_pages") or [], start_page, chunk_size,
+                                  aside_dir=os.path.join(book_backup_dir, "przed_poprawka"))
+        if _again:
+            print(f"🔁 Liczby odczytane z obrazków: ponownie tłumaczę tylko paczki {_again} ({len(_again)} z {total_chunks}).", flush=True)
+        save_progress(progress_file, progress)
+
     # Lokalny CPU (grafiki, okładka, żywe paginy) startuje w tle równolegle ze skanowaniem AI
     def _prep_pdf_assets():
         rh_local = detect_running_headers(input_pdf)
         p_map: dict[int, list[str]] = {}
+        if progress.get("images_extracted") and int(progress.get("images_v") or 0) < 3 and os.path.exists(images_dir):
+            from acx_core.extractors.inline_images import saved_images_are_stale
+
+            if progress.get("retranslate_pending") or not progress.get("images_v") and saved_images_are_stale(input_pdf, progress.get("page_images_map") or {}):
+                print("🖼️ Zapisane grafiki pochodzą ze starszej wersji (część odwrócona) — wyodrębniam je ponownie z oryginału.")
+                for _dir in (images_dir, os.path.join(images_dir, "_orig_img")):
+                    for _fn in os.listdir(_dir) if os.path.isdir(_dir) else []:
+                        if re.match(r"^strona_\d+_", _fn):
+                            os.remove(os.path.join(_dir, _fn))
+                with _PROGRESS_LOCK:
+                    for _k in ("images_extracted", "vector_figs_v1", "page_images_map", "translated_images", "aiocr_images", "aiocr_progress"):
+                        progress.pop(_k, None)
         if progress.get("images_extracted") and os.path.exists(images_dir):
             raw_map = progress.get("page_images_map", {})
             p_map = {int(k): v for k, v in raw_map.items()}
@@ -378,10 +455,12 @@ def run_stage_prepare(ctx: dict) -> None:
             print(f"Zapisano {img_cnt} grafik.")
             with _PROGRESS_LOCK:
                 progress["images_extracted"] = True
+                progress["images_v"] = 3 if progress.get("inline_text_v") else 2  # 3 = without the numbers now kept in the text
                 progress["page_images_map"] = {str(k): v for k, v in p_map.items()}
             save_progress(progress_file, progress)
-        # v1.7.9zp: rysunki wektorowe (także dla książek, których grafiki wyodrębniono wcześniej)
-        if not is_epub and not progress.get("vector_figs_v1"):
+        # v1.7.9zp: rysunki wektorowe (także dla książek, których grafiki wyodrębniono wcześniej);
+        # wygaszane na czystych skanach tekstu i książkach bez wykresów wg Matrycy Narzędzi Audytu Vision
+        if not is_epub and not progress.get("vector_figs_v1") and runtime.VECTOR_CROP_ENABLED:
             try:
                 n_vf = extract_vector_figures(input_pdf, images_dir, p_map)
                 if n_vf:
@@ -412,10 +491,21 @@ def run_stage_prepare(ctx: dict) -> None:
 
     if use_glossary and auto_scan_glossary and not os.path.exists(glossary_file):
         print("🔍 Auto-skanowanie glosariusza dla nowej książki...")
+        _bp_gloss = progress.get("book_profile") or {}
+        _gloss_skip: set[int] = set()
+        for _k_sp in ("toc_pages", "imprint_pages"):
+            for _p_sp in (_bp_gloss.get(_k_sp) or []):
+                try:
+                    _gloss_skip.add(int(_p_sp))
+                except Exception:
+                    pass
+        if _bp_gloss.get("has_cover"):
+            _gloss_skip.add(1)
         scan_book_for_glossary(
             input_pdf, glossary_file, target_lang_name, e_url, e_key, e_model,
             fallback_api_url=api_url, fallback_api_key=api_key, fallback_model_id=model_id,
             expert_chain=expert_chain,
+            skip_pages=_gloss_skip or None,
         )
 
     if use_glossary:
@@ -693,6 +783,10 @@ def run_stage_prepare(ctx: dict) -> None:
             existing_plan = load_book_plan_pair(plan_md_path, plan_json_path)
             if existing_plan and int(existing_plan.get("total_chunks") or 0) == len(_plan_cpr):
                 book_plan = existing_plan
+                _cur_title = (translated_book_title or "").strip()
+                if _cur_title and book_plan.get("book_title") != _cur_title:
+                    book_plan["book_title"] = _cur_title
+                    save_book_plan_pair(book_plan, plan_md_path, plan_json_path)
                 print(f"🎬 Reżyser: wczytano istniejący plan książki ({os.path.basename(plan_md_path)} — statusy zachowane).", flush=True)
             else:
                 _prof_for_plan = dict(progress.get("book_profile") or {})

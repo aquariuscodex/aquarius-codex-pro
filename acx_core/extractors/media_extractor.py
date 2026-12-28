@@ -6,11 +6,13 @@ import base64
 import hashlib
 import io
 import logging
+import math
 import os
 import re
 from bs4 import Tag
 from pypdf import PdfReader
 
+from acx_core.extractors.inline_images import is_blank_image, orient_image, page_image_matrices
 from acx_core.llm.client import safe_chat_completion
 from acx_core.llm.router import _dedupe_engines, _has_valid_api_key, _is_google_translate_engine
 
@@ -36,6 +38,76 @@ _CAPTION_PREFIX_RE = re.compile(
 )
 
 
+def _page_area_pts(page) -> float:
+    try:
+        mb = page.mediabox
+        return max(1.0, float(mb.width) * float(mb.height))
+    except Exception:
+        return 0.0
+
+
+def _image_page_coverage(matrix, page_area: float) -> float:
+    if not matrix or page_area <= 0.0:
+        return 0.0
+    try:
+        a, b, c, d = (float(matrix[i]) for i in range(4))
+        draw_w = math.hypot(a, b)
+        draw_h = math.hypot(c, d)
+        return (draw_w * draw_h) / page_area
+    except Exception:
+        return 0.0
+
+
+def _detect_scanned_book_pages(reader: PdfReader) -> set[int]:
+    """Identify pages whose single full-page bitmap (>=82% of page area) is a scanned page carrier, not a figure."""
+    candidates: set[int] = set()
+    ocr_backed: set[int] = set()
+    for idx, page in enumerate(reader.pages):
+        p_num = idx + 1
+        try:
+            imgs = list(page.images)
+        except Exception:
+            imgs = []
+        if len(imgs) != 1:
+            continue
+        p_area = _page_area_pts(page)
+        matrices = page_image_matrices(page, reader)
+        img0 = imgs[0]
+        m = matrices.get("/" + os.path.splitext(str(img0.name))[0].lstrip("/"))
+        cov = _image_page_coverage(m, p_area)
+        if cov < 0.82:
+            # Fallback when content stream uses nested Form XObject: check large page-proportioned bitmap
+            try:
+                pil0 = img0.image
+                if pil0 is not None and m is None:
+                    pw, ph = float(page.mediabox.width), float(page.mediabox.height)
+                    iw, ih = pil0.size
+                    if max(iw, ih) >= 1000 and min(iw, ih) >= 650 and pw > 0 and ph > 0:
+                        ar_img = iw / max(1, ih)
+                        ar_pg = pw / ph
+                        if 0.72 <= (ar_img / ar_pg) <= 1.38:
+                            cov = 0.90
+            except Exception:
+                pass
+        if cov < 0.82:
+            continue
+        try:
+            txt_len = len((page.extract_text() or "").strip())
+        except Exception:
+            txt_len = 0
+        candidates.add(p_num)
+        if txt_len >= 80:
+            ocr_backed.add(p_num)
+    # A book with >=3 full-page scanned pages (or >=50% of multi-page PDF) has scan-carrier bitmaps on those pages.
+    # For non-scanned books, only skip a full-page bitmap if it sits underneath real OCR/body text (txt_len >= 80),
+    # preserving standalone full-page plates/maps and cover art on page 1.
+    total_p = len(reader.pages)
+    is_scanned_book = len(candidates) >= 3 or (total_p >= 2 and len(candidates) >= max(2, int(total_p * 0.5)))
+    if is_scanned_book:
+        return candidates
+    return {p for p in ocr_backed if p > 1}
+
+
 def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tuple[int, dict[int, list[str]]]:
     from PIL import Image
 
@@ -43,8 +115,10 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
     reader = PdfReader(pdf_path)
     pdf_doc = pdfium.PdfDocument(pdf_path)
     saved_count = 0
+    skipped_scan_pages = 0
     page_images_map: dict[int, list[str]] = {}
     img_hash_occurrences: dict[str, list[tuple[int, str, int, int]]] = {}
+    scan_carrier_pages = _detect_scanned_book_pages(reader)
 
     meta = reader.metadata or {}
     is_acx_pdf = (
@@ -56,11 +130,34 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
     for page_idx, page in enumerate(reader.pages):
         page_num = page_idx + 1
         img_counter = 0
+        if page_num in scan_carrier_pages:
+            skipped_scan_pages += 1
+            continue
+        try:
+            page_rotate = int(page.rotation or 0)
+        except Exception:
+            page_rotate = 0
 
         try:
             images = list(page.images)
         except Exception:
             images = []
+        matrices = page_image_matrices(page, reader) if images else {}
+        if len(images) > 1 and matrices:
+            def _img_reading_order_key(pair):
+                orig_i, img_f = pair
+                m = matrices.get("/" + os.path.splitext(str(img_f.name))[0].lstrip("/"))
+                if not m or len(m) < 6:
+                    return (1, 0.0, 0.0, orig_i)
+                a, b, c, d, e, f = (float(v) for v in m[:6])
+                ys = (f, b + f, d + f, b + d + f)
+                xs = (e, a + e, c + e, a + c + e)
+                y_top = max(ys)
+                x_left = min(xs)
+                # Bucket y into 12pt rows so figures side by side sort left-to-right, and top-to-bottom vertically
+                return (0, -round(y_top / 12.0), round(x_left, 1), orig_i)
+
+            images = [img_f for _, img_f in sorted(enumerate(images), key=_img_reading_order_key)]
 
         for img_file in images:
             try:
@@ -72,6 +169,9 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
                     continue
                 if w / max(1, h) > 15 or h / max(1, w) > 15:
                     continue
+                matrix = matrices.get("/" + os.path.splitext(str(img_file.name))[0].lstrip("/"))
+                if matrix and max(abs(matrix[0]), abs(matrix[1])) < 20 and max(abs(matrix[2]), abs(matrix[3])) < 14:
+                    continue  # a single character of the text kept as a picture, not an illustration
 
                 if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
                     rgba = pil_img.convert("RGBA")
@@ -80,6 +180,10 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
                     rgb_img = bg
                 else:
                     rgb_img = pil_img.convert("RGB")
+                if is_blank_image(rgb_img):
+                    continue
+                # the bitmap may be stored mirrored or turned; its placement on the page puts it right
+                rgb_img = orient_image(rgb_img, matrix, page_rotate)
 
                 sig_bytes = rgb_img.convert("L").resize((32, 32)).tobytes() + f"|{w}x{h}".encode("ascii")
                 img_sig = hashlib.md5(sig_bytes).hexdigest()
@@ -134,6 +238,9 @@ def extract_pdf_images(pdf_path: str, target_dir: str, min_size: int = 45) -> tu
                 saved_count = max(0, saved_count - 1)
                 removed_wm += 1
 
+    if skipped_scan_pages:
+        print(f"📄 Odfiltrowano pełnostronicowe skany stron ({skipped_scan_pages} szt.) — treść odczyta OCR/Docling, bez wklejania skanu jako ilustracji.")
+
     if removed_wm:
         print(f"🛡️ Odfiltrowano powtarzający się znak wodny / logo ({removed_wm} szt.) — nie trafi jako grafika do treści.")
 
@@ -186,6 +293,7 @@ def extract_vector_figures(
                 except Exception:
                     tp = None
                 cap_boxes = []
+                prose_lines: list[tuple[float, float, float, float, str]] = []  # (x0, y0, x1, y1, text)
                 if tp is not None:
                     try:
                         for word in ("Fig", "FIG", "Rys", "Ryc"):
@@ -199,7 +307,32 @@ def extract_vector_figures(
                                 cap_boxes.append((float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3])))
                     except Exception:
                         cap_boxes = []
-                for k, (l, bo, r, t) in enumerate(sorted(boxes, key=lambda bb: (-bb[3], bb[0])), start=1):
+                    # Collect body-text lines on the page so vector crops never swallow surrounding prose paragraphs
+                    try:
+                        n_ch = tp.count_chars()
+                        raw_lines: list[list] = []
+                        for ci in range(n_ch):
+                            ch = tp.get_text_range(ci, 1)
+                            if not ch or ch.isspace():
+                                continue
+                            cb = tp.get_charbox(ci)
+                            cy = 0.5 * (float(cb[1]) + float(cb[3]))
+                            if raw_lines and abs(raw_lines[-1][0] - cy) <= 4.0:
+                                raw_lines[-1][1] = min(raw_lines[-1][1], float(cb[0]))
+                                raw_lines[-1][2] = min(raw_lines[-1][2], float(cb[1]))
+                                raw_lines[-1][3] = max(raw_lines[-1][3], float(cb[2]))
+                                raw_lines[-1][4] = max(raw_lines[-1][4], float(cb[3]))
+                                raw_lines[-1][5] += ch
+                            else:
+                                raw_lines.append([cy, float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3]), ch])
+                        for _cy, lx0, ly0, lx1, ly1, ltxt in raw_lines:
+                            lw = lx1 - lx0
+                            n_alpha = sum(1 for c in ltxt if c.isalpha())
+                            if (lw >= 0.45 * pw and n_alpha >= 12) or (lw >= 110.0 and n_alpha >= 18):
+                                prose_lines.append((lx0, ly0, lx1, ly1, ltxt))
+                    except Exception:
+                        prose_lines = []
+                for k, (l, bo, r, t) in enumerate(sorted(boxes, key=lambda bb: (-round(bb[3], 1), bb[0])), start=1):
                     fig_no = ""
                     cap_hit = [cb for cb in cap_boxes if l - 40 <= cb[0] <= r + 10 and bo - 45 <= cb[1] <= t]
                     if cap_hit:
@@ -214,13 +347,52 @@ def extract_vector_figures(
                         _cut = cb[3] + 1.1 * max(4.0, cb[3] - cb[1]) + 2
                         if bo <= cb[3] <= t and _cut < t - 20:
                             bo = _cut
-                    pad = 8
-                    side = 36
+                    # Skip tiny inline vector glyphs sitting directly beside a prose line with no caption
+                    if not fig_no and (t - bo) < 45.0:
+                        side_prose = any(
+                            min(ly1, t) - max(ly0, bo) >= 4.0 and (lx1 <= l + 6.0 or lx0 >= r - 6.0)
+                            for lx0, ly0, lx1, ly1, _ in prose_lines
+                        )
+                        if side_prose:
+                            continue
+                    # Trim top/bottom of oversized Form XObject bbox if full-width prose lines intrude into its margin
+                    mid_y = 0.5 * (bo + t)
+                    for lx0, ly0, lx1, ly1, _ in prose_lines:
+                        if lx1 <= l + 4.0 or lx0 >= r - 4.0:
+                            continue
+                        # Prose line intruding from above (overlaps top half of Form XObject or extends outside it horizontally)
+                        if ly0 < t and ly1 > mid_y and (lx0 < l - 12.0 or lx1 > r + 12.0):
+                            if ly0 - 2.0 > bo + 20.0:
+                                t = min(t, ly0 - 2.0)
+                        # Prose line intruding from below
+                        if ly1 > bo and ly0 < mid_y and (lx0 < l - 12.0 or lx1 > r + 12.0):
+                            if ly1 + 2.0 < t - 20.0:
+                                bo = max(bo, ly1 + 2.0)
+                    # Adaptive margins: do not inflate small objects with 36pt side margins, and clamp margins to nearby prose
+                    w_cur, h_cur = r - l, t - bo
+                    if w_cur < 40.0 or h_cur < 28.0:
+                        continue
+                    pad_top = 6.0 if h_cur >= 60.0 else 2.5
+                    pad_bot = 6.0 if h_cur >= 60.0 else 2.5
+                    side_l = 24.0 if w_cur >= 90.0 else 3.0
+                    side_r = 24.0 if w_cur >= 90.0 else 3.0
+                    cl, cbo, cr, ct = l - side_l, bo - pad_bot, r + side_r, t + pad_top
+                    for lx0, ly0, lx1, ly1, _ in prose_lines:
+                        if lx1 > cl and lx0 < cr:
+                            if ly0 >= t - 1.0 and ly0 < ct:
+                                ct = max(t, ly0 - 1.5)
+                            if ly1 <= bo + 1.0 and ly1 > cbo:
+                                cbo = min(bo, ly1 + 1.5)
+                        if ly1 > cbo and ly0 < ct:
+                            if lx1 <= l + 1.0 and lx1 > cl:
+                                cl = min(l, lx1 + 1.5)
+                            if lx0 >= r - 1.0 and lx0 < cr:
+                                cr = max(r, lx0 - 1.5)
                     box = (
-                        max(0, int((l - side) * scale)),
-                        max(0, int((ph - t - pad) * scale)),
-                        min(bmp.width, int((r + side) * scale)),
-                        min(bmp.height, int((ph - bo + pad) * scale)),
+                        max(0, int(cl * scale)),
+                        max(0, int((ph - ct) * scale)),
+                        min(bmp.width, int(cr * scale)),
+                        min(bmp.height, int((ph - cbo) * scale)),
                     )
                     crop = bmp.crop(box)
                     try:
@@ -236,7 +408,7 @@ def extract_vector_figures(
                             ))
                     except Exception:
                         logger.debug("Trimming vector figure crop failed", exc_info=True)
-                    if crop.width < 40 or crop.height < 40:
+                    if crop.width < 80 or crop.height < 80:
                         continue
                     if crop.convert("L").getextrema()[0] > 235:
                         continue

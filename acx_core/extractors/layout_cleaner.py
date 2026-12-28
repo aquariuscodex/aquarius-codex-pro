@@ -466,31 +466,58 @@ def _block_ends_sentence(node) -> bool:
 
 def _trim_block_boundary_overlap(prev_html: str, next_html: str) -> tuple[str, bool]:
     """
-    P4: AI dokończyło w bloku k zdanie, którego reszta nadal otwiera blok k+1 (np. '…to znaczy, że się rozszerzyłeś.' ¶
-    'część, z którą nawiązałeś kontakt, a następnie rozszerzyłeś. Ćwiczenie…') → wycina powtórzony fragment z bloku k+1.
+    P4: AI dokończyło w bloku k zdanie lub powtórzyło ostatni akapit/punkt listy na początku bloku k+1
+    (także po fallbacku między dwoma modelami, np. <p> vs <ul><li> w katalogach) → wycina duplikat z bloku k+1.
     """
     if not prev_html or not next_html:
         return next_html, False
     nsoup = BeautifulSoup(next_html, "html.parser")
+    psoup = BeautifulSoup(prev_html, "html.parser")
+
+    prev_blocks = [x for x in psoup.find_all(["p", "li"]) if x.get_text(" ", strip=True)]
+    next_blocks = [x for x in nsoup.find_all(["p", "li"]) if x.get_text(" ", strip=True)]
+    if not prev_blocks or not next_blocks:
+        return next_html, False
+
+    first_el = next_blocks[0]
+    ftxt = first_el.get_text(" ", strip=True)
+    ptxt = prev_blocks[-1].get_text(" ", strip=True)[-500:]
+
+    # Case 1: whole leading <p> or <li> in block k+1 duplicates the tail of block k (even with uppercase/digits)
+    if len(ftxt) >= 35 and len(ptxt) >= 35:
+        fnorm = _normalize_text(ftxt)
+        pnorm = _normalize_text(ptxt)
+        f_nums = re.findall(r"\b\d{2,}\b", ftxt)
+        p_nums = re.findall(r"\b\d{2,}\b", ptxt)
+        same_or_no_num = (not f_nums or not p_nums or set(f_nums) & set(p_nums))
+        if same_or_no_num:
+            fstems = {w[:5] for w in fnorm.split() if len(w) >= 4}
+            pstems = {w[:5] for w in pnorm.split() if len(w) >= 4}
+            if len(fstems) >= 3 and len(pstems) >= 3:
+                ov_full = len(fstems & pstems) / max(1, min(len(fstems), len(pstems)))
+                seq_full = difflib.SequenceMatcher(None, fnorm[:300], pnorm[-max(300, len(fnorm) + 60):]).ratio()
+                if (ov_full >= 0.65 and seq_full >= 0.45) or seq_full >= 0.68:
+                    parent_ul = first_el.parent if first_el.name == "li" else None
+                    first_el.decompose()
+                    if parent_ul is not None and parent_ul.name in ("ul", "ol") and not parent_ul.find("li"):
+                        parent_ul.decompose()
+                    return str(nsoup), True
+
+    # Case 2: original lowercase sentence continuation duplicated at the start of <p>
     first_p = nsoup.find("p")
     if first_p is None or first_p.find(True) is not None:
         return next_html, False
-    ftxt = first_p.get_text(" ", strip=True)
-    if not _text_starts_lowercase(ftxt):
+    ftxt_p = first_p.get_text(" ", strip=True)
+    if not _text_starts_lowercase(ftxt_p):
         return next_html, False
-    m = re.search(r"[.!?…](?:[\"”»])?(?:\s|$)", ftxt)
+    m = re.search(r"[.!?…](?:[\"”»])?(?:\s|$)", ftxt_p)
     if not m:
         return next_html, False
-    frag = ftxt[: m.end()].strip()
-    rest = ftxt[m.end():].strip()
+    frag = ftxt_p[: m.end()].strip()
+    rest = ftxt_p[m.end():].strip()
     frag_words = [w[:5] for w in _normalize_text(frag).split() if len(w) >= 3]
     if len(frag_words) < 3:
         return next_html, False
-    psoup = BeautifulSoup(prev_html, "html.parser")
-    p_ps = [x for x in psoup.find_all("p") if x.get_text(strip=True)]
-    if not p_ps:
-        return next_html, False
-    ptxt = p_ps[-1].get_text(" ", strip=True)[-400:]
     sents = re.split(r"(?<=[.!?…])\s+", ptxt)
     last_sent = sents[-1] if sents else ptxt
     prev_stems = {w[:5] for w in _normalize_text(last_sent).split() if len(w) >= 3}
@@ -502,6 +529,14 @@ def _trim_block_boundary_overlap(prev_html: str, next_html: str) -> tuple[str, b
     else:
         first_p.decompose()
     return str(nsoup), True
+
+
+# „dziewięciu” i „dziesięciu” różnią się dwiema literami, ale to nie literówka, tylko inna liczba
+_NUMERAL_WORD_RE = re.compile(
+    r"^(?:dziewi[ęeąa]|dziesi[ęeąa]|(?:jede|dwa|trzy|czter|pięt|szes|siedem|osiem)na[śs]|"
+    r"(?:dwu|trzy|czter|pięć|sześć|siedem|osiem)dzie[śs]|(?:thir|four|fif|six|seven|eigh|nine)t(?:een|y))",
+    re.IGNORECASE,
+)
 
 
 def fix_toc_title_term_misspellings(toc_translated: list[list], glossary: dict[str, str]) -> list[tuple[str, str]]:
@@ -516,7 +551,7 @@ def fix_toc_title_term_misspellings(toc_translated: list[list], glossary: dict[s
     vocab: dict[str, str] = {}
     for active in glossary.values():
         for w in re.findall(r"[^\W\d_]+", active or ""):
-            if len(w) >= 6:
+            if len(w) >= 6 and not _NUMERAL_WORD_RE.match(w):
                 vocab.setdefault(w.lower(), w)
 
     def _stem(w: str) -> str:
@@ -525,7 +560,7 @@ def fix_toc_title_term_misspellings(toc_translated: list[list], glossary: dict[s
     def _fix_word(m) -> str:
         tw = m.group(0)
         low = tw.lower()
-        if len(low) < 6 or low in vocab:
+        if len(low) < 6 or low in vocab or _NUMERAL_WORD_RE.match(low):
             return tw
         for vw in vocab:
             if low[0] != vw[0] or low.startswith(_stem(vw)) or vw.startswith(_stem(low)):

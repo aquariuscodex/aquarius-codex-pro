@@ -82,37 +82,96 @@ def translate_chunk_fallback_llm(
     running_headers: set[str] | None = None,
 ) -> bool:
     raw_text = ""
+    _vision_md = ""
+    _direct_vision_latex = bool(
+        runtime.STAGE_VISION_DIRECT_LATEX
+        and pdf_path
+        and vision_audit._FORMULA_VISION_CHAIN
+    )
+    if _direct_vision_latex:
+        _v_key = (os.path.abspath(pdf_path), start_page_1based, end_page_1based, target_lang_name)
+        if _v_key in _VISION_MD_CACHE and _VISION_MD_CACHE[_v_key]:
+            _vision_md = _VISION_MD_CACHE[_v_key]
+            print("  ⚡ Vision (plan Reżysera): używam odczytu obrazem z pamięci podręcznej.", flush=True)
+        else:
+            _v_names = " → ".join(e["model_id"] for e in vision_audit._FORMULA_VISION_CHAIN[:2])
+            print(
+                f"  👁️ Audyt Vision [≥50% wzorów]: wygaszono wolne wzory Doclinga — "
+                f"przepisuję strony bezpośrednio przez Vision [{_v_names}] (wzory w LaTeX)...",
+                flush=True,
+            )
+            _vision_md = vision_audit.vision_translate_pdf_pages(
+                pdf_path, start_page_1based, end_page_1based, target_lang_name, skip_pages=skip_pages
+            )
+            if _vision_md:
+                _pp_chk = extract_pages_raw_text(
+                    pdf_path, start_page_1based, end_page_1based,
+                    skip_pages=skip_pages, running_headers=running_headers,
+                ) or ""
+                _pp_chk_len = len(re.sub(r"\s+", " ", _pp_chk).strip())
+                if _pp_chk_len >= 400:
+                    _v_len = len(re.sub(r"\s+", " ", re.sub(r"[#*_>`]", " ", _vision_md)).strip())
+                    _v_thr = get_length_thresholds(_pp_chk, target_lang, _pp_chk_len)["sse_mult"]
+                    if _v_len > 0.9 * _v_thr * _pp_chk_len:
+                        print(
+                            f"  ✗ Vision: {_v_len} zn. przy {_pp_chk_len} zn. tekstu PDF — "
+                            "odczyt obrazem odrzucony (pętla modelu), przełączam na Docling/pypdf.",
+                            flush=True,
+                        )
+                        _vision_md = ""
+            _VISION_MD_CACHE[_v_key] = _vision_md
+            if len(_VISION_MD_CACHE) > 16:
+                _VISION_MD_CACHE.pop(next(iter(_VISION_MD_CACHE)))
+            if _vision_md:
+                print(
+                    f"  ✓ Vision: przepisano i przetłumaczono {end_page_1based - start_page_1based + 1} str. ze wzorami (bez oczekiwania na Doclinga).",
+                    flush=True,
+                )
+        if _vision_md:
+            raw_text = _vision_md
+
     # v1.7.9: Markdown z Doclinga jest zapamiętywany — gdy Google Translate odmówi (HTTP 429), następny silnik
     # (np. lokalna Gemma przez Plan B) korzysta z tej samej analizy układu zamiast liczyć ją od nowa.
     _dl_key = os.path.abspath(chunk_pdf_path) if chunk_pdf_path else ""
-    if _dl_key and _dl_key in _DOCLING_MD_CACHE:
-        raw_text = _DOCLING_MD_CACHE[_dl_key]
-    elif use_google_free and chunk_pdf_path:
-        print("  📄 Docling: analiza układu i nagłówków przed Google Translate...")
-        raw_text = extract_pdf_markdown_docling(chunk_pdf_path, doctranslate_exe, running_headers=running_headers)
-        if raw_text:
-            if len(_DOCLING_MD_CACHE) > 8:
-                _DOCLING_MD_CACHE.clear()
-            _DOCLING_MD_CACHE[_dl_key] = raw_text
+    if not _vision_md:
+        if _dl_key and _dl_key in _DOCLING_MD_CACHE:
+            raw_text = _DOCLING_MD_CACHE[_dl_key]
+        elif use_google_free and chunk_pdf_path:
+            print("  📄 Docling: analiza układu i nagłówków przed Google Translate...")
+            raw_text = extract_pdf_markdown_docling(chunk_pdf_path, doctranslate_exe, running_headers=running_headers)
+            if raw_text:
+                if len(_DOCLING_MD_CACHE) > 8:
+                    _DOCLING_MD_CACHE.clear()
+                _DOCLING_MD_CACHE[_dl_key] = raw_text
     # v1.7.9zl: Docling bez rozpoznawania wzorów zastępuje je „<!-- formula-not-decoded -->” — w książkach pełnych
     # wzorów (Calculus #53: odpowiedzi do ćwiczeń) szkic miał 23% tekstu. Gdy Docling zgubił dużo treści,
     # bierzemy tekst warstwy PDF (pypdf), w którym wzory zostają jako zwykły zapis (np. „dS/dx = 2x − 4V/x²”).
-    _vision_md = ""
     # v1.7.9zo: także gdy szkic robi model (Plan B po blokadzie Google) z Markdownu Doclinga z cache
-    if raw_text and pdf_path and (use_google_free or "formula-not-decoded" in raw_text):
+    # oraz gdy Docling przekroczył limit czasu w trybie naukowym (raw_text == "") -> uruchamiamy Vision!
+    _docling_timed_out_sci = bool(
+        not _vision_md
+        and not raw_text
+        and pdf_path
+        and use_google_free
+        and runtime.SCIENTIFIC_MODE
+        and vision_audit._FORMULA_VISION_CHAIN
+    )
+    if (not _vision_md) and ((raw_text and pdf_path and (use_google_free or "formula-not-decoded" in raw_text)) or _docling_timed_out_sci):
         try:
-            _n_formula = len(re.findall(r"<!--\s*formula-not-decoded\s*-->", raw_text, flags=re.IGNORECASE))
-            _dl_plain = re.sub(r"<!--.*?-->", " ", raw_text, flags=re.DOTALL)
-            _dl_len = len(re.sub(r"\s+", " ", re.sub(r"[#*_|>`]", " ", _dl_plain)).strip())
+            _n_formula = len(re.findall(r"<!--\s*formula-not-decoded\s*-->", raw_text, flags=re.IGNORECASE)) if raw_text else 0
+            _dl_plain = re.sub(r"<!--.*?-->", " ", raw_text, flags=re.DOTALL) if raw_text else ""
+            _dl_len = len(re.sub(r"\s+", " ", re.sub(r"[#*_|>`]", " ", _dl_plain)).strip()) if raw_text else 0
             _pp_text = extract_pages_raw_text(
                 pdf_path, start_page_1based, end_page_1based,
                 skip_pages=skip_pages, running_headers=running_headers,
             ) or ""
             _pp_len = len(re.sub(r"\s+", " ", _pp_text).strip())
             # v1.7.9zn: już 2 nieodczytane wzory to zgubiona treść (Calculus #37/#38/#51: zdanie urwane przed wzorem)
-            if _pp_len >= 800 and (
-                _dl_len < 0.55 * _pp_len or _n_formula >= 2
-            ):
+            _need_vision = (
+                (_pp_len >= 400 and _docling_timed_out_sci)
+                or (_pp_len >= 800 and (_dl_len < 0.55 * _pp_len or _n_formula >= 2))
+            )
+            if _need_vision:
                 _v_key = (os.path.abspath(pdf_path), start_page_1based, end_page_1based, target_lang_name)
                 if _v_key in _VISION_MD_CACHE:
                     # v1.8.1: ten sam odczyt obrazem już był (zmiana silnika tekstowego nie zmienia wyniku Vision)
@@ -121,8 +180,12 @@ def translate_chunk_fallback_llm(
                         print("  ⚡ Vision: używam odczytu obrazem z poprzedniej próby (bez ponownego wywołania).", flush=True)
                 elif vision_audit._FORMULA_VISION_CHAIN:
                     _v_names = " → ".join(e["model_id"] for e in vision_audit._FORMULA_VISION_CHAIN[:2])
-                    print(f"  👁️ Docling zgubił wzory ({_dl_len / _pp_len:.0%} tekstu PDF, nieodczytanych: {_n_formula}) — "
-                          f"czytam strony obrazem przez model Vision [{_v_names}] (wzory w LaTeX)...", flush=True)
+                    if _docling_timed_out_sci:
+                        print(f"  👁️ Docling przekroczył limit czasu (tryb naukowy) — "
+                              f"czytam strony obrazem przez model Vision [{_v_names}] (wzory w LaTeX)...", flush=True)
+                    else:
+                        print(f"  👁️ Docling zgubił wzory ({_dl_len / _pp_len:.0%} tekstu PDF, nieodczytanych: {_n_formula}) — "
+                              f"czytam strony obrazem przez model Vision [{_v_names}] (wzory w LaTeX)...", flush=True)
                     _vision_md = vision_translate_pdf_pages(
                         pdf_path, start_page_1based, end_page_1based, target_lang_name, skip_pages=skip_pages)
                     # v1.8.1: ta sama miara co kontrola „zapętlonego szkicu” — Vision nie może dać szkicu, który i tak
@@ -146,7 +209,7 @@ def translate_chunk_fallback_llm(
                         _VISION_MD_CACHE.pop(next(iter(_VISION_MD_CACHE)))
                     if _vision_md:
                         print(f"  ✓ Vision: przepisano i przetłumaczono {end_page_1based - start_page_1based + 1} str. ze wzorami.", flush=True)
-                if not _vision_md:
+                if not _vision_md and raw_text:
                     print(f"  🧮 Docling zgubił część treści ({_dl_len / _pp_len:.0%} tekstu PDF, nieodczytanych wzorów: "
                           f"{_n_formula}) — tłumaczę tekst warstwy PDF (pypdf), wzory zostają w zapisie liniowym.", flush=True)
                     raw_text = _pp_text
@@ -159,6 +222,8 @@ def translate_chunk_fallback_llm(
             pdf_path, start_page_1based, end_page_1based,
             skip_pages=skip_pages, running_headers=running_headers,
         )
+        if raw_text and not _vision_md and not is_index_text(raw_text):
+            raw_text = reflow_pdf_source_text(raw_text)
     if not raw_text:
         if last_error_out is not None:
             last_error_out.append("empty raw text")
@@ -589,8 +654,11 @@ def reflow_pdf_source_text(text: str) -> str:
     short_lim = max(20, int(typical * 0.85))
 
     def _join(prev: str, nxt: str) -> str:
+        # Remove PDF line-break soft hyphen (e.g. 'dif-\nferentiating' -> 'differentiating', 'ei-\nther' -> 'either')
+        if re.search(r"[^\W\d_]{2,}-$", prev) and nxt[:1].islower():
+            return prev[:-1] + nxt
         if re.search(r"[^\W\d_]-$", prev) and nxt[:1].isalpha():
-            return prev + nxt          # dzielenie wyrazu / enklityka (dando-me)
+            return prev + nxt
         return prev + " " + nxt
 
     heading_lim = max(60, int(typical * 0.6))

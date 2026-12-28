@@ -48,7 +48,21 @@
       </div>
     </div>
   </div>
-  <div class="topbar-right"><span id="upd-badge" style="display:none;cursor:pointer;margin-right:10px;padding:2px 9px;border-radius:10px;background:rgba(34,197,94,0.2);border:1px solid rgba(34,197,94,0.6);color:#bbf7d0;font-size:12px;" onclick="openUpdateModal()"></span><span id="topbar-ver">Aquarius Codex Pro v__APP_VERSION__</span></div>
+  <div class="topbar-right">
+    <span id="upd-badge" style="display:none;cursor:pointer;margin-right:8px;padding:2px 9px;border-radius:10px;background:rgba(34,197,94,0.2);border:1px solid rgba(34,197,94,0.6);color:#bbf7d0;font-size:12px;" onclick="openUpdateModal()"></span>
+    <label class="ui-scale-wrap" data-tip-key="ui_scale">
+      <span>🔍</span>
+      <select id="ui-scale-sel" class="ui-scale-sel" onchange="onUiScaleChanged(this.value)">
+        <option value="auto" id="opt-scale-auto">Auto</option>
+        <option value="85">85%</option>
+        <option value="90">90%</option>
+        <option value="95">95%</option>
+        <option value="100">100%</option>
+        <option value="110">110%</option>
+      </select>
+    </label>
+    <span id="topbar-ver">Aquarius Codex Pro v__APP_VERSION__</span>
+  </div>
 </div>
 
 <div class="container">
@@ -162,12 +176,15 @@
             <span>🖼️</span>
             <span id="lbl-pill-imgcap">AI Captions</span>
           </label>
-          <label class="hud-pill pill-sci" id="pill-opt-audit" data-tip-key="vision_audit">
-            <input type="checkbox" id="vision-audit" checked onchange="syncOptionPills()">
-            <span class="pill-dot"></span>
-            <span>👁️</span>
-            <span id="lbl-pill-audit">Vision Audit</span>
-          </label>
+          <div class="audit-pill-group">
+            <label class="hud-pill pill-sci" id="pill-opt-audit" data-tip-key="vision_audit">
+              <input type="checkbox" id="vision-audit" checked onchange="syncOptionPills()">
+              <span class="pill-dot"></span>
+              <span>👁️</span>
+              <span id="lbl-pill-audit">Vision Audit</span>
+            </label>
+            <button type="button" class="audit-ctrl-badge is-auto" id="btn-audit-ctrl" onclick="toggleVisionAuditControl(event)" data-tip-key="vision_audit_ctrl">AUTO</button>
+          </div>
           <label class="hud-pill pill-sci" id="pill-opt-rapidocr" data-tip-key="img_ocr_rapid">
             <input type="checkbox" id="img-ocr-rapid" onchange="syncImageOcr('rapidocr', this.checked)">
             <span class="pill-dot"></span>
@@ -443,6 +460,7 @@
       <div class="tab-panel" id="panel-plan">
         <div class="plan-toolbar">
           <button type="button" class="btn-mini plan-btn-auto active" id="btn-plan-autopilot" onclick="togglePlanAutopilot()">🤖 Autopilot: WŁ.</button>
+          <button type="button" class="btn-mini plan-btn-auto active" id="btn-plan-tools-mode" onclick="toggleVisionAuditControl(event)" data-tip-key="vision_audit_ctrl">🤖 Narzędzia: AUTO</button>
           <button type="button" class="btn-mini plan-btn-cont" id="btn-plan-continue" onclick="continueManualPlanStage()" disabled>▶️ Kontynuuj</button>
           <button type="button" class="btn-mini" id="btn-plan-retry" onclick="retrySelectedPlanStage()">🔁 Ponów etap</button>
           <button type="button" class="btn-mini" id="btn-plan-open-md" onclick="openBookPlanMd()">📄 Otwórz plan</button>
@@ -482,6 +500,7 @@
         </div>
       </div>
       <div class="log-content" id="log-content"></div>
+      <button type="button" class="log-jump" id="log-jump" onclick="logToBottom()">⬇ Back to bottom</button>
     </div>
 
     <div class="notes-box" id="notes-box">
@@ -569,20 +588,32 @@
 </div>
 
 <div class="modal-overlay" id="bp-modal">
-  <div class="modal-card" style="width:660px; max-height:86vh; overflow-y:auto;">
+  <div class="modal-card" style="width:680px;">
     <div class="modal-head" id="bp-title">👁️ Book profile — recommended settings</div>
     <div class="modal-body" style="white-space:normal;">
       <div id="bp-book" style="color:#7dd3fc; font-weight:700; margin-bottom:6px;"></div>
-      <div id="bp-intro" style="margin-bottom:10px;"></div>
-      <div id="bp-facts" style="font-size:12.5px; color:#b6d4ee; margin-bottom:12px; line-height:1.7;"></div>
-      <div id="bp-ranges" style="display:none; font-size:12px; color:#cbd5e1; background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.25); border-radius:6px; padding:8px 10px; margin-bottom:12px;"></div>
-      <div id="bp-recs" style="display:flex; flex-direction:column; gap:8px;"></div>
-      <div id="bp-plan" style="display:none; font-size:12px; color:#e2e8f0; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.3); border-radius:6px; padding:8px 10px; margin-top:12px;"></div>
-      <div id="bp-timer" style="margin-top:12px; font-size:12px; color:#f5c754;"></div>
+      <div id="bp-intro" style="margin-bottom:8px;"></div>
+      <div class="bp-mode-switch" id="bp-mode-switch">
+        <button type="button" class="bp-mode-btn active" id="bp-btn-mode-auto" onclick="setBpModalMode('auto')">🤖 AUTO</button>
+        <button type="button" class="bp-mode-btn" id="bp-btn-mode-manual" onclick="setBpModalMode('manual')">🎛️ MANUAL (ON/OFF)</button>
+      </div>
+      <div id="bp-auto-hint" class="bp-auto-hint" style="display:none;"></div>
+      <div id="bp-recs" style="display:flex; flex-direction:column; gap:7px; margin-bottom:10px;"></div>
+      <div id="bp-tools-box" class="bp-tools-box">
+        <div class="bp-tools-head" id="bp-tools-title">🛠️ Pipeline tools (ON = active / OFF = extinguished):</div>
+        <div class="bp-tools-grid" id="bp-tools"></div>
+      </div>
+      <div id="bp-facts" style="font-size:12.2px; color:#b6d4ee; margin:10px 0; line-height:1.65;"></div>
+      <div id="bp-ranges" style="display:none; font-size:12px; color:#cbd5e1; background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.25); border-radius:6px; padding:8px 10px; margin-bottom:10px;"></div>
+      <div id="bp-plan" style="display:none; font-size:11.8px; color:#e2e8f0; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.3); border-radius:6px; padding:8px 10px; margin-top:8px;"></div>
+      <div id="bp-timer" style="margin-top:10px; font-size:12px; color:#f5c754;"></div>
     </div>
-    <div class="modal-foot">
-      <button class="btn-clear" id="bp-keep" onclick="answerBookProfile(false)">Keep my settings</button>
-      <button class="btn-primary-sm" id="bp-apply" onclick="answerBookProfile(true)">✅ Apply</button>
+    <div class="modal-foot" style="justify-content:space-between; flex-wrap:wrap;">
+      <button class="btn-clear" id="bp-keep" onclick="answerBookProfile(false, '')">Keep my settings</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn-clear" id="bp-apply-auto" style="border-color:rgba(34,197,94,0.65); color:#bbf7d0;" onclick="answerBookProfile(true, 'auto')">🤖 AUTO</button>
+        <button class="btn-primary-sm" id="bp-apply" onclick="answerBookProfile(true, '')">✅ Apply</button>
+      </div>
     </div>
   </div>
 </div>
@@ -622,6 +653,7 @@
       <hr style="border:none; border-top:1px solid rgba(56,189,248,0.25); margin:4px 0;">
       <div class="settings-btn-row" style="justify-content:space-between;">
         <span id="lbl-settings-typo-info" style="font-size:12.5px; color:#9bc0e0;">🔤 Georgia · 11.5 pt / 15.0 pt</span>
+        <button type="button" class="btn-primary-sm" id="btn-settings-models" onclick="closeSettingsModal(); openModelsCard()">🎮 Card and AIOCR models...</button>
         <button type="button" class="btn-primary-sm" id="btn-settings-typo" onclick="closeSettingsModal(); openTypographyModal()">🔤 Font &amp; Chapter Style...</button>
       </div>
     </div>
@@ -642,6 +674,25 @@
       </div>
 
       <div class="role-legend-box" id="role-legend-box"></div>
+
+      <!-- Karta graficzna, pamięć i modele AIOCR -->
+      <div class="cloud-slot-card" id="models-card" data-cfg-slot="models">
+        <div class="cloud-slot-head">
+          <span id="mdl-title">🎮 Graphics card and memory</span>
+          <button type="button" class="btn-mini" id="mdl-free" onclick="mdlFree()">🧹 Free the card</button>
+        </div>
+        <div class="mdl-row"><span id="mdl-gpu-n">GPU</span><div class="mdl-bar"><i id="mdl-gpu"></i></div><span id="mdl-gpu-t">…</span></div>
+        <div class="mdl-row"><span id="mdl-ram-n">RAM</span><div class="mdl-bar"><i id="mdl-ram"></i></div><span id="mdl-ram-t">…</span></div>
+        <div class="mdl-who" id="mdl-who"></div>
+        <div class="mdl-sub" id="mdl-aiocr-title">🖼️ AIOCR models</div>
+        <div class="mdl-model"><span class="led" id="mdl-eyes-led"></span><label id="mdl-eyes-lbl" for="mdl-eyes">Reads pictures</label>
+          <select id="mdl-eyes" onchange="mdlSetEyes(this.value)"></select>
+          <button type="button" class="btn-mini" id="mdl-eyes-load" onclick="mdlLoad('eyes')">⬇️</button></div>
+        <div class="mdl-model"><span class="led" id="mdl-text-led"></span><label id="mdl-text-lbl">Translates</label>
+          <span class="mdl-name" id="mdl-text"></span>
+          <button type="button" class="btn-mini" id="mdl-text-load" onclick="mdlLoad('text')">⬇️</button></div>
+        <div class="hint" id="mdl-msg" style="margin:0;"></div>
+      </div>
 
       <div id="cloud-hint" class="cloud-hint">
         <span id="cloud-hint-text"></span>
@@ -989,6 +1040,22 @@
     </div>
     <div class="modal-foot">
       <button class="btn-primary-sm" id="engine-cfg-close-btn" onclick="closeEngineModal()">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="mdl-modal">
+  <div class="modal-card" style="width:600px;">
+    <div class="modal-head" id="mdl-ask-title">⚠️ Local models</div>
+    <div class="modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:9px;">
+      <div id="mdl-ask-intro"></div>
+      <div id="mdl-ask-rows"></div>
+      <div id="mdl-ask-note" class="hint" style="margin:0;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="mdl-ask-cancel" onclick="mdlAskDone(false)">Cancel</button>
+      <button class="btn-clear" id="mdl-ask-go" onclick="mdlAskDone(true)">▶ Start anyway</button>
+      <button class="btn-primary-sm" id="mdl-ask-load" onclick="mdlAskLoad()">⬇️ Load and start</button>
     </div>
   </div>
 </div>

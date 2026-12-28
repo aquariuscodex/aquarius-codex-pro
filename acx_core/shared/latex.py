@@ -123,10 +123,24 @@ def merge_split_display_math(html_str: str) -> tuple[str, int]:
                 break
             nxt = nxt.find_next_sibling()
         if cnt % 2 == 1:
-            if p.get_text().count("$$") % 2 == 1:
-                for t_node in list(p.find_all(string=lambda x: "$$" in x)):
-                    t_node.replace_with(t_node.replace("$$", ""))
-                merged += 1
+            p_txt = p.get_text()
+            if p_txt.count("$$") % 2 == 1:
+                # Repair broken display-math delimiters inside a single <p> (e.g. "$$\\overline{... $$- ...$")
+                if p_txt.count("$$") >= 3 and re.search(r"(?<!\$)\$\s*$", p_txt):
+                    # Starts with $$ and ends with single $ -> upgrade trailing $ to $$ and strip stray middle $$
+                    new_txt = re.sub(r"(?<!\$)\$(\s*)$", r"$$\1", p_txt)
+                    # Keep only outermost $$ pair when inner $$ sits inside an unclosed expression
+                    if new_txt.count("$$") > 2:
+                        first_i = new_txt.find("$$")
+                        last_i = new_txt.rfind("$$")
+                        inner = new_txt[first_i + 2 : last_i].replace("$$", " ")
+                        new_txt = new_txt[: first_i + 2] + inner + new_txt[last_i:]
+                    p.clear()
+                    p.append(new_txt)
+                else:
+                    # Single unmatched $$ — strip only the stray delimiter without counting as a paragraph merge
+                    for t_node in list(p.find_all(string=lambda x: "$$" in x)):
+                        t_node.replace_with(t_node.replace("$$", ""))
             continue
         for g in group:
             p.append(" ")
@@ -223,6 +237,7 @@ _LTX_FUNCS = (
 _LTX_DROP = (
     "left", "right", "displaystyle", "textstyle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl",
     "Bigr", "limits", "nolimits", "mathrm", "mathbf", "mathit", "mathsf", "mathcal", "boldsymbol", "rm", "bf", "it",
+    "overline", "underline", "widehat", "widetilde",
 )
 _SUP = dict(zip("0123456789+-−=()nixyabcdeklmoprstuvw", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱˣʸᵃᵇᶜᵈᵉᵏˡᵐᵒᵖʳˢᵗᵘᵛʷ"))
 _SUB = dict(zip("0123456789+-−=()aeioxhklmnpstj", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₕₖₗₘₙₚₛₜⱼ"))
@@ -340,7 +355,7 @@ _LTX_SKIP_TAGS_RE = re.compile(r"(?is)<(svg|math|script|style|code|pre)\b.*?</\1
 
 def latex_to_readable_html(html_str: str) -> tuple[str, int]:
     """Replaces raw LaTeX inside HTML text nodes with readable Unicode while keeping SVG/MathML/code intact."""
-    if not html_str or ("\\" not in html_str and "$" not in html_str):
+    if not html_str or ("\\" not in html_str and "$" not in html_str and "^" not in html_str):
         return html_str, 0
     n = 0
     keep: list[str] = []
@@ -352,7 +367,7 @@ def latex_to_readable_html(html_str: str) -> tuple[str, int]:
     work = _LTX_SKIP_TAGS_RE.sub(_stash, html_str)
     parts = re.split(r"(<[^>]+>)", work)
     for i, seg in enumerate(parts):
-        if not seg or seg.startswith("<") or ("\\" not in seg and "$" not in seg):
+        if not seg or seg.startswith("<") or ("\\" not in seg and "$" not in seg and "^" not in seg):
             continue
 
         def _span(m):
@@ -390,9 +405,20 @@ def latex_to_readable_html(html_str: str) -> tuple[str, int]:
             return _LTX_SYMBOLS.get(k, "")
 
         seg2 = _LTX_BARE_SYM_RE.sub(_bare_sym, seg2)
+        # Clean broken/unclosed LaTeX command prefixes like '\overline{\frac{u'
+        if "\\overline" in seg2 or "\\underline" in seg2:
+            seg2 = re.sub(r"\\(?:overline|underline)\s*\{?", "", seg2)
+        if "\\frac{" in seg2:
+            seg2 = re.sub(r"\\[dt]?frac\s*\{", "", seg2)
+
+        def _sup_repl(m):
+            nonlocal n
+            n += 1
+            return "".join(_SUP.get(ch, ch) for ch in m.group(1))
+
         seg2 = re.sub(
-            r"(?<=[\w)\]])\^(\d{1,2}|[nxy])(?![\w{])",
-            lambda m: "".join(_SUP[ch] for ch in m.group(1)),
+            r"(?<=[\w)\]])\^([-−+]?\d{1,3}|[nxy])(?![\w{])",
+            _sup_repl,
             seg2,
         )
         parts[i] = seg2

@@ -7,6 +7,21 @@ from acx_core._compat_exports import *  # noqa: F401, F403
 logger = logging.getLogger(__name__)
 
 
+def _source_sample(ctx: dict) -> str:
+    """Some text of the original from its beginning and middle: tells which script the book is printed in."""
+    try:
+        if ctx.get("is_epub"):
+            chunks = (ctx.get("epub_data") or {}).get("chunks") or []
+            return "\n".join(chunks[:2] + chunks[len(chunks) // 2:len(chunks) // 2 + 2])[:20000]
+        pages = ctx["reader"].pages
+        mid = len(pages) // 2
+        nums = sorted({n for n in [*range(6), *range(mid, mid + 6)] if n < len(pages)})
+        return "\n".join(pages[n].extract_text() or "" for n in nums)
+    except Exception:
+        logger.debug("Reading a source sample failed", exc_info=True)
+        return ""
+
+
 def run_stage_export(ctx: dict) -> None:
     ai_mode = ctx["ai_mode"]
     api_key = ctx["api_key"]
@@ -108,6 +123,7 @@ def run_stage_export(ctx: dict) -> None:
                 artifact_dir=output_dir,
                 aiocr_dir=getattr(runtime, "AIOCR_DIR", ""),
                 app_dir=script_dir,
+                source_sample=_source_sample(ctx),
             )
             _aiocr_artifacts = list(_aiocr_res.get("artifact_files") or [])
             _img_stage_summary = (
@@ -170,7 +186,6 @@ def run_stage_export(ctx: dict) -> None:
         )
 
     chunk_sections = inject_zero_width_fingerprint(chunk_sections)
-    chunk_sections.insert(0, build_colophon_html(target_lang, position="start"))
     chunk_sections.append(build_colophon_html(target_lang, position="end"))
 
     body_parts = []
@@ -182,6 +197,9 @@ def run_stage_export(ctx: dict) -> None:
         with open(cover_png, "rb") as img_f:
             b64_cover = base64.b64encode(img_f.read()).decode("utf-8")
         body_parts.append(f'<div id="cover-page" class="cover-page"><img src="data:image/png;base64,{b64_cover}" alt="Cover" /></div>')
+
+    else:  # the first page has zero margins only for a full-page cover; without one it is the table of contents
+        custom_css = re.sub(r"@page\s*:first\s*\{\s*margin:\s*0;?\s*\}", "", custom_css)
 
     if toc_html:
         body_parts.append(toc_html)
@@ -395,6 +413,15 @@ def run_stage_export(ctx: dict) -> None:
                 os.remove(dest)
             shutil.move(f_path, dest)
 
+    # Usuń osierocony plik blokady glosariusza (*.glossary.txt.lock) z katalogu wyjściowego
+    if glossary_file:
+        _lock_path = glossary_file + ".lock"
+        if os.path.isfile(_lock_path):
+            try:
+                os.remove(_lock_path)
+            except OSError:
+                pass
+
     if os.path.exists(images_dir):
         dest = os.path.join(book_backup_dir, os.path.basename(images_dir))
         if os.path.exists(dest):
@@ -425,6 +452,21 @@ def run_stage_export(ctx: dict) -> None:
                 if isinstance(s.get("score"), (int, float))
             ]
             avg_book_sc = int(round(sum(scored_2x) / len(scored_2x))) if scored_2x else 100
+            # Adjust final score with real post-assembly findings (raw LaTeX, lost formulas, 0 SVG in formula-heavy scientific mode)
+            _final_pen = 0
+            _raw_ltx_n = int(ctx.get("raw_latex_count") or 0)
+            _lost_f_n = int(ctx.get("lost_formula_count") or 0)
+            _math_ren_n = int(ctx.get("rendered_math_count") or 0)
+            _bp_fin = progress.get("book_profile") or {}
+            if _raw_ltx_n > 0:
+                _final_pen += min(15, 5 + _raw_ltx_n * 3)
+            if _lost_f_n > 0:
+                _final_pen += min(15, _lost_f_n * 3)
+            if runtime.SCIENTIFIC_MODE and float(_bp_fin.get("formula_ratio") or 0.0) >= 0.05 and _math_ren_n == 0:
+                _final_pen += 12
+            if failed_chunks:
+                _final_pen += min(30, len(failed_chunks) * 10)
+            avg_book_sc = max(0, avg_book_sc - _final_pen)
             rep_md_p = os.path.join(book_backup_dir, "plan_ksiazki_raport.md")
             update_stage_status(
                 book_plan,

@@ -129,6 +129,7 @@ def scan_book_for_glossary(
     fallback_api_key: str = "",
     fallback_model_id: str = "",
     expert_chain: list[dict] | None = None,
+    skip_pages: set[int] | None = None,
 ) -> dict[str, str]:
     existing = load_glossary_dict(glossary_path)
     parts = []
@@ -136,7 +137,7 @@ def scan_book_for_glossary(
     if pdf_path.lower().endswith(".epub"):
         front_txt, back_txt = extract_epub_sample_text(pdf_path)
         if front_txt:
-            parts.append("=== FRONT MATTER / TOC ===\n" + front_txt[:6000])
+            parts.append("=== BOOK OPENING ===\n" + front_txt[:6000])
         if back_txt:
             parts.append("=== BOOK END / INDEX ===\n" + back_txt[:6000])
     else:
@@ -147,11 +148,39 @@ def scan_book_for_glossary(
             return existing
 
         total = len(reader.pages)
-        front_pages = []
-        for p_idx in range(min(20, total)):
-            txt = (reader.pages[p_idx].extract_text() or "").strip()
-            if txt:
-                front_pages.append(txt)
+        skip_set = {int(p) for p in (skip_pages or ()) if isinstance(p, (int, float)) or str(p).isdigit()}
+        content_indices = [i for i in range(total) if (i + 1) not in skip_set]
+        if not content_indices:
+            content_indices = list(range(total))
+
+        # Sample across beginning, middle and end of content pages (not just skipped TOC or first 3 pages)
+        n_c = len(content_indices)
+        if n_c <= 12:
+            zone_specs = [
+                ("BOOK START", content_indices[: max(1, n_c // 3)], 2600),
+                ("BOOK MIDDLE", content_indices[max(1, n_c // 3) : max(2, (2 * n_c) // 3)], 2600),
+                ("BOOK END", content_indices[max(2, (2 * n_c) // 3) :], 2600),
+            ]
+        else:
+            mid = n_c // 2
+            zone_specs = [
+                ("BOOK START", content_indices[: min(10, n_c)], 2600),
+                ("BOOK MIDDLE", content_indices[max(0, mid - 4) : min(n_c, mid + 4)], 2600),
+                ("BOOK END", content_indices[max(0, n_c - 8) :], 2600),
+            ]
+
+        seen_z: set[int] = set()
+        for lbl, idxs, char_cap in zone_specs:
+            z_texts = []
+            for p_idx in idxs:
+                if p_idx in seen_z:
+                    continue
+                seen_z.add(p_idx)
+                txt = (reader.pages[p_idx].extract_text() or "").strip()
+                if txt and not is_index_text(txt):
+                    z_texts.append(txt)
+            if z_texts:
+                parts.append(f"=== {lbl} ===\n" + "\n\n".join(z_texts)[:char_cap])
 
         back_index_pages = []
         if total > 20:
@@ -160,8 +189,6 @@ def scan_book_for_glossary(
                 if txt and is_index_text(txt):
                     back_index_pages.append(txt)
 
-        if front_pages:
-            parts.append("=== FRONT MATTER / TOC ===\n" + "\n\n".join(front_pages)[:6000])
         if back_index_pages:
             print(f"📖 Wykryto strony Indeksu ({len(back_index_pages)} str.) — używam ich do budowy glosariusza.")
             parts.append("=== BOOK INDEX ===\n" + "\n\n".join(back_index_pages)[:6000])

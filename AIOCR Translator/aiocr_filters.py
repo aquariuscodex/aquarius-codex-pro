@@ -120,12 +120,16 @@ def _base_no_translate_reason(text: str) -> str:
 
 _EN_2_WORDS = {"BY", "DR", "IN", "ON", "TO", "OF", "AT", "AS", "IS", "OR", "IF", "NO", "UP", "WE", "HE", "IT", "US",
                "SO", "DO", "GO", "MY", "AN", "BE", "ME"}
+# Standalone TitleCase chemical symbol "At" (astatine) should not be translated as English preposition "at" -> "w"
+_CHEM_TITLECASE_PROTECTED = {"At"}
 
 
 
 def no_translate_reason(text: str) -> str:
     """v2.4.1: pomija diakrytyki łączące (arabski tashkeel) przy teście słów i nie blokuje 2-literowych słów (BY, DR)."""
     t = (text or "").strip()
+    if t in _CHEM_TITLECASE_PROTECTED:
+        return "wzór chemiczny"
     if t.upper() in _EN_2_WORDS:
         return ""
     stripped = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
@@ -380,11 +384,123 @@ def _untranslated(src: str, tr: str) -> bool:
 
 
 
+def normalize_pipe_spacing(src: str, tr: str) -> str:
+    """Normalize spaces around '|' in batch/row translations to match source separator style."""
+    if not src or not tr or "|" not in src or "|" not in tr:
+        return tr
+    if " | " not in src:
+        return re.sub(r"\s*\|\s*", "|", tr).strip()
+    return re.sub(r"\s*\|\s*", " | ", tr).strip()
+
+
+# Static IUPAC 118 chemical elements (EN -> PL) for instant, error-free periodic table translation
+IUPAC_ELEMENTS_EN_PL: dict[str, str] = {
+    "hydrogen": "wodór", "helium": "hel", "lithium": "lit", "beryllium": "beryl",
+    "boron": "bor", "carbon": "węgiel", "nitrogen": "azot", "oxygen": "tlen",
+    "fluorine": "fluor", "neon": "neon", "sodium": "sód", "magnesium": "magnez",
+    "aluminum": "glin", "aluminium": "glin", "silicon": "krzem", "phosphorus": "fosfor",
+    "sulfur": "siarka", "sulphur": "siarka", "chlorine": "chlor", "argon": "argon",
+    "potassium": "potas", "calcium": "wapń", "scandium": "skand", "titanium": "tytan",
+    "vanadium": "wanad", "chromium": "chrom", "manganese": "mangan", "iron": "żelazo",
+    "cobalt": "kobalt", "nickel": "nikiel", "copper": "miedź", "zinc": "cynk",
+    "gallium": "gal", "germanium": "german", "arsenic": "arsen", "selenium": "selen",
+    "bromine": "brom", "krypton": "krypton", "rubidium": "rubid", "strontium": "stront",
+    "yttrium": "itr", "zirconium": "cyrkon", "niobium": "niob", "molybdenum": "molibden",
+    "technetium": "technet", "ruthenium": "ruten", "rhodium": "rod", "palladium": "pallad",
+    "silver": "srebro", "cadmium": "kadm", "indium": "ind", "tin": "cyna",
+    "antimony": "antymon", "tellurium": "tellur", "iodine": "jod", "xenon": "ksenon",
+    "cesium": "cez", "caesium": "cez", "barium": "bar", "lanthanum": "lantan",
+    "cerium": "cer", "praseodymium": "prazeodym", "neodymium": "neodym", "promethium": "promet",
+    "samarium": "samar", "europium": "europ", "gadolinium": "gadolin", "terbium": "terb",
+    "dysprosium": "dysproz", "holmium": "holm", "erbium": "erb", "thulium": "tul",
+    "ytterbium": "iterb", "lutetium": "lutet", "hafnium": "hafn", "tantalum": "tantal",
+    "tungsten": "wolfram", "rhenium": "ren", "osmium": "osm", "iridium": "iryd",
+    "platinum": "platyna", "gold": "złoto", "mercury": "rtęć", "thallium": "tal",
+    "lead": "ołów", "bismuth": "bizmut", "polonium": "polon", "astatine": "astat",
+    "radon": "radon", "francium": "frans", "radium": "rad", "actinium": "aktyn",
+    "thorium": "tor", "protactinium": "protaktyn", "uranium": "uran", "neptunium": "neptun",
+    "plutonium": "pluton", "americium": "ameryk", "curium": "kiur", "berkelium": "berkel",
+    "californium": "kaliforn", "einsteinium": "einstein", "fermium": "ferm",
+    "mendelevium": "mendelew", "nobelium": "nobel", "lawrencium": "lorens",
+    "rutherfordium": "rutherford", "dubnium": "dubn", "seaborgium": "seaborg",
+    "bohrium": "bohr", "hassium": "has", "meitnerium": "meitner",
+    "darmstadtium": "darmstadt", "roentgenium": "roentgen", "copernicium": "kopernik",
+    "nihonium": "nihon", "flerovium": "flerow", "moscovium": "moskow",
+    "livermorium": "liwermor", "tennessine": "tenes", "oganesson": "oganeson",
+}
+_IUPAC_PL_WORDS: set[str] = {v.lower() for v in IUPAC_ELEMENTS_EN_PL.values()}
+
+
+def _apply_case_like(src_tok: str, dst_tok: str) -> str:
+    if src_tok.isupper() and len(src_tok) >= 2:
+        return dst_tok.upper()
+    if src_tok[:1].isupper() and src_tok[1:].islower():
+        return dst_tok[:1].upper() + dst_tok[1:]
+    return dst_tok
+
+
+def lookup_iupac_translation(src: str, lang: str) -> str:
+    """Fast static IUPAC translation for chemical element names and periodic-table rows (EN -> PL)."""
+    if (lang or "").strip().lower() != "pl":
+        return ""
+    s = (src or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in IUPAC_ELEMENTS_EN_PL:
+        return _apply_case_like(s, IUPAC_ELEMENTS_EN_PL[low])
+    if "|" in s:
+        parts = [p.strip() for p in s.split("|")]
+        if parts and all(p.lower() in IUPAC_ELEMENTS_EN_PL for p in parts):
+            sep = " | " if " | " in s else "|"
+            return sep.join(_apply_case_like(p, IUPAC_ELEMENTS_EN_PL[p.lower()]) for p in parts)
+    # Periodic-table row containing atomic masses/brackets + element names (e.g. "231.0 protactinium 238.0 uranium")
+    words = re.findall(r"[A-Za-z]{3,}", s)
+    if len(words) >= 2 and all(w.lower() in IUPAC_ELEMENTS_EN_PL for w in words):
+        return re.sub(
+            r"\b([A-Za-z]{3,})\b",
+            lambda m: _apply_case_like(m.group(1), IUPAC_ELEMENTS_EN_PL[m.group(1).lower()]),
+            s,
+        )
+    return ""
+
+
+def lookup_iupac_fuzzy(src: str, lang: str) -> str:
+    """Fuzzy IUPAC fallback for clipped or OCR-mangled element names (e.g. 'eodymium' -> 'neodym', 'prosium' -> 'dysproz')."""
+    if (lang or "").strip().lower() != "pl":
+        return ""
+    s = (src or "").strip()
+    if not s or " " in s or not re.fullmatch(r"[A-Za-z]{5,18}", s):
+        return ""
+    low = s.lower()
+    if low in IUPAC_ELEMENTS_EN_PL:
+        return _apply_case_like(s, IUPAC_ELEMENTS_EN_PL[low])
+    # Exact prefix or suffix match on IUPAC element names (pick unique closest-length match, e.g. 'eodymium' -> 'neodymium')
+    if len(low) >= 6:
+        sub_hits = sorted(
+            ((len(k) - len(low), k) for k in IUPAC_ELEMENTS_EN_PL if (k.startswith(low) or k.endswith(low)) and len(k) - len(low) <= 4),
+            key=lambda x: x[0],
+        )
+        if len(sub_hits) == 1 or (len(sub_hits) >= 2 and sub_hits[0][0] + 2 <= sub_hits[1][0]):
+            return _apply_case_like(s, IUPAC_ELEMENTS_EN_PL[sub_hits[0][1]])
+    import difflib as _dl
+    scored = sorted(
+        ((_dl.SequenceMatcher(None, low, k).ratio(), k) for k in IUPAC_ELEMENTS_EN_PL),
+        reverse=True,
+    )
+    if scored and scored[0][0] >= 0.80:
+        if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.08:
+            return _apply_case_like(s, IUPAC_ELEMENTS_EN_PL[scored[0][1]])
+    return ""
+
+
 def translation_ok(src: str, tr: str, lang: str) -> bool:
     """Kontrola pozycji: niepusta, bez obcego pisma (Gemma QAT potrafi wtrącić chiński), liczby z oryginału
     zachowane (Figure 4-3 → Rys. 4-3), długość rozsądna względem oryginału."""
-    if not tr or "|" in tr:
+    if not tr or ("|" in tr and "|" not in src):
         return False
+    if "|" in src and "|" in tr:
+        tr = normalize_pipe_spacing(src, tr)
     # v2.4.12: myślnik (kazda wersja: - / – / —) dopuszczalny WYŁĄCZNIE dla rozdzielenego artykulu/przyimka.
     #          Wcześniej „UNDERSIDE OF” przy ls < 14 mogło wrócić jako „-” i wymazać cały napis.
     if tr.strip() in ("-", "–", "—"):
@@ -411,9 +527,11 @@ def translation_ok(src: str, tr: str, lang: str) -> bool:
         if sorted(re.findall(r"\d", src.translate(_DIG_ASCII))) != sorted(re.findall(r"\d", tr.translate(_DIG_ASCII))):
             return False
     cjk_n = len(_RE_CJK.findall(src))
+    tgt_cjk_n = len(_RE_CJK.findall(tr))
     ls, lt = len(src), len(tr)
     eff_ls = ls + 3 * cjk_n  # v2.4.1: 1 znak CJK odpowiada ~4 znakom łacińskim
-    if cjk_n == 0 and ls >= 14 and lt < 0.35 * ls:
+    eff_lt = lt + 3 * tgt_cjk_n  # 1 znak CJK/Hangul w celu odpowiada ~4 znakom łacińskim
+    if cjk_n == 0 and ls >= 14 and eff_lt < 0.35 * ls:
         return False
     if lt > 3.2 * eff_ls + 14:
         return False
@@ -1340,13 +1458,14 @@ def find_unknown_polish_words(
         wl = w.lower()
         if wl in seen_low:
             continue
-        if wl in _SPELL_ABBR_SKIP or wl in _UNIT_WORDS or wl in gloss_words or wl in src_words:
+        if wl in _SPELL_ABBR_SKIP or wl in _UNIT_WORDS or wl in _IUPAC_PL_WORDS or wl in gloss_words or wl in src_words:
             continue
         if _RE_ROMAN_NUM.match(w) or _is_chem_token(w):
             continue
         if any(wl.startswith(st) or wl.replace("y", "i").startswith(st) for st in src_proper_stems if len(st) >= 4):
             continue
-        # Transliterowane nazwy własne z pisma CJK/arabskiego (np. Wen Zhong, Zamzam, Aksz dla krótkiego nazwiska CJK)
+        # Proper nouns / capitalized names in mid-sentence (MixedCase, e.g. Tübingenie, Schönbartu, Frankfurta,
+        # Bartholomäusa, Wen Zhong) should not trigger expensive pl_PL spellcheck retries.
         prefix_before = t[:m.start()].rstrip()
         at_clause_start = (
             idx_m == 0
@@ -1354,8 +1473,8 @@ def find_unknown_polish_words(
             or prefix_before[-1] in ".!?:;•*–—([\"„«"
             or bool(re.fullmatch(r"\d{1,2}[.)]?", prefix_before))
         )
-        if src_non_latin and w[0].isupper() and w[1:].islower():
-            if not at_clause_start or (len(s) <= 5 and len(t.split()) == 1):
+        if w[0].isupper() and w[1:].islower():
+            if not at_clause_start or (src_non_latin and len(s) <= 5 and len(t.split()) == 1):
                 continue
 
         # Dodatkowy test wycieku angielskiej l. pojedynczej obok polskiego słowa w etykiecie WERSALIKAMI

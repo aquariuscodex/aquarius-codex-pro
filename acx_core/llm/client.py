@@ -381,6 +381,12 @@ def safe_urlopen(req, timeout: int = 180, max_retries: int = 4, retry_delays: li
             raise
 
 
+def normalize_api_url(url: str) -> str:
+    """Local server address without a path (``http://127.0.0.1:1234``) gets ``/v1``: LM Studio, Ollama and LiteRT need it."""
+    u = str(url or "").strip().rstrip("/")
+    return u + "/v1" if re.match(r"^http://[^/]+$", u, flags=re.IGNORECASE) else u
+
+
 def safe_chat_completion(
     api_url: str,
     api_key: str,
@@ -396,7 +402,8 @@ def safe_chat_completion(
     max_char_mult: float = 0.0,
 ) -> str:
     """Sends /chat/completions with SSE streaming, HTTP 400 fallback and transient retry protection."""
-    url = api_url.rstrip("/") + "/chat/completions"
+    api_url = normalize_api_url(api_url)
+    url = api_url + "/chat/completions"
     is_local = api_url.lower().startswith("http://")
     stream_on = _CLIENT_CFG["use_streaming"] if use_stream is None else bool(use_stream)
     sock_timeout = idle_timeout if idle_timeout is not None else (300 if is_local else _CLIENT_CFG["cloud_idle_timeout"])

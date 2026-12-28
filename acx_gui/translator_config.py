@@ -26,6 +26,7 @@ from acx_core.licensing import (
     normalize_activation_key,
     verify_activation_key_online,
 )
+from acx_core.llm.client import normalize_api_url
 from acx_core.paths import APP_DIR
 from acx_core.shared.secret_store import protect_config, unprotect_config
 from acx_gui.ui_loader import I18N_DIR
@@ -397,9 +398,12 @@ DEFAULT_CONFIG = {
     "book_heading_underline": False,
     "ai_image_captioning": True,
     "vision_audit": True,
+    "vision_audit_control": "auto",  # "auto" (autonomiczny dobór i wygaszanie narzędzi) | "manual" (wybór ON/OFF przez użytkownika)
+    "ui_scale": "auto",              # "auto" (dopasowanie do okna) | "85" | "90" | "100" | "110"
     "image_ocr_engine": "off",  # rapidocr | aiocr | off — napisy na ilustracjach (przyciski RapidOCR / AIOCR)
     "autopilot": True,
     "aiocr_dir": "",
+    "aiocr_vision_model": "",  # model czytający obrazki w AIOCR; pusty = domyślny zestaw AIOCR
 }
 
 
@@ -578,6 +582,7 @@ def test_engine_chat(url: str, api_key: str, model_id: str, is_local: bool = Fal
     if not is_local and not u.lower().startswith("http://") and (not key or key.lower() in ("local", "none", "changeme")):
         return {"ok": False, "detail": "no API key"}
 
+    u = normalize_api_url(u)
     chat_url = u if u.lower().endswith("/chat/completions") else f"{u}/chat/completions"
     headers = {"Content-Type": "application/json", "User-Agent": _BROWSER_UA}
     if key and key.lower() not in ("local", "none", "free"):
@@ -592,6 +597,13 @@ def test_engine_chat(url: str, api_key: str, model_id: str, is_local: bool = Fal
     try:
         with urllib.request.urlopen(req, timeout=20 if is_local or u.lower().startswith("http://") else 12) as resp:
             code = getattr(resp, "status", 200)
+            try:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except ValueError:
+                body = {}
+            if isinstance(body, dict) and (body.get("error") or not body.get("choices")):  # LM Studio zgłasza zły adres z kodem 200
+                err = body.get("error")
+                return {"ok": False, "detail": (str(err.get("message") if isinstance(err, dict) else err or "") or "odpowiedź bez treści")[:120]}
             if 200 <= code < 300:
                 verified_list = [] if is_local else record_verified_model(u, m)
                 return {"ok": True, "detail": f"HTTP {code} ✅ ({m})", "verified_models": verified_list}

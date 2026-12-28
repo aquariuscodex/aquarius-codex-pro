@@ -66,13 +66,13 @@ def run_stage_translate(ctx: dict) -> None:
     _LOCAL_DRAFT_BUSY = threading.Event()  # v1.7.9w: model lokalny robi szkic → korekta czeka (bez dwóch zadań naraz)
     pr_queue: queue.Queue = queue.Queue()
     pr_stop_event = threading.Event()
-    pr_done_counter = [0]
+    pr_done_set: set[int] = set()
     pr_threads: list[threading.Thread] = []
 
     def _emit_pipeline_progress(log_line: bool = True):
         with _PIPELINE_LOCK:
             d_cnt = len(html_files)
-            p_cnt = pr_done_counter[0]
+            p_cnt = len(pr_done_set)
         if use_parallel_proofread:
             print_progress_status(d_cnt, total_chunks, pr_done=p_cnt, log_line=log_line)
         else:
@@ -89,7 +89,7 @@ def run_stage_translate(ctx: dict) -> None:
                     progress.setdefault("proofread", {})[str(idx_c)] = True
                 save_progress(progress_file, progress)
             with _PIPELINE_LOCK:
-                pr_done_counter[0] += 1
+                pr_done_set.add(idx_c)
             return
         if not runtime.PROOFREAD_ONLY and draft_eng is not None and not _is_google_translate_engine(draft_eng):
             _d_sig = _eng_sig(draft_eng.get("api_url", ""), draft_eng.get("model_id", ""))
@@ -99,8 +99,10 @@ def run_stage_translate(ctx: dict) -> None:
                     progress.setdefault("proofread", {})[str(idx_c)] = True
                 save_progress(progress_file, progress)
                 with _PIPELINE_LOCK:
-                    pr_done_counter[0] += 1
+                    pr_done_set.add(idx_c)
                 return
+        with _PIPELINE_LOCK:
+            pr_done_set.discard(idx_c)
         pr_queue.put((idx_c, h_path))
 
     if use_parallel_proofread:
@@ -141,6 +143,18 @@ def run_stage_translate(ctx: dict) -> None:
                                         input_pdf, ps, pe,
                                         skip_pages=skipped_toc_pages, running_headers=running_headers,
                                     )
+                                    # Scanned PDFs have no embedded text layer for pypdf, but Docling already OCR'd
+                                    # the chunk into its markdown cache — reuse it so proofreading runs bilingually.
+                                    if len((src_chunk_txt or "").strip()) < 40:
+                                        _c_pdf = os.path.join(output_dir, f"{base_name}_{lang_upper}_chunk_{idx_c}.pdf")
+                                        for _sfx in (".docling_sci_cache.md", ".docling_cache.md"):
+                                            _cand_md = _c_pdf + _sfx
+                                            if os.path.isfile(_cand_md) and os.path.getsize(_cand_md) > 40:
+                                                with open(_cand_md, "r", encoding="utf-8", errors="replace") as _fmd:
+                                                    _md_src = re.sub(r"<!--\s*image\s*-->", "", _fmd.read()).strip()
+                                                if len(_md_src) >= 40:
+                                                    src_chunk_txt = _md_src
+                                                    break
                             except Exception:
                                 src_chunk_txt = ""
 
@@ -207,7 +221,7 @@ def run_stage_translate(ctx: dict) -> None:
                         print(f"  [!] Błąd wątku korekty ({w_tag}) dla paczki {idx_c}: {e}")
                     finally:
                         with _PIPELINE_LOCK:
-                            pr_done_counter[0] += 1
+                            pr_done_set.add(idx_c)
                         _emit_pipeline_progress(log_line=True)
                         pr_queue.task_done()
 
@@ -484,9 +498,12 @@ def run_stage_translate(ctx: dict) -> None:
                     chunk_pdfs.append(chunk_pdf)
                     if not (_docling_prefetch_pending(chunk_pdf) and os.path.exists(chunk_pdf)):
                         write_clean_pdf_slice(reader, pages_to_add, chunk_pdf)
-                    # v1.7.9b: przygotuj w tle Doclinga dla NASTĘPNEJ paczki (tylko gdy szkic robi Google Translate)
+                    # v1.7.9b: przygotuj w tle Doclinga dla NASTĘPNEJ paczki (tylko gdy szkic robi Google Translate i etap używa Doclinga)
                     if (
-                        not runtime.PROOFREAD_ONLY and translation_chain and _is_google_translate_engine(translation_chain[0])
+                        not runtime.PROOFREAD_ONLY
+                        and not runtime.STAGE_VISION_DIRECT_LATEX
+                        and translation_chain
+                        and _is_google_translate_engine(translation_chain[0])
                         and i + chunk_size < total_pages
                     ):
                         try:
@@ -668,11 +685,15 @@ def run_stage_translate(ctx: dict) -> None:
                         # (korzysta z gotowego Markdownu/pypdf, bez ponownej analizy układu).
                         _sci_cache = chunk_pdf + ".docling_sci_cache.md"
                         if not is_gt and not skip_docu and (
-                            _DOCLING_STATE["formula_off"] or _DOCLING_STATE["off"]
+                            runtime.STAGE_VISION_DIRECT_LATEX
+                            or _DOCLING_STATE["formula_off"] or _DOCLING_STATE["off"]
                             or (runtime.SCIENTIFIC_MODE and os.path.exists(_sci_cache) and os.path.getsize(_sci_cache) > 0)
                         ):
                             skip_docu = True
-                            print(f"  ⚡ [{eng['name']}] Docling w tej książce za wolny — tłumaczę bezpośrednio (Plan B), DocuTranslate pominięty.")
+                            if runtime.STAGE_VISION_DIRECT_LATEX:
+                                print(f"  ⚡ [{eng['name']}] Etap z ≥50% wzorów (Vision+LaTeX) — DocuTranslate/Docling wygaszony.")
+                            else:
+                                print(f"  ⚡ [{eng['name']}] Docling w tej książce za wolny — tłumaczę bezpośrednio (Plan B), DocuTranslate pominięty.")
                         skip_plan_b_for_eng = False
                         if not is_gt and not skip_docu:
                             cmd = [
@@ -848,28 +869,68 @@ def run_stage_translate(ctx: dict) -> None:
                     return epub_data["chunks"][c_idx - 1]
                 if not is_epub and c_idx in chunk_page_ranges:
                     ps, pe = chunk_page_ranges[c_idx]
-                    return extract_pages_raw_text(
+                    raw_s = extract_pages_raw_text(
                         input_pdf, ps, pe, skip_pages=skipped_toc_pages, running_headers=running_headers
                     )
+                    if raw_s and raw_s.strip():
+                        return raw_s
+                    # Fallback for scanned PDFs without embedded text layer: read Docling OCR cache
+                    _c_pdf = os.path.join(output_dir, f"{base_name}_{lang_upper}_chunk_{c_idx}.pdf")
+                    for _sfx in (".docling_sci_cache.md", ".docling_cache.md"):
+                        _md_p = _c_pdf + _sfx
+                        if os.path.exists(_md_p) and os.path.getsize(_md_p) > 0:
+                            with open(_md_p, "r", encoding="utf-8", errors="replace") as _fm:
+                                _md_txt = _fm.read().strip()
+                            if _md_txt:
+                                return _md_txt
             except Exception:
                 return ""
             return ""
 
-        def _apply_stage_recipe(recipe: dict) -> tuple[bool, bool]:
-            prev_state = (runtime.SCIENTIFIC_MODE, runtime.CAREFUL_FILTERS)
-            if recipe.get("scientific") and not runtime.SCIENTIFIC_MODE:
-                runtime.SCIENTIFIC_MODE = True
-                runtime.sync_runtime_clients()
-            if recipe.get("careful_filters") and not runtime.CAREFUL_FILTERS:
-                runtime.CAREFUL_FILTERS = True
+        def _apply_stage_recipe(recipe: dict) -> tuple[bool, bool, bool, bool, str]:
+            prev_state = (
+                runtime.SCIENTIFIC_MODE,
+                runtime.CAREFUL_FILTERS,
+                runtime.FIX_SCRIPTS,
+                runtime.STAGE_VISION_DIRECT_LATEX,
+                runtime.STAGE_QG_PROFILE,
+            )
+            tools = dict(recipe.get("tools") or {}) if isinstance(recipe.get("tools"), dict) else {}
+            v_direct = bool(tools.get("vision_direct_latex", False))
+            runtime.STAGE_VISION_DIRECT_LATEX = v_direct
+
+            if tools:
+                want_sci = bool(recipe.get("scientific") or v_direct)
+                if runtime.SCIENTIFIC_MODE != want_sci:
+                    runtime.SCIENTIFIC_MODE = want_sci
+                    runtime.sync_runtime_clients()
+                runtime.CAREFUL_FILTERS = bool(tools.get("careful_filters", recipe.get("careful_filters", runtime.CAREFUL_FILTERS)))
+                if "pdf_script_restore" in tools:
+                    runtime.FIX_SCRIPTS = bool(tools["pdf_script_restore"])
+                runtime.STAGE_QG_PROFILE = str(tools.get("qg_profile") or "")
+                t_on = ", ".join(tools.get("tools_on") or []) or "—"
+                t_off = ", ".join(tools.get("tools_off") or []) or "—"
+                print(
+                    f"  🛠️ [Narzędzia etapu]: ON=[{t_on}] | OFF=[{t_off}] | QG={runtime.STAGE_QG_PROFILE or 'prose'}",
+                    flush=True,
+                )
+            else:
+                if recipe.get("scientific") and not runtime.SCIENTIFIC_MODE:
+                    runtime.SCIENTIFIC_MODE = True
+                    runtime.sync_runtime_clients()
+                if recipe.get("careful_filters") and not runtime.CAREFUL_FILTERS:
+                    runtime.CAREFUL_FILTERS = True
             return prev_state
 
-        def _restore_stage_recipe(prev_state: tuple[bool, bool]) -> None:
-            prev_sci, prev_careful = prev_state
+        def _restore_stage_recipe(prev_state: tuple[bool, bool, bool, bool, str]) -> None:
+            prev_sci, prev_careful, prev_scripts, prev_vdirect, prev_qg = prev_state
             if runtime.SCIENTIFIC_MODE != prev_sci:
                 runtime.SCIENTIFIC_MODE = prev_sci
                 runtime.sync_runtime_clients()
             runtime.CAREFUL_FILTERS = prev_careful
+            runtime.FIX_SCRIPTS = prev_scripts
+            runtime.STAGE_VISION_DIRECT_LATEX = prev_vdirect
+            runtime.STAGE_QG_PROFILE = prev_qg
 
         from acx_core.notifications import notify_autopilot_event
         from acx_core.shared.book_plan import execute_translation_plan_stages, get_translation_stages

@@ -87,6 +87,7 @@ def run_quality_gate_and_heal(
     rebuild_only: bool = False,
     proofread_only: bool = False,
     max_heal_passes: int = 1,
+    src_out: dict | None = None,
 ) -> dict:
     """
     Etap 4.5 — Bramka Jakości przed złożeniem HTML/PDF/EPUB.
@@ -115,12 +116,30 @@ def run_quality_gate_and_heal(
             src_texts[idx] = re.sub(r"\[\[IMG:[^\]]+\]\]", " ", epub_data["chunks"][idx - 1]).strip()
         elif not is_epub and idx in chunk_page_ranges:
             ps, pe = chunk_page_ranges[idx]
-            src_texts[idx] = extract_pages_raw_text(
+            _src_t = extract_pages_raw_text(
                 input_pdf, ps, pe,
                 skip_pages=skipped_toc_pages, running_headers=running_headers,
             )
+            if not (_src_t and _src_t.strip()):
+                # Fallback for scanned PDFs without embedded text layer: read Docling OCR cache beside chunk PDF
+                _hp = html_files.get(idx) or ""
+                _c_pdf = re.sub(r"_fallback\.html$|_extracted\.html$|\.html$", ".pdf", _hp, flags=re.IGNORECASE)
+                for _sfx in (".docling_sci_cache.md", ".docling_cache.md"):
+                    _md_p = _c_pdf + _sfx
+                    if _c_pdf and os.path.exists(_md_p) and os.path.getsize(_md_p) > 0:
+                        try:
+                            with open(_md_p, "r", encoding="utf-8", errors="replace") as _fm:
+                                _src_t = _fm.read().strip()
+                            if _src_t:
+                                break
+                        except Exception:
+                            pass
+            src_texts[idx] = _src_t or ""
         else:
             src_texts[idx] = ""
+
+    if src_out is not None:
+        src_out.update(src_texts)  # the number check compares the same source texts
 
     def _audit_all() -> dict[int, dict]:
         soups_map: dict[int, BeautifulSoup] = {}

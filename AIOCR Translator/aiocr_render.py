@@ -11,6 +11,7 @@ import html
 import math
 import numpy as np
 import os
+import re
 
 from aiocr_filters import (
     _RE_CJK,
@@ -470,7 +471,78 @@ def font_candidates() -> dict[str, str]:
 
 
 _FONT_CACHE: dict = {}
+_SCRIPT_FONT_CACHE: dict[tuple[str, bool], str | None] = {}
 
+_RE_HANGUL_FONT = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+_RE_KANA_FONT = re.compile(r"[\u3040-\u30ff]")
+_RE_HAN_FONT = re.compile(r"[\u3400-\u9fff]")
+_RE_DEVA_FONT = re.compile(r"[\u0900-\u097f]")
+_RE_THAI_FONT = re.compile(r"[\u0e00-\u0e7f]")
+_RE_ARAB_HEB_FONT = re.compile(r"[\u0590-\u06ff]")
+
+_SCRIPT_FONT_NAMES: dict[tuple[str, bool], list[str]] = {
+    ("ko", False): ["malgun.ttf", "NanumGothic.ttf", "NotoSansCJK-Regular.ttc", "AppleSDGothicNeo.ttc", "ARIALUNI.ttf"],
+    ("ko", True): ["malgunbd.ttf", "malgun.ttf", "NanumGothicBold.ttf", "NotoSansCJK-Bold.ttc", "AppleSDGothicNeo.ttc", "ARIALUNI.ttf"],
+    ("ja", False): ["YuGothM.ttc", "YuGothR.ttc", "msgothic.ttc", "meiryo.ttc", "NotoSansCJK-Regular.ttc", "ARIALUNI.ttf"],
+    ("ja", True): ["YuGothB.ttc", "meiryob.ttc", "msgothic.ttc", "YuGothM.ttc", "NotoSansCJK-Bold.ttc", "ARIALUNI.ttf"],
+    ("zh", False): ["msyh.ttc", "simsun.ttc", "NotoSansCJK-Regular.ttc", "ARIALUNI.ttf"],
+    ("zh", True): ["msyhbd.ttc", "msyh.ttc", "simsun.ttc", "NotoSansCJK-Bold.ttc", "ARIALUNI.ttf"],
+    ("hi", False): ["Nirmala.ttc", "mangal.ttf", "NotoSansDevanagari-Regular.ttf", "ARIALUNI.ttf"],
+    ("hi", True): ["NirmalaB.ttf", "Nirmala.ttc", "mangalb.ttf", "mangal.ttf", "NotoSansDevanagari-Bold.ttf", "ARIALUNI.ttf"],
+    ("th", False): ["LeelawUI.ttf", "tahoma.ttf", "NotoSansThai-Regular.ttf", "ARIALUNI.ttf"],
+    ("th", True): ["LeelaUIb.ttf", "LeelawUI.ttf", "tahomabd.ttf", "tahoma.ttf", "NotoSansThai-Bold.ttf", "ARIALUNI.ttf"],
+    ("ar", False): ["tahoma.ttf", "arial.ttf", "NotoSansArabic-Regular.ttf", "ARIALUNI.ttf"],
+    ("ar", True): ["tahomabd.ttf", "arialbd.ttf", "tahoma.ttf", "NotoSansArabic-Bold.ttf", "ARIALUNI.ttf"],
+}
+
+
+def _find_script_font(script_key: str, bold: bool) -> str | None:
+    ck = (script_key, bold)
+    if ck in _SCRIPT_FONT_CACHE:
+        return _SCRIPT_FONT_CACHE[ck]
+    dirs = [
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts"),
+        "/usr/share/fonts/opentype/noto",
+        "/usr/share/fonts/truetype/noto",
+        "/usr/share/fonts/truetype/nanum",
+        "/Library/Fonts",
+        "/System/Library/Fonts",
+        "/System/Library/Fonts/Supplemental",
+    ]
+    found = None
+    for nm in _SCRIPT_FONT_NAMES.get(ck, []):
+        hit = next((os.path.join(d, nm) for d in dirs if d and os.path.isfile(os.path.join(d, nm))), None)
+        if hit:
+            found = hit
+            break
+    _SCRIPT_FONT_CACHE[ck] = found
+    return found
+
+
+def _font_path_for_text(text: str, base_path: str) -> str:
+    """Dobiera czcionkę systemową z glifami dla pism spoza łaciny (KO/JA/ZH/HI/TH/AR), aby uniknąć kwadratów tofu."""
+    if not text:
+        return base_path
+    script_key = ""
+    if _RE_HANGUL_FONT.search(text):
+        script_key = "ko"
+    elif _RE_KANA_FONT.search(text):
+        script_key = "ja"
+    elif _RE_HAN_FONT.search(text):
+        script_key = "zh"
+    elif _RE_DEVA_FONT.search(text):
+        script_key = "hi"
+    elif _RE_THAI_FONT.search(text):
+        script_key = "th"
+    elif _RE_ARAB_HEB_FONT.search(text):
+        script_key = "ar"
+    if not script_key:
+        return base_path
+    bn = os.path.basename(base_path or "").lower()
+    is_bold = ("bold" in bn) or bn.endswith(("bd.ttf", "bd.ttc", "b.ttf", "b.ttc"))
+    alt = _find_script_font(script_key, is_bold)
+    return alt or base_path
 
 
 def _font(path: str, size: int):
@@ -495,9 +567,10 @@ def _runs(text: str) -> list[tuple[str, str]]:
 
 
 def _width(text: str, path: str, size: int) -> float:
+    eff_path = _font_path_for_text(text, path)
     w = 0.0
     for s, kind in _runs(text):
-        w += _font(path, size if kind == "n" else max(4, int(size * 0.62))).getlength(s)
+        w += _font(eff_path, size if kind == "n" else max(4, int(size * 0.62))).getlength(s)
     return w
 
 
@@ -506,12 +579,13 @@ def render_lines(lines: list[str], path: str, size: int, align: str, color,
                  outline_bg: tuple | None = None) -> Image.Image:
     """Napis (kilka linii) jako warstwa RGBA przycięta do pikseli.
     v2.9.5 (4E.2): na tle zdjęciowym (outline_bg / color.photo_bg) dodaje miękką obwódkę/cień 1 px w kolorze tła."""
+    eff_path = _font_path_for_text(" ".join(lines), path)
     halo_bg = outline_bg if outline_bg is not None else getattr(color, "photo_bg", None)
     pad = 4 if halo_bg is not None else 2
-    f = _font(path, size)
+    f = _font(eff_path, size)
     asc, desc = f.getmetrics()
     pitch = int(round(size * 1.18))
-    widths = [_width(t, path, size) for t in lines]
+    widths = [_width(t, eff_path, size) for t in lines]
     mw = int(max(widths) + size)
     hh = asc + desc + pitch * (len(lines) - 1) + size
     layer = Image.new("L", (mw + 2 * pad, hh + 2 * pad), 0)
@@ -524,7 +598,7 @@ def render_lines(lines: list[str], path: str, size: int, align: str, color,
                 d.text((x, base), s, font=f, fill=255, anchor="ls")
                 x += f.getlength(s)
             else:
-                fs = _font(path, max(4, int(size * 0.62)))
+                fs = _font(eff_path, max(4, int(size * 0.62)))
                 d.text((x, base + (0.18 * size if kind == "sub" else -0.38 * size)), s, font=fs, fill=255, anchor="ls")
                 x += fs.getlength(s)
     bb = layer.getbbox()
@@ -618,10 +692,10 @@ def grow_frame(b: dict, occ: np.ndarray, arr: np.ndarray, align: str) -> list[in
     others = b.get("_other_boxes") or []
 
     def free(c):
-        # v2.4: pełna wysokość ramki (y0:y1) chroni zaokrąglone krawędzie dymków komiksowych i ramek tabel
+        # v2.4: pełna wysokość ramki (y0:y1) chroni zaokrąglone krawędzie dymków komiksowych, ramek tabel i kolorowych obiektów (np. atom tlenu)
         if not (0 <= c < W) or occ[y0:y1, c].any():
             return False
-        if not (np.abs(arr[ty0:ty1, c].astype(int) - bg).max(axis=-1) <= 28).all():
+        if not (np.abs(arr[y0:y1, c].astype(int) - bg).max(axis=-1) <= 28).all():
             return False
         # v2.4.5: kolumna c nie może wchodzić w prostokąt innego bloku tekstu
         for ox0, oy0, ox1, oy1 in others:
@@ -1066,7 +1140,7 @@ def pick_bold(text: str, line: dict, fonts: dict, size_cache: dict,
             iou_sb = font_mask_iou(mc, text, p_bold) if p_bold != p_reg else iou_sr
             iou_tr = font_mask_iou(mc, text, p_ser)
             iou_tb = font_mask_iou(mc, text, p_ser_b) if p_ser_b != p_ser else iou_tr
-            if max(iou_tr, iou_tb) > max(iou_sr, iou_sb) + 0.015:
+            if max(iou_tr, iou_tb) > max(iou_sr, iou_sb) + 0.04:
                 chosen = p_ser_b if (is_bold or iou_tb > iou_tr + 0.02) else p_ser
                 size_cache[chosen] = calibrate_size(text, lh, chosen)
     return chosen

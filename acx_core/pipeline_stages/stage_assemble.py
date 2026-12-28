@@ -142,6 +142,7 @@ def run_stage_assemble(ctx: dict) -> None:
                 emit_progress(82 + int((pr_i / max(1, total_pr)) * 2), t_log("log_stage_proofread", done=pr_i, total=total_pr))
     qg_report = None
     if runtime.QUALITY_GATE_ENABLED:
+        _src_texts: dict[int, str] = {}
         qg_report = run_quality_gate_and_heal(
             html_files=html_files,
             chunk_page_ranges=chunk_page_ranges,
@@ -167,7 +168,29 @@ def run_stage_assemble(ctx: dict) -> None:
             rebuild_only=(rebuild_only and not runtime.REBUILD_HEAL),
             proofread_only=runtime.PROOFREAD_ONLY,
             max_heal_passes=runtime.QUALITY_GATE_MAX_PASSES,
+            src_out=_src_texts,
         )
+        if not runtime.PROOFREAD_ONLY:
+            try:
+                from acx_core.quality.heading_labels import unify_headings
+
+                _lab, _canon, _n_lab = unify_headings(html_files, _src_texts, toc_translated,
+                                                      load_glossary_dict(glossary_file) if use_glossary else {}, running_headers)
+                if _n_lab:
+                    print(f"🏷️ Powtarzający się nagłówek „{_lab}”: w całej książce „{_canon}” (ujednolicono {_n_lab}).", flush=True)
+            except Exception as err:
+                logger.warning("Ujednolicanie nagłówków pominięte: %s", err)
+        # Kontrola liczb (bez AI): zła data lub ilość czyta się gładko, więc pozostałe testy jej nie widzą
+        if not runtime.PROOFREAD_ONLY and os.environ.get("AQUARIUS_NUMBER_CHECK", "1").strip() != "0":
+            try:
+                from acx_core.quality.number_check import run_after_gate
+
+                _num_line = run_after_gate(html_files, _src_texts, chunk_page_ranges,
+                                           ctx.get("book_backup_dir") or output_dir, base_name)
+                if _num_line and qg_report:
+                    qg_report["summary_line"] = f"{qg_report.get('summary_line', '')}\n{_num_line}".strip()
+            except Exception as err:
+                logger.warning("Kontrola liczb pominięta: %s", err)
         failed_chunks = progress.get("failed", [])
 
     # v1.7.9c: ETAP 4.5 — zgubione nagłówki rozdziałów (tekst jest, tytułu brak)
@@ -257,6 +280,10 @@ def run_stage_assemble(ctx: dict) -> None:
     }
     .toc-synced-heading {
         font-weight: 700 !important;
+    }
+    h1, h2, h3, h4 {
+        break-inside: avoid;
+        page-break-inside: avoid;
     }
     .chapter-start {
         page-break-before: always;
@@ -515,7 +542,10 @@ def run_stage_assemble(ctx: dict) -> None:
         # v1.8.0: własny styl.css ma Georgię — dla wietnamskiego nadpisz krój pełnym zestawem glifów
         if _lang_body_font_css(target_lang) != BOOK_BODY_FONT_CSS:
             custom_css += f"<style>body {{ font-family: {_lang_body_font_css(target_lang)}; }}</style>\n"
+        if runtime.SCIENTIFIC_MODE:
+            custom_css += "<style>body { font-variant-numeric: lining-nums tabular-nums; }</style>\n"
     else:
+        _sci_num_css = " font-variant-numeric: lining-nums tabular-nums;" if runtime.SCIENTIFIC_MODE else ""
         custom_css = f"""
         <style>
         :root {{
@@ -531,7 +561,7 @@ def run_stage_assemble(ctx: dict) -> None:
         }}
         @page {{ size: A4; margin: 1.5cm; }}
         @page :first {{ margin: 0; }}
-        body {{ font-family: var(--acx-body-font); font-size: var(--acx-base-size); line-height: 1.55; color: #1a1a1a; text-align: justify; hyphens: auto; }}
+        body {{ font-family: var(--acx-body-font); font-size: var(--acx-base-size); line-height: 1.55; color: #1a1a1a; text-align: justify; hyphens: auto;{_sci_num_css} }}
         h1, h2, h3, h4 {{ font-family: var(--acx-head-font); font-weight: var(--acx-h-weight) !important; text-align: left; page-break-after: avoid; break-after: avoid; margin-top: 1.25em; margin-bottom: 0.45em; }}
         h1 {{ font-size: var(--acx-h1-size); border-bottom: var(--acx-h-border); padding-bottom: var(--acx-h-pad); }}
         h2 {{ font-size: var(--acx-h2-size); border-bottom: var(--acx-h-border); padding-bottom: var(--acx-h-pad); }}
@@ -656,12 +686,13 @@ def run_stage_assemble(ctx: dict) -> None:
         _pics = None
         if not is_epub:
             _cpdf = next((cp for cp in chunk_pdfs if cp.endswith(f"_chunk_{idx}.pdf")), "")
-            _pics = load_docling_pics(_cpdf)
+            _pics = load_docling_pics(_cpdf, scientific_mode=runtime.SCIENTIFIC_MODE)
         cleaned_html = relocate_html_images(
             cleaned_html, h_file, images_dir, base_name, idx, chunk_imgs, pages_str,
             page_range=(p_start, p_end) if not is_epub else (0, 0),
             global_seen_sigs=global_img_sigs,
             docling_pics=_pics,
+            skipped_pages=skipped_toc_pages if not is_epub else None,
         )
         # v1.7.9zo: znaczniki zgubionych wzorów Doclinga nie mogą trafić do książki jako tekst
         if re.search(r"formula-not-decoded", cleaned_html, flags=re.I) or _LOST_FORMULA_RE.search(cleaned_html):
@@ -957,7 +988,8 @@ def run_stage_assemble(ctx: dict) -> None:
         )
     else:
         chunk_sections, toc_html, toc_meta = build_fallback_toc_from_html(
-            chunk_sections, toc_heading, appendix_title
+            chunk_sections, toc_heading, appendix_title,
+            running_headers=running_headers if not is_epub else None,
         )
         if toc_meta:
             print(f"Wygenerowano awaryjny spis treści z nagłówków H1/H2 ({len(toc_meta)} pozycji).")
@@ -1014,7 +1046,15 @@ def run_stage_assemble(ctx: dict) -> None:
     # v1.7.6: każdy rozdział (wpis TOC poziomu 1) od nowej strony w PDF i w osobnym pliku EPUB
     if toc_meta:
         try:
-            chunk_sections, n_ch = mark_chapter_starts(chunk_sections, toc_meta)
+            _ch_limit = None
+            if not toc_translated:
+                # Fallback TOC built from every H1/H2 (e.g. manuals with 38 subheadings in 19 pages)
+                # should not force page breaks when heading density exceeds ~1 heading per 2 pages.
+                _est_pages = max(1, int(ctx.get("total_pages") or 0))
+                _ch_limit = max(12, _est_pages // 2)
+            chunk_sections, n_ch = mark_chapter_starts(
+                chunk_sections, toc_meta, max_chapters=_ch_limit
+            )
             if n_ch:
                 print(f"📄 Rozdziały od nowej strony (PDF) i w osobnych plikach (EPUB): {n_ch}")
         except Exception as e_ch:
@@ -1024,5 +1064,8 @@ def run_stage_assemble(ctx: dict) -> None:
     ctx["custom_css"] = custom_css
     ctx["failed_chunks"] = failed_chunks
     ctx["qg_report"] = qg_report
+    ctx["raw_latex_count"] = sum(n for _, n in raw_latex_report)
+    ctx["lost_formula_count"] = sum(n for _, n in lost_formula_report)
+    ctx["rendered_math_count"] = total_math_rendered
     ctx["toc_html"] = toc_html
     ctx["toc_meta"] = toc_meta

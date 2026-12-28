@@ -234,7 +234,11 @@ def _summarize_stage_stats(
     pages_vis: dict[int, dict],
     global_scientific: bool,
     global_careful: bool,
+    book_kind: str = "unknown",
+    tool_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    from acx_core.extractors.vision_audit import compute_tools_matrix
+
     p_start = min(chunk_ranges[c][0] for c in chunks)
     p_end = max(chunk_ranges[c][1] for c in chunks)
 
@@ -243,6 +247,7 @@ def _summarize_stage_stats(
     figures_cnt = 0
     scanned_p = 0
     col2_p = 0
+    lists_p = 0
 
     if pages_scan or pages_vis:
         for pg in range(p_start, p_end + 1):
@@ -259,6 +264,8 @@ def _summarize_stage_stats(
                 scanned_p += 1
             if int(vi.get("columns") or 1) == 2:
                 col2_p += 1
+            if bool(vi.get("numbered_lists")):
+                lists_p += 1
     else:
         for z in zakresy:
             zs = int(z.get("start_page") or 0)
@@ -272,6 +279,7 @@ def _summarize_stage_stats(
             tables_p += int(round(int(z.get("tables_pages") or 0) * ratio))
             figures_cnt += int(round(int(z.get("figures") or 0) * ratio))
             scanned_p += int(round(int(z.get("scanned_pages") or 0) * ratio))
+            lists_p += int(round(int(z.get("numbered_list_pages") or 0) * ratio))
 
     dom_z = _dominant_zakres(p_start, p_end, zakresy)
     dom_kind = str((dom_z or {}).get("kind") or "plain_text")
@@ -289,18 +297,34 @@ def _summarize_stage_stats(
         or (dom_z and dom_z.get("careful_filters"))
         or tables_p > 0
     )
+    tools = compute_tools_matrix(
+        span_pages=span_pages,
+        formulas_pages=formulas_p,
+        tables_pages=tables_p,
+        figures=figures_cnt,
+        scanned_pages=scanned_p,
+        lists_pages=lists_p,
+        regime=dom_kind,
+        book_kind=book_kind,
+        scientific=sci,
+        careful_filters=careful,
+        overrides=tool_overrides,
+    )
+    if isinstance(tool_overrides, dict) and "careful_filters" in tool_overrides:
+        careful = bool(tools["careful_filters"])
     return {
         "start_page": p_start,
         "end_page": p_end,
         "kind": dom_kind,
         "range_desc": dom_desc,
-        "scientific": sci,
+        "scientific": sci or bool(tools.get("vision_direct_latex")),
         "careful_filters": careful,
         "formulas_pages": formulas_p,
         "tables_pages": tables_p,
         "figures": figures_cnt,
         "scanned_pages": scanned_p,
         "two_column_pages": col2_p,
+        "tools": tools,
     }
 
 
@@ -530,6 +554,9 @@ def build_book_plan(
     kind_pl = _KIND_PL.get(kind_code, kind_code)
     global_sci = "scientific" in accepted or kind_code == "scientific"
     global_careful = "careful_filters" in accepted or kind_code in ("scientific", "manual")
+    global_tool_overrides = dict(prof.get("tool_overrides") or {}) if isinstance(prof.get("tool_overrides"), dict) else {}
+    if accepted and "translate_image_labels" not in accepted and "aiocr_labels" not in global_tool_overrides:
+        global_tool_overrides["aiocr_labels"] = False
 
     stages: list[dict[str, Any]] = []
 
@@ -597,17 +624,27 @@ def build_book_plan(
             pages_vis=pages_vis,
             global_scientific=global_sci,
             global_careful=global_careful,
+            book_kind=kind_code,
+            tool_overrides=global_tool_overrides,
         )
         sum_stage_figs += st["figures"]
         ps, pe = st["start_page"], st["end_page"]
         p_span = f"s. {ps}" if ps == pe else f"s. {ps}–{pe}"
         c_span = _format_chunks_compact(c_list)
         full_title = f"Tłumaczenie: {g_title} ({p_span})" if g_title else f"Tłumaczenie ({p_span})"
+        st_tools = st["tools"]
+        extr_lbl = "Vision+LaTeX" if st_tools.get("vision_direct_latex") else ("Docling OCR" if st_tools.get("docling_ocr") else "Docling")
         rec_txt = (
+            f"ekstrakcja: {extr_lbl} | "
             f"tryb naukowy: {'TAK' if st['scientific'] else 'NIE'} | "
             f"ostrożne filtry: {'TAK' if st['careful_filters'] else 'NIE'} | "
             f"wzory/tabele: {st['formulas_pages']}/{st['tables_pages']} str. | "
             f"ilustracje: {st['figures']}"
+        )
+        tools_line = (
+            f"ON=[{', '.join(st_tools.get('tools_on') or []) or '—'}] | "
+            f"OFF=[{', '.join(st_tools.get('tools_off') or []) or '—'}] | "
+            f"QG={st_tools.get('qg_profile', 'prose')}"
         )
         note = _build_translator_note(
             p_start=ps,
@@ -637,8 +674,10 @@ def build_book_plan(
                 "figures": st["figures"],
                 "scanned_pages": st["scanned_pages"],
                 "kind": st["kind"],
+                "tools": st_tools,
             },
             "recipe_text": rec_txt,
+            "tools_text": tools_line,
             "translator_note": note,
             "result_line": "—",
             "retries": 0,
@@ -716,6 +755,8 @@ def render_plan_md(plan: dict[str, Any]) -> str:
             lines.append(f"PACZKI: {_format_chunks_compact(st['chunks'])}")
         if st.get("recipe_text"):
             lines.append(f"RECEPTURA: {st['recipe_text']}")
+        if st.get("tools_text"):
+            lines.append(f"NARZĘDZIA: {st['tools_text']}")
         if st.get("translator_note"):
             lines.append(f"NOTATKA: {st['translator_note']}")
         res_line = str(st.get("result_line") or "—").strip() or "—"
@@ -795,6 +836,8 @@ def load_plan_md(path: str) -> dict[str, Any]:
             cur["recipe_text"] = ln.split(":", 1)[1].strip()
             if "pominięty" in cur["recipe_text"].lower():
                 cur["skipped"] = True
+        elif ln.startswith("NARZĘDZIA:"):
+            cur["tools_text"] = ln.split(":", 1)[1].strip()
         elif ln.startswith("NOTATKA:"):
             cur["translator_note"] = ln.split(":", 1)[1].strip()[:300]
         elif ln.startswith("WYNIK:"):
@@ -884,6 +927,62 @@ def get_chunk_translator_notes(plan: dict[str, Any] | None) -> dict[int, str]:
             if str(c_idx).isdigit():
                 notes[int(c_idx)] = note[:300]
     return notes
+
+
+def set_stage_tool_override(
+    plan: dict[str, Any] | None,
+    stage_id: str,
+    tool_key: str,
+    enabled: bool,
+    md_path: str = "",
+    json_path: str = "",
+) -> dict[str, Any] | None:
+    """Toggle an individual tool ON/OFF on a 2X stage (or all 2X stages when stage_id == 'all') in MANUAL mode."""
+    from acx_core.extractors.vision_audit import STAGE_TOOL_KEYS
+
+    if not isinstance(plan, dict) or tool_key not in STAGE_TOOL_KEYS:
+        return plan
+    target_all = str(stage_id).strip().lower() in ("", "all", "*")
+    for st in plan.get("stages") or []:
+        sid = str(st.get("id") or "")
+        if not sid.startswith("2"):
+            continue
+        if not target_all and sid != str(stage_id).strip():
+            continue
+        rec = st.setdefault("recipe", {})
+        tools = dict(rec.get("tools") or {})
+        tools[tool_key] = bool(enabled)
+        if tool_key == "vision_direct_latex" and enabled:
+            tools["docling_formula_enrichment"] = False
+            rec["scientific"] = True
+        elif tool_key == "careful_filters":
+            rec["careful_filters"] = bool(enabled)
+        t_on = [k for k in STAGE_TOOL_KEYS if tools.get(k)]
+        t_off = [k for k in STAGE_TOOL_KEYS if not tools.get(k)]
+        if tools.get("vision_direct_latex"):
+            t_off.insert(0, "docling_formula_enrichment")
+        tools["tools_on"] = t_on
+        tools["tools_off"] = t_off
+        rec["tools"] = tools
+        st["tools_text"] = (
+            f"ON=[{', '.join(t_on) or '—'}] | "
+            f"OFF=[{', '.join(t_off) or '—'}] | "
+            f"QG={tools.get('qg_profile', 'prose')}"
+        )
+        extr_lbl = "Vision+LaTeX" if tools.get("vision_direct_latex") else ("Docling OCR" if tools.get("docling_ocr") else "Docling")
+        rec_txt = str(st.get("recipe_text") or "")
+        if rec_txt.startswith("ekstrakcja:"):
+            parts = [p.strip() for p in rec_txt.split("|")]
+            parts[0] = f"ekstrakcja: {extr_lbl}"
+            for idx_p, part in enumerate(parts):
+                if part.startswith("tryb naukowy:"):
+                    parts[idx_p] = f"tryb naukowy: {'TAK' if rec.get('scientific') else 'NIE'}"
+                elif part.startswith("ostrożne filtry:"):
+                    parts[idx_p] = f"ostrożne filtry: {'TAK' if rec.get('careful_filters') else 'NIE'}"
+            st["recipe_text"] = " | ".join(parts)
+    if md_path:
+        save_book_plan_pair(plan, md_path=md_path, json_path=json_path)
+    return plan
 
 
 def update_stage_status(

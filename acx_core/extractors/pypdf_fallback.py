@@ -73,7 +73,7 @@ def page_script_tokens(pdf_doc, page_index: int) -> dict[str, str]:
             ref_y, ref_s, ref_x = None, 0.0, 0.0
             for c, s, y, x in ln:
                 k = "n"
-                if not c.isspace() and ref_y is not None and 0 < s < 0.88 * ref_s:
+                if not c.isspace() and c not in ".,;:" and ref_y is not None and 0 < s < 0.88 * ref_s:
                     if y > ref_y + 0.15 * ref_s:
                         k = "sup"
                     elif y < ref_y - 0.08 * ref_s:
@@ -115,14 +115,27 @@ def page_script_tokens(pdf_doc, page_index: int) -> dict[str, str]:
                 nonlocal has
                 _flush_run()
                 f, s_ = "".join(word_flat), "".join(word_scr)
+                sp_raw = re.sub(r"\s+", " ", "".join(word_sp)).strip()
                 f_core, s_core = f.rstrip(".,;:"), s_.rstrip(".,;:")
+                sp_core = sp_raw.rstrip(".,;:")
                 _n_scr = sum(1 for ch_ in s_core if ch_ in "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵃˣʸᶻˡʰᵏ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢₒₓₙₘₛₜₕₖₗₚⱼ^_")
-                if (has and 2 <= len(f_core) <= 40 and f_core != s_core and re.search(r"[^\W\d_]", f_core)
-                        and f_core.isprintable() and _n_scr <= max(1, 0.6 * len(f_core))):
-                    out.setdefault(f_core, s_core)
-                    _pre = re.match(r"^[^\w]+", f_core)
-                    if _pre and s_core.startswith(_pre.group(0)) and len(f_core) - len(_pre.group(0)) >= 2:
-                        out.setdefault(f_core[len(_pre.group(0)):], s_core[len(_pre.group(0)):])
+                _is_ten_pow = bool(re.fullmatch(r"10[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}", s_core))
+                if (has and 2 <= len(f_core) <= 40 and f_core != s_core
+                        and (re.search(r"[^\W\d_]", f_core) or _is_ten_pow)
+                        and f_core.upper() not in ("LATEX", "TEX", "XELATEX", "PDFLATEX", "LUALATEX", "BIBTEX", "METAFONT")
+                        and f_core.isprintable() and _n_scr <= max(1, 0.75 * len(f_core))):
+                    if re.search(r"[^\W\d_]", f_core) or ("-" in f_core or "−" in f_core):
+                        out.setdefault(f_core, s_core)
+                        if "−" in f_core:
+                            out.setdefault(f_core.replace("−", "-"), s_core)
+                        _pre = re.match(r"^[^\w]+", f_core)
+                        if _pre and s_core.startswith(_pre.group(0)) and len(f_core) - len(_pre.group(0)) >= 2:
+                            out.setdefault(f_core[len(_pre.group(0)):], s_core[len(_pre.group(0)):])
+                    # Also register spaced variant ('10 -15', '10 3') for Docling Markdown matching
+                    if sp_core and " " in sp_core and sp_core != s_core:
+                        out.setdefault(sp_core, s_core)
+                        if "−" in sp_core:
+                            out.setdefault(sp_core.replace("−", "-"), s_core)
                 word_flat.clear()
                 word_scr.clear()
                 word_sp.clear()
@@ -134,9 +147,9 @@ def page_script_tokens(pdf_doc, page_index: int) -> dict[str, str]:
                     _flush_word()
                     continue
                 if c.isspace():
-                    prv = max((q for q in nonsp if q < j), default=None)
                     nxt = min((q for q in nonsp if q > j), default=None)
-                    if (prv is not None and kinds[prv] != "n") or (nxt is not None and kinds[nxt] != "n"):
+                    # Only bridge space directly before a super/subscript (e.g. '10 -15'), never glue 'H₂' to 'and' or '10⁵' to 'kg'
+                    if nxt is not None and kinds[nxt] != "n":
                         continue
                     _flush_word()
                     continue

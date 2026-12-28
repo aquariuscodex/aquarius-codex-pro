@@ -75,12 +75,30 @@ def _prepare_glossary_file(glossary_cfg, work_dir: str) -> tuple[str, str | None
                     pairs.append((ks, vs))
 
     if not pairs:
-        return "", None
+        return (DEFAULT_GLOSSARY_PATH if os.path.isfile(DEFAULT_GLOSSARY_PATH) else ""), None
+
+    # Merge default AIOCR glossary as base, then override with book-specific glossary pairs
+    merged: dict[str, tuple[str, str]] = {}
+    if os.path.isfile(DEFAULT_GLOSSARY_PATH):
+        try:
+            with open(DEFAULT_GLOSSARY_PATH, "r", encoding="utf-8") as df:
+                for raw_ln in df:
+                    ln = raw_ln.strip()
+                    if not ln or ln.startswith("#") or "=" not in ln:
+                        continue
+                    dk, dv = ln.split("=", 1)
+                    dk, dv = dk.strip(), dv.strip()
+                    if dk and dv:
+                        merged[dk.lower()] = (dk, dv)
+        except Exception:
+            pass
+    for ks, vs in pairs:
+        merged[ks.lower()] = (ks, vs)
 
     os.makedirs(work_dir, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix="_aiocr_api_glossary_", suffix=".txt", dir=work_dir)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        for ks, vs in pairs:
+        for ks, vs in merged.values():
             f.write(f"{ks} = {vs}\n")
     return tmp_path, tmp_path
 

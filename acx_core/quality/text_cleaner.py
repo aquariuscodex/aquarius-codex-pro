@@ -50,10 +50,37 @@ def deduplicate_adjacent_paragraphs(chunk_sections: list[str]) -> tuple[list[str
     if n < 2:
         return chunk_sections, 0
 
+    def _has_substantive_between(a_idx: int, b_idx: int) -> bool:
+        """True when non-empty structural content (list, table, figure, blockquote, math) separates two tags in DOM."""
+        if items[a_idx][0] != items[b_idx][0]:
+            return False
+        tag_a, tag_b = items[a_idx][1], items[b_idx][1]
+        cur = tag_a.next_element
+        steps = 0
+        while cur is not None and cur is not tag_b and steps < 400:
+            steps += 1
+            cname = getattr(cur, "name", None)
+            if cname in ("ul", "ol", "li", "table", "figure", "img", "blockquote", "pre"):
+                if cname in ("img", "figure") or cur.get_text(" ", strip=True):
+                    return True
+            cur = cur.next_element
+        return False
+
+    def _headings_differ_by_key_word(na: str, nb: str) -> bool:
+        """Protect distinct section titles sharing a common template (e.g. 'strefy umiarkowanej' vs 'strefy tropikalnej')."""
+        wa = [w for w in na.split() if len(w) >= 4]
+        wb = [w for w in nb.split() if len(w) >= 4]
+        if not wa or not wb or len(wa) != len(wb) or len(wa) < 2:
+            return False
+        diffs = [(x, y) for x, y in zip(wa, wb) if x[:4] != y[:4]]
+        return len(diffs) >= 1 and len(diffs) < len(wa)
+
     def _sim_single(a_idx: int, b_idx: int) -> tuple[float, float]:
         na, sa = items[a_idx][2], items[a_idx][3]
         nb, sb = items[b_idx][2], items[b_idx][3]
         if items[a_idx][8] or items[b_idx][8]:
+            if items[a_idx][8] and items[b_idx][8] and _headings_differ_by_key_word(na, nb):
+                return 0.0, 0.0
             sc = _heading_match_score(na, nb, nb)
             return sc, sc
         if _are_distinct_numbered_or_titled_items(items[a_idx][9], items[b_idx][9]):
@@ -138,7 +165,7 @@ def deduplicate_adjacent_paragraphs(chunk_sections: list[str]) -> tuple[list[str
             continue
 
         # 2. Pojedynczy sąsiadujący dubel (akapit >= 80 zn. lub zdublowany nagłówek)
-        if (i + 1) not in to_remove:
+        if (i + 1) not in to_remove and not _has_substantive_between(i, i + 1):
             jacc_1, ratio_1 = _sim_single(i, i + 1)
             both_short_hdr = (items[i][8] or items[i + 1][8]) and max(items[i][4], items[i + 1][4]) <= 120
             is_single_dup = (

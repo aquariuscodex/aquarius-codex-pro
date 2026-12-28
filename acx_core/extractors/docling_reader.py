@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 _DOCLING_STATE = {"timeouts": 0, "formula_off": False, "off": False, "timed_out_hashes": set()}
 _DOCLING_LOCK = threading.Lock()
-DOCLING_CONSECUTIVE_TIMEOUT_LIMIT = 4
+DOCLING_CONSECUTIVE_TIMEOUT_LIMIT = 2
 
 
 def compute_chunk_pages_hash(chunk_pdf_path: str) -> str:
@@ -101,16 +101,17 @@ def load_docling_pics(chunk_pdf_path: str, scientific_mode: bool = False) -> lis
     """List of Docling pictures in Markdown <!-- image --> order: {'page': page_no, 'bbox': [l,t,r,b]}."""
     if not chunk_pdf_path:
         return None
-    pth = _docling_pics_cache_path(chunk_pdf_path, scientific_mode=scientific_mode)
-    if not os.path.exists(pth):
-        return None
-    try:
-        with open(pth, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, list) and all(isinstance(d, dict) for d in data):
-            return data
-    except Exception:
-        logger.debug("Loading cached Docling pictures failed", exc_info=True)
+    for sci_flag in (scientific_mode, not scientific_mode):
+        pth = _docling_pics_cache_path(chunk_pdf_path, scientific_mode=sci_flag)
+        if not os.path.exists(pth):
+            continue
+        try:
+            with open(pth, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list) and all(isinstance(d, dict) for d in data):
+                return data
+        except Exception:
+            logger.debug("Loading cached Docling pictures failed", exc_info=True)
     return None
 
 def is_index_text(text: str) -> bool:
@@ -446,6 +447,9 @@ _DOCLING_PREFETCH_EX = None
 def _docling_prefetch(chunk_pdf_path: str, doctranslate_exe: str) -> None:
     """Uruchamia w tle konwersję Doclinga (wynik ląduje w cache .docling_cache.md obok paczki)."""
     global _DOCLING_PREFETCH_EX
+    # Avoid running two concurrent heavy formula-enrichment Docling processes fighting for CPU/GPU
+    if runtime.SCIENTIFIC_MODE and not _DOCLING_STATE.get("formula_off"):
+        return
     import concurrent.futures as _cf
     key = os.path.abspath(chunk_pdf_path)
     with _DOCLING_PREFETCH_LOCK:
@@ -643,7 +647,7 @@ def extract_pdf_markdown_docling(
             )
         creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         # v1.8.1: mapa obrazków Doclinga (strona + ramka każdego „<!-- image -->”) — grafiki trafiają do slotów swojej strony
-        pics_cache = _docling_pics_cache_path(chunk_pdf_path)
+        pics_cache = _docling_pics_cache_path(chunk_pdf_path, scientific_mode=runtime.SCIENTIFIC_MODE)
         pics_tmp = chunk_pdf_path + ".docling_pics_tmp.json"
         for _old in (pics_cache, pics_tmp):
             if os.path.exists(_old):
@@ -655,8 +659,8 @@ def extract_pdf_markdown_docling(
             subprocess.run(
                 [py_exe, "-c", code, chunk_pdf_path, out_md, pics_tmp],
                 check=True,
-                # v1.7.9c: ze wzorami max 4 min (Calculus: >10 min na KAŻDĄ paczkę), bez wzorów 5 min
-                timeout=(240 if (runtime.SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]) else 300),
+                # With formula enrichment cap at 150s (2 consecutive timeouts disable formula_off -> fast Vision fallback)
+                timeout=(150 if (runtime.SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]) else 300),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=creation_flags,
@@ -707,6 +711,8 @@ def extract_pdf_markdown_docling(
                 if n_to >= DOCLING_CONSECUTIVE_TIMEOUT_LIMIT and runtime.SCIENTIFIC_MODE and not _DOCLING_STATE["formula_off"]:
                     _DOCLING_STATE["formula_off"] = True
                     _DOCLING_STATE["timeouts"] = 0
+                    # Clear timed-out hashes from the heavy formula_enrichment run so subsequent chunks retry fast with formula_off=True
+                    _DOCLING_STATE.setdefault("timed_out_hashes", set()).clear()
                     print(
                         f"  🧪 Docling: {n_to} kolejnych paczek przekroczyło limit czasu — wyłączam rozpoznawanie wzorów "
                         "dla reszty książki (ochrona LaTeX/Vision zostaje aktywna).",
@@ -750,8 +756,11 @@ def extract_pdf_markdown_docling(
             stripped = re.sub(r"^#+\s*", "", ln).strip()
             if stripped and len(stripped) <= 120:
                 rem_norm = _normalize_text(_strip_running_header_digits(stripped))
-                if re.match(r"^\d{1,4}\s*[-–—]|[-–—]\s*\d{1,4}$", stripped) and _rh_fuzzy_in(rem_norm, running_headers):
-                    continue
+                if rem_norm and _rh_fuzzy_in(rem_norm, running_headers):
+                    is_numbered_rh = bool(re.match(r"^\d{1,4}\s*[-–—]|[-–—]\s*\d{1,4}$", stripped))
+                    is_standalone_rh = len(rem_norm) >= 4 and (ln.lstrip().startswith("#") or rem_norm == _normalize_text(stripped))
+                    if is_numbered_rh or is_standalone_rh:
+                        continue
             kept_lines.append(ln)
         md_out = "\n".join(kept_lines).strip()
     if _prefetch:

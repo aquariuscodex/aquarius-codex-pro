@@ -284,6 +284,22 @@ def _unwrap_llm_json_response(text: str) -> str:
     return text
 
 
+def _is_catalog_name_register(plain: str) -> bool:
+    """Rejestr nazwisk, miejscowości i numerów folii/stron (np. katalog rękopisów) bez polskich znaków diakrytycznych."""
+    if plain.count(";") < 5 or len(re.findall(r"\b\d{1,4}\b", plain)) < 5:
+        return False
+    words = re.findall(r"[^\W\d_]{2,}", plain)
+    if len(words) < 10:
+        return False
+    en_hits = sum(1 for w in words if w.lower() in _LANG_STOPWORDS["en"])
+    if en_hits > max(2, len(words) // 15):
+        return False
+    long_w = [w for w in words if len(w) >= 3 and w.lower() not in ("pan", "sir", "von", "van", "del", "der", "den", "des", "und", "the", "and", "for")]
+    if not long_w or sum(1 for w in long_w if w[0].isupper()) / len(long_w) < 0.55:
+        return False
+    return len(re.findall(r"\b(?:f|ff|fol|k|ur|zm|str|p|pp|nr|ms|mss|dr|mr|pan|vol|tom)\b\.?", plain, re.I)) >= 4
+
+
 def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "") -> tuple[bool, str]:
     """Odrzuca blok, jeśli korektor przełączył się na angielski lub oddał oryginał — z pełnym wsparciem CJK/cyrylicy/RTL."""
     plain = re.sub(r"\s+", " ", (text or "")).strip()
@@ -291,8 +307,8 @@ def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "")
     min_plain_len = 40 if tgt_prof["is_cjk"] else 90
     if len(plain) < min_plain_len:
         return True, ""
-    if _is_bibliography_block(plain):
-        return True, ""  # v1.7.6 (T5): bibliografia/przypisy — oryginalne tytuły dzieł to nie wyciek języka
+    if _is_bibliography_block(plain) or _is_catalog_name_register(plain):
+        return True, ""  # v1.7.6 (T5): bibliografia/przypisy/rejestry nazwisk — to nie wyciek języka ani brak PL
 
     if tgt_prof["is_non_latin"]:
         tgt_share = detect_text_script_share(plain, target_lang_name)
@@ -319,9 +335,21 @@ def _passes_language_guard(text: str, target_lang_name: str, src_text: str = "")
                 return False, f"wyciek języka źródłowego (zbieżność ze źródłem: {overlap:.0%})"
 
     if tgt_prof["code"] == "pl" or "polish" in (target_lang_name or "").lower():
+        # Exclude URLs, emails, quoted foreign citations, acronyms and capitalized proper nouns (OpenStax, PhET, TED)
+        # from foreign-stopword counting so title/front-matter pages are not falsely rejected.
+        _clean_for_foreign = re.sub(
+            r"\S+@\S+|(?:https?://|www\.)\S+|\b[\w.-]+\.(?:org|com|net|edu|gov)(?:/\S*)?|\"[^\"]{1,160}\"|„[^”]{1,160}”|“[^”]{1,160}”",
+            " ",
+            plain,
+        )
+        _raw_toks = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", _clean_for_foreign)
+        _lower_toks = [
+            w for w in _raw_toks
+            if w[0].islower() and not re.fullmatch(r"[ivxlcdm]+", w)
+        ]
         pl_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pl"])
-        en_hits = sum(1 for w in words if w in _LANG_STOPWORDS["en"])
-        pt_hits = sum(1 for w in words if w in _LANG_STOPWORDS["pt"])
+        en_hits = sum(1 for w in _lower_toks if w in _LANG_STOPWORDS["en"])
+        pt_hits = sum(1 for w in _lower_toks if w in _LANG_STOPWORDS["pt"])
         pl_diacritics = len(re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", plain))
 
         if (en_hits >= 4 and en_hits > pl_hits * 1.5) or (pt_hits >= 4 and pt_hits > pl_hits * 1.5):

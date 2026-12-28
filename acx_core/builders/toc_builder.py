@@ -143,6 +143,7 @@ def _toc_entry_chapter_num(title: str) -> int | None:
 
 
 _OWN_NUM_RE = re.compile(r"^\s*(\d{1,3})\s*(?:[-–—.:)]\s*|\s+)(?=[^\W\d_(])(.+)$")
+_SECTION_NUM_RE = re.compile(r"^\s*(\d{1,3}(?:\.\d{1,3})+)\.?\s+(?=[^\W\d_(])(.+)$")
 _INLINE_CHAP_RE = re.compile(r"^\s*(\d{1,3})\s*[-–—]\s*(\S.{1,90})$")
 _SRC_HEADS_CACHE: dict[str, list[dict]] = {}
 
@@ -262,9 +263,19 @@ def apply_toc_numbering(
                 or _heading_match_score(_normalize_text(orig_title), bt, bt) >= 0.78
                 for bt in norm_book_titles
             )
+            if is_title_preface:  # a part named like the book, with chapters of its own and further parts after it
+                rest = [int(it[0]) for it in toc_translated[item_i + 1:]]
+                is_title_preface = not (rest and rest[0] > 1 and 1 in rest)
             if _FRONT_MATTER_RE.search(clean_base) or is_title_preface:
                 numbered.append([lvl, clean_base, orig_page, orig_title, raw_tr])
                 continue
+
+        # Preserve explicit multi-level section numbers like "1.4 Pomiary" without prepending "1. 1.4 Pomiary"
+        m_sec = _SECTION_NUM_RE.match(raw_tr)
+        if m_sec and not use_orig:
+            sec_num, sec_rest = m_sec.group(1), _capitalize_toc_title(m_sec.group(2))
+            numbered.append([lvl, f"{sec_num} {sec_rest}", orig_page, orig_title, raw_tr])
+            continue
 
         counters[lvl - 1] += 1
         for k in range(lvl, 4):
@@ -360,7 +371,18 @@ def _render_toc_nav_html(toc_meta: list[tuple[int, str, str]], toc_heading: str)
 _FALLBACK_TOC_JUNK_HEADING_RE = re.compile(
     r"^(?:odpowied[źz]|rozwi[ąa]zanie|przyk[łl]adowe\s+rozwi[ąa]zanie|wskaz[óo]wka|podpowied[źz]|"
     r"sprawd[źz]\s+sw[óo]j\s+post[ęe]p|answer|solution|sample\s+solution|hint|check\s+your\s+learning|"
-    r"respuesta|soluci[óo]n|r[ée]ponse|l[öo]sung|antwort|ответ|решение)\s*(?:\d+[a-z]?)?\s*:?\s*$",
+    r"respuesta|soluci[óo]n|r[ée]ponse|l[öo]sung|antwort|ответ|решение|"
+    r"ostrze[żz]enie|uwaga|przestroga|wskaz[óo]wki|warning|caution|note|important|tip|danger|"
+    r"poprawki|errata|corrections|lista|list|wykaz)\s*(?:\d+[a-z]?)?\s*[.:;!]?\s*$",
+    flags=re.IGNORECASE,
+)
+_FALLBACK_ERRATA_LINE_RE = re.compile(
+    r"^(?:strona|page|pag\.?|p\.|s\.)\s*\d{1,4}\s*[,;:\s]\s*l\.",
+    flags=re.IGNORECASE,
+)
+_FALLBACK_MAJOR_CHAPTER_RE = re.compile(
+    r"^(?:rozdzia[łl]|chapter|cap[ií]tulo|kapitel|chapitre|capitolo|глава|"
+    r"cz[ęe][śs][ćc]|ksi[ęe]ga|tom|part|book|volume|dodatek|appendix|aneks)\b",
     flags=re.IGNORECASE,
 )
 _FALLBACK_PART_HEADING_RE = re.compile(
@@ -375,6 +397,7 @@ def build_fallback_toc_from_html(
     toc_heading: str,
     appendix_title: str = "",
     number_toc: bool = False,
+    running_headers: set[str] | None = None,
 ) -> tuple[list[str], str, list[tuple[int, str, str]]]:
     updated_parts = []
     items_html = []
@@ -382,14 +405,33 @@ def build_fallback_toc_from_html(
     counter = 0
     num_c = [0, 0]
     own_mode = False
+    _all_h_clean: list[str] = []
+    for part in body_parts:
+        if 'id="glossary-appendix"' in part:
+            continue
+        _all_h_clean += [
+            html_lib.unescape(" ".join(re.sub(r"<[^>]+>", " ", m).split()))
+            for m in re.findall(r"<h[12][^>]*>(.*?)</h[12]>", part, flags=re.S)
+        ]
     if number_toc:
-        _all_h = []
-        for part in body_parts:
-            _all_h += [re.sub(r"<[^>]+>", " ", m) for m in re.findall(r"<h[12][^>]*>(.*?)</h[12]>", part, flags=re.S)]
-        own_mode = _titles_have_own_numbers([html_lib.unescape(" ".join(x.split())) for x in _all_h])
+        own_mode = _titles_have_own_numbers(_all_h_clean)
 
     # v1.8.1: książka bez <h1> — <h2> to rozdziały (numeracja 1., 2., 3. zamiast 1.1., 1.2. bez rozdziału 1)
     _has_h1 = any(re.search(r"<h1\b", part) for part in body_parts if 'id="glossary-appendix"' not in part)
+    # When there are no <h1> tags and many <h2> tags mixing ALL-CAPS/CHAPTER headings with Title-case subheadings,
+    # promote only major/ALL-CAPS headings to level 1 and demote ordinary subheadings to level 2.
+    _valid_h2 = [
+        t for t in _all_h_clean
+        if 3 <= len(t) <= 140 and not _FALLBACK_TOC_JUNK_HEADING_RE.match(t.strip())
+    ]
+    _use_caps_hierarchy = (
+        not _has_h1
+        and len(_valid_h2) >= 10
+        and any(_FALLBACK_MAJOR_CHAPTER_RE.match(t) or (_upper_ratio(t) >= 0.85 and len(t) >= 5) for t in _valid_h2)
+        and any(not _FALLBACK_MAJOR_CHAPTER_RE.match(t) and _upper_ratio(t) < 0.65 for t in _valid_h2)
+    )
+    _rh_norms = {_normalize_text(r) for r in (running_headers or ()) if r and len(_normalize_text(r)) >= 3}
+    _seen_toc_norms: list[str] = []
     for part in body_parts:
         soup = BeautifulSoup(part, "html.parser")
         if soup.find("section", id="glossary-appendix"):
@@ -405,7 +447,8 @@ def build_fallback_toc_from_html(
             ta, tb = h_a.get_text(" ", strip=True), h_b.get_text(" ", strip=True)
             if (ta and tb and len(ta) + len(tb) <= 90 and not re.search(r"[.!?:;]$", ta)
                     and _upper_ratio(ta) >= 0.8 and _upper_ratio(tb) >= 0.8 and len(tb.split()) <= 4
-                    and not _CHAPTER_WORD_NUM_RE.match(tb) and not _own_chapter_num(tb)):
+                    and not _CHAPTER_WORD_NUM_RE.match(tb) and not _own_chapter_num(tb)
+                    and not _FALLBACK_TOC_JUNK_HEADING_RE.match(ta) and not _FALLBACK_TOC_JUNK_HEADING_RE.match(tb)):
                 h_a.append(" ")
                 for ch in list(h_b.contents):
                     h_a.append(ch.extract())
@@ -439,13 +482,29 @@ def build_fallback_toc_from_html(
                 continue
             if _FALLBACK_TOC_JUNK_HEADING_RE.match(text.strip()):
                 continue
+            if _FALLBACK_ERRATA_LINE_RE.match(text.strip()):
+                continue
             if re.search(r"(?:str|pag|p|s)\.\s*\d{1,4}\s*$", text, flags=re.IGNORECASE):
                 continue
+            _norm_h = _normalize_text(text)
+            if _rh_norms and _norm_h in _rh_norms:
+                continue
+            # Skip immediate/near duplicate fallback TOC entries (e.g. "Wodorosty" repeated as box header)
+            if _norm_h and _seen_toc_norms and _norm_h in _seen_toc_norms[-5:]:
+                continue
+            if _norm_h:
+                _seen_toc_norms.append(_norm_h)
             counter += 1
             anchor_id = f"auto-toc-{counter}"
             tag["id"] = anchor_id
             is_part = bool(_FALLBACK_PART_HEADING_RE.match(text))
-            lvl = 1 if (is_part or tag.name == "h1" or not _has_h1) else 2
+            if is_part or tag.name == "h1":
+                lvl = 1
+            elif _use_caps_hierarchy:
+                is_major = bool(_FALLBACK_MAJOR_CHAPTER_RE.match(text)) or (_upper_ratio(text) >= 0.85 and len(text) >= 5)
+                lvl = 1 if is_major else 2
+            else:
+                lvl = 1 if not _has_h1 else 2
             display_txt = text
             if number_toc and own_mode:
                 own = _own_chapter_num(text)

@@ -7,6 +7,22 @@ from acx_core._compat_exports import *  # noqa: F401, F403
 logger = logging.getLogger(__name__)
 
 
+def _with_inline_text(input_pdf: str) -> tuple[str, dict]:
+    """Numbers and marks kept in the PDF as tiny pictures become real text in a working copy; the original stays as is."""
+    from acx_core.extractors.inline_images import cached_text_pdf
+
+    try:
+        path, info = cached_text_pdf(input_pdf)
+    except Exception as err:
+        logger.warning("Nie udało się odczytać drobnych obrazków w tekście PDF: %s", err)
+        return input_pdf, {}
+    if path:
+        print(f"🔡 Liczby i znaki zapisane w PDF jako obrazki: odczytano {info['replaced']} na {info['pages']} str. i wstawiono do tekstu (lokalny OCR, 0 tokenów).")
+    if info.get("unread"):
+        print(f"⚠️ Drobne obrazki w tekście, których nie dało się odczytać: {info['unread']} — sprawdź te miejsca w oryginale (str. {', '.join(map(str, info['unread_pages'][:15]))}).")
+    return path or input_pdf, info
+
+
 def run_stage_setup(ctx: dict) -> None:
     script_dir = ctx.get("script_dir")
 
@@ -478,6 +494,17 @@ def run_stage_setup(ctx: dict) -> None:
         start_page = 0
         total_chunks = max(1, total_pages)
     else:
+        _inline = {}
+        if not runtime.PROOFREAD_ONLY and os.environ.get("AQUARIUS_INLINE_IMAGE_TEXT", "1").strip() != "0":
+            _with_text, _inline = _with_inline_text(input_pdf)
+            if rebuild_only and not runtime.REBUILD_HEAL and not progress.get("inline_text_v"):
+                # a rebuild without AI cannot change the translated sentences, so the numbers stay as pictures
+                if _inline.get("replaced_pages"):
+                    print("💡 Zdania z tymi liczbami przetłumaczono wcześniej bez nich. Aby je poprawić, włącz przy przebudowie "
+                          "„🔁 Dotłumacz i napraw” — ponownie pójdą tylko paczki z tych stron.")
+            else:
+                input_pdf = _with_text
+        ctx["inline_text_info"] = _inline
         reader = PdfReader(input_pdf)
         total_pages = len(reader.pages)
         start_page = 0 if (translate_from_p1 or total_pages <= 1) else 1
