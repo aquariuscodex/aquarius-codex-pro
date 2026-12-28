@@ -83,6 +83,14 @@ polish.Analyzer=Backup Analyzer (diagnostyka tłumaczeń)
 english.Analyzer=Backup Analyzer (translation diagnostics)
 russian.Analyzer=Анализатор бэкапов (диагностика переводов)
 chinese.Analyzer=备份诊断器（翻译质量诊断）
+polish.GuideUser=Poradnik użytkownika
+english.GuideUser=User guide (Polish)
+russian.GuideUser=Руководство пользователя (на польском)
+chinese.GuideUser=用户指南（波兰语）
+polish.GuideScen=Scenariusze użytkowania
+english.GuideScen=Usage scenarios (Polish)
+russian.GuideScen=Сценарии использования (на польском)
+chinese.GuideScen=使用场景（波兰语）
 polish.RepairLibs=Napraw biblioteki (Install.bat)
 english.RepairLibs=Repair libraries (Install.bat)
 russian.RepairLibs=Восстановить библиотеки (Install.bat)
@@ -190,6 +198,8 @@ Name: "{app}\samples"
 [Icons]
 Name: "{group}\{#AppName}";            Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"
 Name: "{group}\{cm:Analyzer}";         Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"
+Name: "{group}\{cm:GuideUser}";        Filename: "{app}\docs\poradnik_uzytkownika.html"
+Name: "{group}\{cm:GuideScen}";        Filename: "{app}\docs\scenariusze_uzytkowania.html"
 Name: "{group}\{cm:RepairLibs}"; Filename: "{app}\Install.bat"; WorkingDir: "{app}"
 Name: "{group}\aquariuscodex.com";     Filename: "{#AppURL}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
@@ -197,8 +207,8 @@ Name: "{userdesktop}\{#AppName}";      Filename: "{app}\AC PRO - Hybrid AI Book 
 Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Install.bat"; Parameters: "/optional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr
-Filename: "{app}\Install.bat"; Parameters: "/nooptional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: not optionalocr
+Filename: "{app}\Install.bat"; Parameters: "/optional /fromsetup"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr
+Filename: "{app}\Install.bat"; Parameters: "/nooptional /fromsetup"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: not optionalocr
 Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait skipifsilent
 
 [InstallDelete]

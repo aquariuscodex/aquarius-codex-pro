@@ -138,6 +138,7 @@ if errorlevel 1 (
 rem ---------------------------------------------------------------------------
 rem Pakiety opcjonalne (requirements-optional.txt) - program dziala bez nich.
 rem Install.bat /optional = instaluj bez pytania, Install.bat /nooptional = pomin bez pytania.
+rem Instalator wywoluje: Install.bat /optional /fromsetup  lub  Install.bat /nooptional /fromsetup
 rem ---------------------------------------------------------------------------
 echo.
 set "OPT=ASK"
@@ -167,5 +168,12 @@ echo   Uruchom program: "AC PRO - Hybrid AI Book Translator.exe"  (lub START.bat
 echo   Analiza backupow: "AC PRO - Backup Analyzer.exe"  (lub Analiza.bat)
 echo ============================================================================
 echo.
-pause
+rem Wywolanie z instalatora (drugi parametr /fromsetup): okno zamyka sie samo po 10 s, zeby instalacja mogla sie zakonczyc.
+rem Przy recznym uruchomieniu okno czeka na klawisz, jak dotad. Pauzy przy bledach zostaja w obu przypadkach.
+if /i "%~2"=="/fromsetup" (
+    echo   To okno zamknie sie samo za 10 sekund...
+    timeout /t 10 >nul
+) else (
+    pause
+)
 endlocal
