@@ -31,9 +31,13 @@ A. FIRST TRANSLATION OF A BOOK & DIRECTOR (BOOK PLAN)
    • 🎨 AI Creativity slider (Scientific mode automatically sets 0.05).
    • Pills: 📄 From p. 1 (document without cover), 🔢 TOC No. (original chapter numbers),
      🧪 Science (SVG/MathML formulas), ⚡ No Think (faster for Gemma/Qwen),
-     🖼️ AI Captions, 👁️ Vision Audit (4-stage whole-book audit + “Book Profile” window
-     with time/cost estimator), 🔤 RapidOCR / 🤖 AIOCR (illustration text translation —
-     enabling one turns off the other).
+     🖼️ AI Captions, 👁️ Vision Audit [AUTO / MANUAL] (4-stage whole-book audit:
+     in 🤖 AUTO mode it autonomously activates and extinguishes tools per page range — e.g.
+     switching directly to Vision + LaTeX when ≥50% of pages have formulas; in 🎛️ MANUAL
+     mode it opens the ON/OFF Tool Matrix window), 🔤 RapidOCR / 🤖 AIOCR (illustration
+     text translation — enabling one turns off the other).
+   • Top-right corner: 🔍 UI Scale (Auto / 85%–110%, shortcuts Ctrl + / - / 0) — smoothly
+     scales the entire program in unmaximized windows so no option hides off-screen.
    • 📖 Glossary tab (4 columns): 🔍 Detect terms or import a file. Column 3
      (✍️ Human Edit) always takes priority; rules/prompt edits apply live (Hot-Reload),
      and saves are protected by a cross-process lock (.lock).
@@ -88,7 +92,7 @@ Changing a glossary term:
 
 C. ANALYZING AND REPAIRING CHUNKS (Backup Analyzer)
 ════════════════════════════════════════════════════════════
-Launch: Aquarius Codex Pro - Backup Analyzer.exe (or Backup_Analyzer.vbs / Analiza.bat).
+Launch: AC PRO - Backup Analyzer.exe (or Backup_Analyzer.vbs / Analiza.bat).
 
 1) Analysis
    • Choose 📁 Entire backup/ directory, 📖 Single book, or ☑️ Selected books.

@@ -396,6 +396,160 @@ def _persist_json_artifact(src_candidates: Sequence[str], dst_path: str, fallbac
     return dst_path
 
 
+def _server_models(api_url: str, api_key: str = "") -> list[str]:
+    """Ids the local server can serve (LM Studio lists every installed model and loads it on demand)."""
+    import urllib.request
+
+    base = api_url.rstrip("/")
+    for suffix in ("/chat/completions", "/completions"):
+        if base.lower().endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    req = urllib.request.Request(base + "/models", headers={"Authorization": f"Bearer {api_key or 'local'}"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    return [str(m.get("id")) for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+
+
+def _lms_loaded_models() -> list[str]:
+    """Read currently loaded LM Studio model identifiers via `lms ps --json` (read-only, never unloads)."""
+    import subprocess
+
+    lms_exe = shutil.which("lms")
+    if not lms_exe:
+        return []
+    flags = 0x08000000 if sys.platform == "win32" else 0
+    try:
+        proc = subprocess.run(
+            [lms_exe, "ps", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            creationflags=flags,
+        )
+        if proc.returncode != 0 or not (proc.stdout or "").strip():
+            return []
+        payload = json.loads(proc.stdout)
+        items = payload if isinstance(payload, list) else (payload.get("models") or payload.get("data") or [])
+        out: list[str] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            for key in ("identifier", "modelKey", "id", "path"):
+                val = str(it.get(key) or "").strip()
+                if val and val not in out:
+                    out.append(val)
+        return out
+    except Exception:
+        return []
+
+
+def _norm_model_core(model_id: str) -> str:
+    """Normalize provider prefix, case and quantization/tag suffixes for local model matching."""
+    s = str(model_id or "").strip().lower()
+    s = s.split(":", 1)[0].split("@", 1)[0]
+    s = s.rsplit("/", 1)[-1]
+    s = re.sub(r"[-_](?:q\d(?:_[a-z0-9_]+)?|qat|gguf|mlx|fp16|bf16|int\d+)$", "", s)
+    return s.strip("-_")
+
+
+def _match_model_id(eyes: str, available: Sequence[str]) -> str:
+    eyes_low = eyes.lower()
+    eyes_tail = eyes_low.split("/")[-1].split(":", 1)[0].split("@", 1)[0]
+    eyes_core = _norm_model_core(eyes)
+    for m in available:
+        ml = m.lower()
+        ml_base = ml.split(":", 1)[0].split("@", 1)[0]
+        if (
+            m == eyes
+            or ml == eyes_low
+            or ml.startswith(eyes_low + ":")
+            or ml.startswith(eyes_low + "@")
+            or ml_base.endswith("/" + eyes_tail)
+            or ml_base == eyes_tail
+        ):
+            return m
+    if eyes_core:
+        for m in available:
+            if _norm_model_core(m) == eyes_core:
+                return m
+    return ""
+
+
+def split_eyes_and_translator(cfg: dict[str, Any], api_file: str = "") -> dict[str, Any]:
+    """On a local server the pictures are read by AIOCR's own "eyes" (qwen3-vl-4b), the book model only translates.
+
+    The book's local engine (Gemma) used to be sent as both, while the reading model sat loaded and idle.
+    The pair comes from aiocr_silniki.json; AQUARIUS_AIOCR_VISION_MODEL overrides it. Nothing changes when the
+    server does not have the model or does not answer."""
+    if not str(cfg.get("api_url") or "").lower().startswith("http://"):
+        return cfg
+    eyes = os.environ.get("AQUARIUS_AIOCR_VISION_MODEL", "").strip()
+    if not eyes:
+        if re.search(r"(?:^|[-_/])(?:vl|ocr|vision)(?:[-_]|$)", str(cfg.get("vision_model") or "").lower()):
+            return cfg  # the user already chose a reading model
+        eyes = DEFAULT_AIOCR_VISION_MODEL
+        try:
+            with open(os.path.join(os.path.dirname(api_file), "aiocr_silniki.json"), encoding="utf-8") as fh:
+                sets = json.load(fh)
+            eyes = str(sets["zestawy"][sets["domyslny"]]["oczy"]).strip() or eyes
+        except Exception:
+            logger.debug("AIOCR engine sets not readable, using %s", eyes)
+    if eyes == cfg.get("vision_model"):
+        return cfg
+    try:
+        available = _server_models(cfg["api_url"], cfg.get("api_key") or "")
+        matched = _match_model_id(eyes, available)
+        if not matched:
+            lms_loaded = _lms_loaded_models()
+            matched = _match_model_id(eyes, lms_loaded)
+        if not matched:
+            print(f"ℹ️ AIOCR: serwer nie ma modelu {eyes} — obrazki czyta {cfg['vision_model']}.", flush=True)
+            return cfg
+        eyes = matched
+    except Exception:
+        logger.debug("Model list of %s not available", cfg.get("api_url"), exc_info=True)
+        return cfg
+    return {**cfg, "vision_model": eyes}
+
+
+_OTHER_SCRIPT = re.compile(r"[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f\u3040-\u30ff\uac00-\ud7af]")
+
+
+def printed_text_gate(source_sample: str) -> Callable[[str], bool] | None:
+    """Test "does this picture hold printed text?" or None when the local OCR cannot read the book's script.
+
+    Portraits, photos and handwriting (calligraphy, signatures, dedications) give no confident line, and a Vision
+    model asked about them invents captions. The recogniser knows Latin and Chinese print only."""
+    letters = re.findall(r"[^\W\d_]", source_sample or "")
+    if len(letters) < 200 or len(_OTHER_SCRIPT.findall(source_sample)) > 0.1 * len(letters):
+        return None
+    from acx_core.builders.image_translate import rapidocr_available, rapidocr_lines
+
+    if not rapidocr_available():
+        return None
+
+    def has_print(path: str) -> bool:
+        from PIL import Image
+
+        try:
+            with Image.open(path) as im:
+                img = im.convert("RGB")
+            img.thumbnail((1600, 1600))
+            small = max(img.size) < 700
+            for k in ((1, 2) if small else (1,)):
+                pic = img if k == 1 else img.resize((img.width * k, img.height * k), Image.Resampling.LANCZOS)
+                lines = rapidocr_lines(pic, use_cls=False)
+                if any(ln["score"] >= 0.9 and sum(c.isalnum() for c in ln["text"]) >= 2 for ln in lines):
+                    return True
+            return False
+        except Exception:
+            logger.debug("Printed text test failed for %s", path, exc_info=True)
+            return True
+
+    return has_print
+
+
 def translate_book_images_aiocr(
     chunk_sections: Sequence[str] | None,
     images_dir: str,
@@ -414,6 +568,7 @@ def translate_book_images_aiocr(
     api_module: Any | None = None,
     ai_mock: Any | None = None,
     stop_event: Any | None = None,
+    source_sample: str = "",
 ) -> dict[str, Any]:
     """Translate book illustrations through AIOCR API v1 with per-image progress and legacy fallback."""
     api, err_reason = load_aiocr_api(aiocr_dir=aiocr_dir, app_dir=app_dir, api_module=api_module)
@@ -483,6 +638,7 @@ def translate_book_images_aiocr(
         glossary=glossary,
         book_kind=book_kind or getattr(runtime, "BOOK_KIND", "unknown"),
     )
+    cfg = split_eyes_and_translator(cfg, getattr(api, "__file__", "") or "")
     lang = cfg["target_lang"]
     orig_dir = os.path.join(images_dir, "_orig_img")
     cache = progress.setdefault("translated_images", {}) if isinstance(progress, dict) else {}
@@ -497,9 +653,46 @@ def translate_book_images_aiocr(
 
     todo_files: list[str] = []
     todo_src_paths: list[str] = []
+    has_print = printed_text_gate(source_sample)
+    n_art = 0
+    n_tiny = 0
     for fname in ref_files:
         key = f"{fname}|{lang}|{AIOCR_CACHE_VERSION}|ai"
         cached_entry = cache.get(key)
+        cur_p, orig_p = os.path.join(images_dir, fname), os.path.join(orig_dir, fname)
+        probe_p = orig_p if os.path.isfile(orig_p) else cur_p
+        # Skip inline micro-graphics (< 80x80 px, e.g. dx/dy triangles or tiny icons) before AIOCR
+        if not isinstance(cached_entry, dict) or cached_entry.get("status") == "applied":
+            try:
+                from PIL import Image as _PilImg
+
+                with _PilImg.open(probe_p) as _im:
+                    _iw, _ih = _im.size
+                if _iw < 80 or _ih < 80:
+                    if os.path.isfile(orig_p):
+                        shutil.copy2(orig_p, cur_p)
+                    cache[key] = {"status": "no_text", "engine": "local", "replaced": 0, "total": 0, "labels": [],
+                                  "reasons": [f"mikro-grafika ({_iw}x{_ih} px < 80x80 px)"]}
+                    aiocr_map[fname] = {"status": "mikro_grafika", "liczba_napisow": 0}
+                    stats["checked"] += 1
+                    stats["kept_original"] += 1
+                    stats["no_text"] += 1
+                    n_tiny += 1
+                    continue
+            except Exception:
+                pass
+        if has_print is not None and (not isinstance(cached_entry, dict) or cached_entry.get("status") == "applied"):
+            if not has_print(probe_p):
+                if os.path.isfile(orig_p):  # an earlier run may have written captions into it
+                    shutil.copy2(orig_p, cur_p)
+                cache[key] = {"status": "no_text", "engine": "local", "replaced": 0, "total": 0, "labels": [],
+                              "reasons": ["bez druku: portret, zdjęcie albo pismo odręczne"]}
+                aiocr_map[fname] = {"status": "bez_druku", "liczba_napisow": 0}
+                stats["checked"] += 1
+                stats["kept_original"] += 1
+                stats["no_text"] += 1
+                n_art += 1
+                continue
         if isinstance(cached_entry, dict):
             stats["cached"] += 1
             if cached_entry.get("status") == "applied":
@@ -519,6 +712,12 @@ def translate_book_images_aiocr(
         todo_files.append(fname)
         todo_src_paths.append(orig_path)
 
+    if n_art:
+        print(f"🖌️ AIOCR: {n_art} grafik bez drukowanego tekstu (portrety, zdjęcia, kaligrafia, podpisy) — zostają w oryginale.", flush=True)
+    if n_tiny:
+        print(f"🔎 AIOCR: {n_tiny} mikro-grafik (< 80×80 px) pominięto — zostają w oryginale.", flush=True)
+    if n_art or n_tiny:
+        _save_prog()
     if not todo_src_paths:
         print(
             f"🖼️ AIOCR: wszystkie ilustracje ({len(ref_files)} szt.) już w pamięci podręcznej progress.json.",
@@ -658,6 +857,26 @@ def translate_book_images_aiocr(
         }
 
         if raw_status == "przetlumaczono" and out_img and os.path.isfile(out_img):
+            from acx_core import runtime as _rt_aiocr
+            if (
+                getattr(_rt_aiocr, "SKIP_DENSE_CHARTS", True)
+                and n_blocks >= 160
+                and n_labels < int(n_blocks * 0.45)
+            ):
+                # Dense reference chart (e.g. full periodic table with 250+ micro-cells where <45% labels fit/translated):
+                # keep crisp original instead of partial overwrite.
+                if os.path.isfile(orig_path):
+                    shutil.copy2(orig_path, cur_path)
+                aiocr_map[fname]["status"] = "pominieto_gesta_tablica"
+                stats["kept_original"] += 1
+                cache[key] = {"status": "kept_dense_chart", "replaced": 0, "blocks": n_blocks}
+                print(
+                    f"   🛡️ {fname}: gęsta tablica referencyjna ({n_blocks} bloków, wpisano {n_labels}) — "
+                    "zachowano czysty oryginał.",
+                    flush=True,
+                )
+                _save_prog()
+                continue
             if os.path.abspath(out_img) != os.path.abspath(cur_path):
                 shutil.copy2(out_img, cur_path)
             cache[key] = {

@@ -334,3 +334,26 @@ class TestAiocrRobustness:
         assert cfg2["translate_model"] == "gemini-2.5-flash"  # the Vision model also translates on its server
         cfg3 = build_aiocr_cfg(vision_chain=[], text_chain=text)
         assert cfg3["api_url"] == "http://127.0.0.1:1234/v1" and cfg3["translate_model"] != "deepseek-chat"
+
+
+def test_dense_reference_chart_keeps_original_and_is_cached(tmp_path):
+    """A full periodic table (hundreds of micro-cells, few labels written) keeps the clean original - and the
+    export does not crash (this branch once used an undefined name)."""
+    img_dir = tmp_path / "imgs"
+    _make_png(str(img_dir / "strona_005_img_1.png"))
+    orig_bytes = (img_dir / "strona_005_img_1.png").read_bytes()
+    out_png = tmp_path / "aiocr_out.png"
+    _make_png(str(out_png), color=(10, 200, 10))
+
+    def _translate(paths, work_out, cfg, log=None, progress=None, stop=None):
+        return [{"plik": "strona_005_img_1.png", "status": "przetlumaczono", "liczba_napisow": 40,
+                 "liczba_blokow": 250, "sciezka_po": str(out_png), "bledy": []}]
+
+    api = types.SimpleNamespace(AIOCR_API_VERSION="1", audit_images=lambda paths, cfg: [], translate_images=_translate)
+    progress: dict = {}
+    st = translate_book_images_aiocr(['<img src="imgs/strona_005_img_1.png"/>'], str(img_dir), "pl", "Polish", [],
+                                     progress=progress, api_module=api, artifact_dir=str(tmp_path / "out"))
+    assert st["applied"] == 0 and st["kept_original"] == 1
+    assert (img_dir / "strona_005_img_1.png").read_bytes() == orig_bytes
+    key = f"strona_005_img_1.png|pl|{AIOCR_CACHE_VERSION}|ai"
+    assert progress["translated_images"][key]["status"] == "kept_dense_chart"

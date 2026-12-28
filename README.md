@@ -109,8 +109,8 @@ Built for long, complex books (even 2,400+ pages), it splits documents into ligh
 
 1. **Windows Installer (recommended):** download `Aquarius_Codex_Pro_v.2.2.0_Setup.exe` from Releases — it automatically installs Python 3.12 and WebView2 if missing, offers an optional **RapidOCR** checkbox, and bundles both Aquarius Codex Pro and **AIOCR Translator**.
 2. **Or from source:** clone this repository and run **`Install.bat`** (`Install.bat /optional` includes RapidOCR & `spylls`).
-3. Launch the translator via **`Aquarius Codex Pro.exe`** *(or **`START.bat`** / **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`**)*, test right away with **🚀 Quick Start (3-page sample)** or drop your PDF/EPUB, and click **▶ START TRANSLATION**.
-4. Open standalone illustration translation via **🖼️ Translate images (AIOCR)** (or `AIOCR Translator\AC AIOCR.vbs`), and audit finished books anytime via **`Aquarius Codex Pro - Backup Analyzer.exe`** *(or **`Backup_Analyzer.vbs`** / **`Analiza.bat`**)*.
+3. Launch the translator via **`AC PRO - Hybrid AI Book Translator.exe`** *(or **`START.bat`** / **`AC PRO - Hybrid AI Book Translator.vbs`**)*, test right away with **🚀 Quick Start (3-page sample)** or drop your PDF/EPUB, and click **▶ START TRANSLATION**.
+4. Open standalone illustration translation via **🖼️ Translate images (AIOCR)** (or `AIOCR Translator\AC AIOCR.vbs`), and audit finished books anytime via **`AC PRO - Backup Analyzer.exe`** *(or **`Backup_Analyzer.vbs`** / **`Analiza.bat`**)*.
    > 🛡️ The `.exe` launchers are not digitally signed, so on the first launch Windows SmartScreen may show *“Windows protected your PC”* — click **More info → Run anyway**. They only start the app with the Python environment created by `Install.bat`.
 
 ---

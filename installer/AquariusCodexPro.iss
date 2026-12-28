@@ -47,7 +47,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 SetupIconFile=assets\aquarius.ico
-UninstallDisplayIcon={app}\Aquarius Codex Pro.exe
+UninstallDisplayIcon={app}\AC PRO - Hybrid AI Book Translator.exe
 UninstallDisplayName={#AppName} {#AppVersion}
 WizardStyle=modern
 WizardImageFile=installer\wizard_large_100.bmp,installer\wizard_large.bmp
@@ -140,13 +140,13 @@ Source: "acx_core\*";               DestDir: "{app}\acx_core";     Excludes: "__
 Source: "acx_analyzer\*";           DestDir: "{app}\acx_analyzer"; Excludes: "__pycache__,*.pyc,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "acx_gui\*";                DestDir: "{app}\acx_gui";      Excludes: "__pycache__,*.pyc,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "samples\quickstart_sample_3p.pdf"; DestDir: "{app}\samples"; Flags: ignoreversion
-Source: "Aquarius Codex Pro.exe";   DestDir: "{app}"; Flags: ignoreversion
-Source: "Aquarius Codex Pro - Backup Analyzer.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "AC PRO - Hybrid AI Book Translator.exe";   DestDir: "{app}"; Flags: ignoreversion
+Source: "AC PRO - Backup Analyzer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Install.bat";              DestDir: "{app}"; Flags: ignoreversion
 Source: "START.bat";                DestDir: "{app}"; Flags: ignoreversion
 Source: "Analiza.bat";              DestDir: "{app}"; Flags: ignoreversion
 Source: "*.vbs";                    DestDir: "{app}"; Flags: ignoreversion
-Source: "Aquarius Codex Pro - Hybrid AI Book Translator*.bat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "AC PRO - Hybrid AI Book Translator*.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "requirements.txt";         DestDir: "{app}"; Flags: ignoreversion
 Source: "requirements-optional.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "models.json";              DestDir: "{app}"; Flags: ignoreversion
@@ -188,18 +188,26 @@ Name: "{app}\_cache"
 Name: "{app}\samples"
 
 [Icons]
-Name: "{group}\{#AppName}";            Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"
-Name: "{group}\{cm:Analyzer}";         Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"
+Name: "{group}\{#AppName}";            Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"
+Name: "{group}\{cm:Analyzer}";         Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"
 Name: "{group}\{cm:RepairLibs}"; Filename: "{app}\Install.bat"; WorkingDir: "{app}"
 Name: "{group}\aquariuscodex.com";     Filename: "{#AppURL}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\{#AppName}";      Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName}";      Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName} - Backup Analyzer"; Filename: "{app}\AC PRO - Backup Analyzer.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\analyzer.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Install.bat"; Parameters: "/optional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: optionalocr
 Filename: "{app}\Install.bat"; Parameters: "/nooptional"; WorkingDir: "{app}"; StatusMsg: "{cm:RunInstallBat}"; Flags: shellexec waituntilterminated; Tasks: not optionalocr
-Filename: "{app}\Aquarius Codex Pro.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\AC PRO - Hybrid AI Book Translator.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchApp}"; Flags: postinstall nowait skipifsilent
+
+[InstallDelete]
+; v2.2.0: launchery zmieniły nazwy na „AC PRO - …” — przy aktualizacji usuń stare pliki, żeby nie zostały dwa zestawy
+Type: files; Name: "{app}\Aquarius Codex Pro.exe"
+Type: files; Name: "{app}\Aquarius Codex Pro - Backup Analyzer.exe"
+Type: files; Name: "{app}\Aquarius Codex Pro - Hybrid AI Book Translator.vbs"
+Type: files; Name: "{app}\Aquarius Codex Pro - Hybrid AI Book Translator.bat"
+Type: files; Name: "{app}\Aquarius Codex Pro - Hybrid AI Book Translator GUI.bat"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\venv"

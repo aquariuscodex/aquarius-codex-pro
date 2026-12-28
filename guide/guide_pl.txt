@@ -32,9 +32,13 @@ A. PIERWSZE TŁUMACZENIE KSIĄŻKI I REŻYSER (PLAN KSIĄŻKI)
    • Suwak 🎨 Kreatywność AI (tryb naukowy ustawia 0.05 automatycznie).
    • Pigułki: 📄 Od str. 1 (dokument bez okładki), 🔢 Nr TOC (numeracja rozdziałów
      z oryginału), 🧪 Nauka (wzory SVG/MathML), ⚡ Bez myślenia (szybciej dla Gemma/Qwen),
-     🖼️ Opisy zdjęć AI, 👁️ Audyt Vision (4-stopniowy audyt całej książki + okno
-     „Profil książki” z estymatorem czasu/kosztów), 🔤 RapidOCR / 🤖 AIOCR
+     🖼️ Opisy zdjęć AI, 👁️ Audyt Vision [AUTO / MANUAL] (4-stopniowy audyt całej książki:
+     w trybie 🤖 AUTO sam włącza i wygasza narzędzia dla każdego zakresu stron — np. przy
+     ≥50% stron ze wzorami włącza bezpośrednio Vision + LaTeX zamiast wolnych wzorów Doclinga;
+     w trybie 🎛️ MANUAL otwiera okno Matrycy Narzędzi ON/OFF), 🔤 RapidOCR / 🤖 AIOCR
      (tłumaczenie napisów na ilustracjach — włączenie jednego wyłącza drugi).
+   • W prawym górnym rogu: 🔍 Skala UI (Auto / 85%–110%, skróty Ctrl + / - / 0) — płynnie
+     dopasowuje cały interfejs do niezamaksymalizowanego okna, bez chowania opcji.
    • Zakładka 📖 Glosariusz (4 kolumny): 🔍 Wykryj pojęcia lub wczytaj gotowy plik.
      Kolumna 3 (✍️ Korekta człowieka) ma zawsze pierwszeństwo; zmiany reguł/promptu
      działają na żywo (Hot-Reload), a zapis jest chroniony wspólną blokadą (.lock).
@@ -91,7 +95,7 @@ Zmiana terminu w glosariuszu:
 
 C. ANALIZA I NAPRAWA PACZEK (Backup Analyzer)
 ════════════════════════════════════════════════════════════
-Uruchom: Aquarius Codex Pro - Backup Analyzer.exe (albo Backup_Analyzer.vbs / Analiza.bat).
+Uruchom: AC PRO - Backup Analyzer.exe (albo Backup_Analyzer.vbs / Analiza.bat).
 
 1) Analiza
    • Wybierz 📁 Cały katalog backup/, 📖 Jedna wybrana książka lub ☑️ Wybrane książki.

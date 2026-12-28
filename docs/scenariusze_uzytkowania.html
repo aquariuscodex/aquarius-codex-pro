@@ -440,23 +440,28 @@ code {
       <div class="sc-head">
         <div>
           <span class="sc-num">Scenariusz 02</span>
-          <h2>🎬 Długa książka (300–2000+ stron) z Reżyserem i Autopilotem</h2>
+          <h2>🎬 Długa książka (300–2000+ stron) z Reżyserem, Matrycą Narzędzi i Autopilotem</h2>
         </div>
         <div class="sc-meta">
-          <span class="badge gold">Reżyser v2.1</span>
-          <span class="badge">Autopilot / tryb ręczny</span>
+          <span class="badge gold">Reżyser &amp; Vision 2.0</span>
+          <span class="badge">AUTO / MANUAL</span>
         </div>
       </div>
-      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz obszerną książkę o zróżnicowanej strukturze (wstęp, rozdziały, tabele, dodatki) i chcesz mieć pełną kontrolę nad jakością oraz kosztami.</div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz obszerną książkę o zróżnicowanej strukturze (wstęp, zwykła proza, rozdziały z tabelami i wzorami, skany, bibliografia) i chcesz, aby program sam włączał i wygaszał odpowiednie narzędzia dla poszczególnych stron.</div>
       <ol class="steps">
-        <li>Przeciągnij oryginalny plik PDF lub EPUB do okna programu. Ustaw <strong>Stron / paczkę</strong> na <code>5</code> (dla darmowych kont z niskim TPM: <code>2–3</code>) i włącz pigułki <span class="ui-pill">🔢 Nr TOC</span>, <span class="ui-pill">⚡ Bez myślenia</span> oraz <span class="ui-pill">👁️ Audyt Vision</span>.</li>
-        <li>W zakładce <span class="ui-pill">📖 Glosariusz</span> kliknij <span class="ui-pill">🔍 Wykryj</span>, przejrzyj główne nazwy własne i wpisz preferowane polskie odpowiedniki w kolumnie <strong>3. ✍️ Korekta człowieka</strong>.</li>
-        <li>Kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span>. Reżyser wykona 4-stopniowy audyt całej książki (powyżej 800 str. zapyta o audyt pełny lub szybki) i wyświetli okno <strong>„Profil książki”</strong> z estymatorem czasu, kosztów i zalecanymi ustawieniami.</li>
-        <li>Zatwierdź profil i przełącz się na zakładkę <span class="ui-pill">🎬 Plan książki</span>. Zobaczysz wygenerowane etapy (<code>0, 1, 2A…, 3, 4, 5</code>), zakresy stron i receptury.</li>
-        <li>Wybierz styl prowadzenia:
+        <li>Przeciągnij oryginalny plik PDF lub EPUB do okna programu (jeśli pracujesz w niezamaksymalizowanym oknie na laptopie, przełącznik <strong>🔍 Auto</strong> na górnym pasku sam dopasuje skalę interfejsu). Ustaw <strong>Stron / paczkę</strong> na <code>5</code> i zostaw włączone pigułki <span class="ui-pill">🔢 Nr TOC</span>, <span class="ui-pill">⚡ Bez myślenia</span> oraz <span class="ui-pill">👁️ Audyt Vision</span>.</li>
+        <li>Wybierz poziom autonomii klikając odznakę obok pigułki <span class="ui-pill">👁️ Audyt Vision</span>:
           <ul>
-            <li><strong>🤖 Autopilot WŁ.:</strong> kolejne etapy wykonują się same; po każdym działa bezkosztowa bramka jakości (0 tokenów) i maks. 1 ponowienie krytycznych paczek.</li>
-            <li><strong>🤖 Autopilot WYŁ. (tryb ręczny):</strong> po każdym etapie program pauzuje, pozwala sprawdzić ocenę 0–100 i czeka na kliknięcie <span class="ui-pill">▶️ Kontynuuj</span> lub <span class="ui-pill">🔁 Ponów etap</span>.</li>
+            <li><strong>🤖 AUTO (zalecane na start i do nocnych kolejek):</strong> Audyt Vision działa w 100% autonomicznie — sam bada układ stron, dobiera ustawienia i buduje Matrycę Narzędzi dla każdego etapu (bez zatrzymywania pracy wyskakującym okienkiem).</li>
+            <li><strong>🎛️ MANUAL (dla eksperymentów):</strong> po audycie otworzy okno <strong>Matrycy Narzędzi</strong>, w którym możesz ręcznie włączyć lub wygasić wybrane narzędzia (<code>Vision+LaTeX</code>, <code>Docling OCR</code>, <code>Indeksy PDF</code>, <code>Ostrożne filtry</code>, <code>Wykresy wektorowe</code>, <code>AIOCR</code>), a także przełączać je per etap w zakładce <span class="ui-pill">🎬 Plan książki</span>.</li>
+          </ul>
+        </li>
+        <li>W zakładce <span class="ui-pill">📖 Glosariusz</span> kliknij <span class="ui-pill">🔍 Wykryj</span>, przejrzyj główne nazwy własne i wpisz preferowane polskie odpowiedniki w kolumnie <strong>3. ✍️ Korekta człowieka</strong>.</li>
+        <li>Kliknij <span class="ui-pill">▶ ROZPOCZNIJ TŁUMACZENIE</span> i otwórz zakładkę <span class="ui-pill">🎬 Plan książki</span>. Zobaczysz wygenerowane etapy (<code>0, 1, 2A…, 3, 4, 5</code>), zakresy stron oraz aktywne i wygaszone narzędzia każdego etapu.</li>
+        <li>Wybierz styl prowadzenia etapów:
+          <ul>
+            <li><strong>🤖 Autopilot WŁ.:</strong> kolejne etapy wykonują się same; po każdym działa bezkosztowa bramka jakości (0 tokenów, z profilem dopasowanym do rodzaju stron) i maks. 1 ponowienie krytycznych paczek.</li>
+            <li><strong>🤖 Autopilot WYŁ. (tryb krokowy):</strong> po każdym etapie program pauzuje, pozwala sprawdzić ocenę 0–100 (oraz w trybie <code>MANUAL</code> przełączyć narzędzia kolejnego etapu) i czeka na kliknięcie <span class="ui-pill">▶️ Kontynuuj</span> lub <span class="ui-pill">🔁 Ponów etap</span>.</li>
           </ul>
         </li>
         <li>Po zakończeniu otwórz <span class="ui-pill">📊 Raport</span> (<code>plan_ksiazki_raport.md</code>), w którym znajdziesz oceny każdego etapu i ewentualne gotowe komendy <code>--reset-bad</code>.</li>
@@ -468,24 +473,24 @@ code {
       <div class="sc-head">
         <div>
           <span class="sc-num">Scenariusz 03</span>
-          <h2>🧪 Podręcznik naukowy ze wzorami i napisami na ilustracjach</h2>
+          <h2>🧪 Podręcznik matematyczny / naukowy ze wzorami i napisami na ilustracjach</h2>
         </div>
         <div class="sc-meta">
-          <span class="badge">SVG / MathML</span>
-          <span class="badge gold">RapidOCR / AIOCR</span>
+          <span class="badge">Vision + LaTeX (≥50% wzorów)</span>
+          <span class="badge gold">RapidOCR / Wbudowany AIOCR</span>
         </div>
       </div>
-      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz podręcznik matematyki, fizyki, chemii lub inżynierii zawierający równania, wzory chemiczne oraz wykresy z angielskimi opisami osi i strzałek.</div>
+      <div class="sc-when"><strong>Kiedy użyć:</strong> tłumaczysz podręcznik matematyki, fizyki, chemii lub inżynierii zawierający gęste równania, wzory chemiczne oraz wykresy z obcojęzycznymi opisami osi i strzałek.</div>
       <ol class="steps">
-        <li>W zakładce <span class="ui-pill">⚙️ Silnik AI</span> włącz pigułkę <span class="ui-pill">🧪 Nauka</span> — temperatura automatycznie przestawi się na <code>0.05</code>, włączy się rozpoznawanie wzorów Doclinga i wektorowe równania SVG/MathML.</li>
-        <li>Upewnij się, że masz skonfigurowany model z Vision (np. <strong>Google Gemini</strong> w jednym ze slotów chmury) — posłuży do automatycznego doczytywania stron ze zgubionymi wzorami i audytu Vision.</li>
+        <li>W zakładce <span class="ui-pill">⚙️ Silnik AI</span> zostaw aktywny <span class="ui-pill">👁️ Audyt Vision</span> (<span class="ui-pill ok">AUTO</span>) lub włącz <span class="ui-pill">🧪 Nauka</span> — temperatura ustawi się na <code>0.05</code>, a równania zostaną wyrenderowane jako wektorowe SVG/MathML.</li>
+        <li>Skonfiguruj model z obsługą obrazu (Vision) — np. <strong>Gemma 4 / Qwen-VL</strong> lokalnie w LM Studio lub <strong>Google Gemini</strong> w chmurze. Gdy Audyt Vision wykryje, że na etapie <strong>≥ 50% stron zawiera wzory matematyczne</strong>, automatycznie wygasi powolny moduł wzorów Doclinga i przepisze strony bezpośrednio przez <strong>Vision + LaTeX</strong> (kilkukrotnie szybciej i bez gubienia ułamków czy całek!).</li>
         <li>Wybierz silnik tłumaczenia napisów na grafikach (włączenie jednego wyłącza drugi):
           <ul>
-            <li><span class="ui-pill">🔤 RapidOCR</span> (zalecany na start): 0 tokenów za lokalny odczyt OCR, obsługuje nawet <strong>napisy pionowe</strong> na osiach wykresów; wymaga pakietu z <code>Install.bat /optional</code>.</li>
-            <li><span class="ui-pill">🤖 AIOCR</span>: używa zewnętrznego modułu AIOCR (API v1) lub wbudowanego Vision; ewentualna awaria serwera AIOCR nie przerywa eksportu książki.</li>
+            <li><span class="ui-pill">🔤 RapidOCR</span>: 0 tokenów za lokalny odczyt OCR, obsługuje także <strong>napisy pionowe</strong> na osiach wykresów; wymaga pakietu z <code>Install.bat /optional</code>.</li>
+            <li><span class="ui-pill">🤖 AIOCR</span>: używa wbudowanego modułu <strong>AIOCR Translator (API v1)</strong> (możesz go też otworzyć osobno przyciskiem <span class="ui-pill gold">🖼️ Tłumacz obrazki (AIOCR)</span>); automatycznie chroni gęste tablice referencyjne (&gt; 150 mikro-napisów, jak układ okresowy) w czystym oryginale.</li>
           </ul>
         </li>
-        <li>Uruchom tłumaczenie. Dzięki zasadzie <strong>„wszystko albo nic”</strong> każda ilustracja jest podmieniana tylko wtedy, gdy wszystkie jej etykiety przejdą kontrolę ponownym odczytem (oryginały zostają bezpieczne w <code>_orig_img\</code>).</li>
+        <li>Uruchom tłumaczenie. Dzięki zasadzie <strong>„wszystko albo nic”</strong> każda ilustracja jest podmieniana tylko wtedy, gdy jej etykiety przejdą weryfikację (oryginały zostają bezpieczne w <code>_orig_img\</code>).</li>
         <li>Po zakończeniu otwórz książkę w <strong>Backup Analyzerze</strong> i kliknij <span class="ui-pill">🖼️ Ilustracje</span> — otworzy się raport HTML z miniaturami <em>przed / po</em>, listą etykiet i dokładnym powodem dla każdej grafiki pozostawionej w oryginale.</li>
       </ol>
       <div class="callout tip"><strong>Pamięć podręczna:</strong> wyniki Doclinga zapisują się w <code>_cache\pages\</code> po skrócie SHA-256, więc ponowne przebudowy lub testy A/B nie tracą czasu na powtórne skanowanie tych samych stron.</div>
@@ -593,7 +598,7 @@ code {
       </div>
       <div class="sc-when"><strong>Kiedy użyć:</strong> po ukończeniu każdej książki (żeby upewnić się, że ocena to 96+ / A+) albo gdy chcesz porównać dwa modele AI na tej samej książce.</div>
       <ol class="steps">
-        <li>Uruchom <strong>Aquarius Codex Pro - Backup Analyzer.exe</strong>, wybierz <span class="ui-pill">📖 Jedna wybrana książka</span> (lub cały <code>backup/</code>) i kliknij <span class="ui-pill">▶ ROZPOCZNIJ ANALIZĘ</span>.</li>
+        <li>Uruchom <strong>AC PRO - Backup Analyzer.exe</strong>, wybierz <span class="ui-pill">📖 Jedna wybrana książka</span> (lub cały <code>backup/</code>) i kliknij <span class="ui-pill">▶ ROZPOCZNIJ ANALIZĘ</span>.</li>
         <li>Sprawdź ocenę 0–100 (cel: <strong>≥ 96</strong>), kliknij wiersze oznaczone <code>❌ Krytyczne</code>, aby zobaczyć cytaty uciętego tekstu lub wycieku języka, oraz zajrzyj do zakładki <span class="ui-pill">📘 Plik końcowy</span>.</li>
         <li>Przed resetem kliknij <span class="ui-pill">📑 Kopia</span> na pasku książki (bezpieczna migawka <code>… — kopia 1</code>).</li>
         <li>Kliknij <span class="ui-pill">🔧 RESETUJ USZKODZONE</span> (lub <span class="ui-pill">✂️ RESETUJ URWANE</span> / <span class="ui-pill">🔧✂️ USZKODZONE + URWANE</span>). Program utworzy <code>progress.json.bak</code> i wykasuje wpisy tylko dla wadliwych paczek.</li>

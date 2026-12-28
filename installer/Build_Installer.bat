@@ -49,8 +49,8 @@ if not defined ISCC (
   exit /b 1
 )
 echo Kompilator: "!ISCC!"
-if not exist "..\Aquarius Codex Pro.exe" (
-  echo [BLAD] Brak "Aquarius Codex Pro.exe" w folderze programu.
+if not exist "..\AC PRO - Hybrid AI Book Translator.exe" (
+  echo [BLAD] Brak "AC PRO - Hybrid AI Book Translator.exe" w folderze programu.
   pause
   exit /b 1
 )

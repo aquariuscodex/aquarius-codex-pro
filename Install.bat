@@ -163,8 +163,8 @@ if "!OPT!"=="T" (
 echo.
 echo ============================================================================
 echo   INSTALACJA ZAKONCZONA POMYSLNIE!
-echo   Uruchom program: "Aquarius Codex Pro.exe"  (lub START.bat)
-echo   Analiza backupow: "Aquarius Codex Pro - Backup Analyzer.exe"  (lub Analiza.bat)
+echo   Uruchom program: "AC PRO - Hybrid AI Book Translator.exe"  (lub START.bat)
+echo   Analiza backupow: "AC PRO - Backup Analyzer.exe"  (lub Analiza.bat)
 echo ============================================================================
 echo.
 pause

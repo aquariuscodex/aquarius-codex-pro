@@ -96,8 +96,8 @@ Built for long, complex books (even 2,400+ pages), it splits documents into resi
 
 1. **Download or clone** this repository.
 2. Run **`Install.bat`** to verify requirements, create the Python virtual environment (`venv`), and install all dependencies.
-3. Launch the translator via **`Aquarius Codex Pro.exe`** *(or **`START.bat`** / **`Aquarius Codex Pro - Hybrid AI Book Translator.vbs`**)*, drop your PDF or EPUB, choose your engines, and click **▶ START TRANSLATION**.
-4. Audit finished books and repair individual chunks anytime via **`Aquarius Codex Pro - Backup Analyzer.exe`** *(or **`Backup_Analyzer.vbs`** / **`Analiza.bat`**)*.
+3. Launch the translator via **`AC PRO - Hybrid AI Book Translator.exe`** *(or **`START.bat`** / **`AC PRO - Hybrid AI Book Translator.vbs`**)*, drop your PDF or EPUB, choose your engines, and click **▶ START TRANSLATION**.
+4. Audit finished books and repair individual chunks anytime via **`AC PRO - Backup Analyzer.exe`** *(or **`Backup_Analyzer.vbs`** / **`Analiza.bat`**)*.
    > 🛡️ The `.exe` launchers are not digitally signed, so on the first launch Windows SmartScreen may show *“Windows protected your PC”* — click **More info → Run anyway**. They only start the app with the Python environment created by `Install.bat`.
 
 ---
