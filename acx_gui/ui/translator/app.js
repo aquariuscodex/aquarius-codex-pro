@@ -1703,6 +1703,14 @@
     setTxt('tab-btn-glossary', "📖 " + t.tab_glossary);
     setTxt('tab-btn-email', "✉️ " + t.tab_email);
     setTxt('tab-btn-proofread', "🎓 " + (t.tab_proofread || "Proofread"));
+    setTxt('tab-btn-plan', "🎬 " + (t.tab_plan || "Book plan"));
+    setTxt('btn-plan-continue', t.plan_btn_continue || '▶️ Continue');
+    setTxt('btn-plan-retry', t.plan_btn_retry || '🔁 Retry stage');
+    setTxt('btn-plan-open-md', t.plan_btn_open || '📄 Open plan');
+    setTxt('btn-plan-report', t.plan_btn_report || '📊 Report');
+    { const rb = document.getElementById('btn-plan-refresh'); if (rb) rb.title = t.plan_btn_refresh || 'Refresh'; }
+    if (!(PLAN_STATE.stages && PLAN_STATE.stages.length)) setTxt('plan-book-meta', t.plan_meta_empty || 'Choose a book or start a translation to see the Director’s stage plan.');
+    try { renderPlanAutopilotButton(); } catch (e) {}
     setTxt('lbl-pr-only-lang', t.lbl_pr_only_lang);
     setTxt('lbl-pr-m-preset', t.lbl_preset);
     setTxt('lbl-pr-m-model', t.lbl_expert_model);
@@ -3715,7 +3723,7 @@
   }
 
   function _planScoreBadgeHtml(st, esc) {
-    if (st?.skipped) return '<span class="plan-score-badge plan-score-none">pominięty</span>';
+    if (st?.skipped) return '<span class="plan-score-badge plan-score-none">' + esc((STATE.i18n || {}).plan_skipped || 'skipped') + '</span>';
     const sc = _extractStageScore(st);
     if (sc === null) return '';
     const cls = sc >= 80 ? 'plan-score-good' : (sc >= 60 ? 'plan-score-mid' : 'plan-score-low');
@@ -3727,7 +3735,8 @@
     if (!btn) return;
     const on = STATE.autopilot !== false;
     btn.classList.toggle('active', on);
-    btn.textContent = on ? '🤖 Autopilot: WŁ.' : '✋ Autopilot: WYŁ.';
+    const ti = STATE.i18n || {};
+    btn.textContent = on ? (ti.plan_autopilot_on || '🤖 Autopilot: ON') : (ti.plan_autopilot_off || '✋ Autopilot: OFF');
   }
 
   function selectPlanStage(stageId) {
@@ -3779,7 +3788,7 @@
     if (banner) {
       if (PLAN_STATE.paused) {
         banner.style.display = 'block';
-        banner.textContent = '⏸️ Etap ' + (PLAN_STATE.paused_stage || '?') + ' gotowy — kliknij „▶️ Kontynuuj”, aby przejść do kolejnego etapu.';
+        banner.textContent = ((STATE.i18n || {}).plan_paused || '⏸️ Stage {stage} is ready — click “▶️ Continue” to go to the next stage.').replace('{stage}', PLAN_STATE.paused_stage || '?');
       } else {
         banner.style.display = 'none';
         banner.textContent = '';
@@ -3791,15 +3800,16 @@
     if (!listEl) return;
 
     if (!data?.has_plan || !PLAN_STATE.stages.length) {
-      if (metaEl) metaEl.textContent = 'Brak wygenerowanego planu dla wybranej książki — zostanie utworzony automatycznie po audycie Reżysera.';
+      if (metaEl) metaEl.textContent = (STATE.i18n || {}).plan_none || 'No plan for this book yet — it is created automatically after the Director’s audit.';
       listEl.innerHTML = '';
       return;
     }
 
     if (metaEl) {
-      metaEl.textContent = '📘 ' + (data.book_title || 'Książka') + ' · etapy: ' + PLAN_STATE.stages.length +
-        (data.total_pages ? (' · str.: ' + data.total_pages) : '') +
-        (data.total_chunks ? (' · paczki: ' + data.total_chunks) : '');
+      const ti = STATE.i18n || {};
+      metaEl.textContent = '📘 ' + (data.book_title || ti.plan_book || 'Book') + ' · ' + (ti.plan_stages || 'stages') + ': ' + PLAN_STATE.stages.length +
+        (data.total_pages ? (' · ' + (ti.plan_pages || 'pages') + ': ' + data.total_pages) : '') +
+        (data.total_chunks ? (' · ' + (ti.plan_chunks || 'chunks') + ': ' + data.total_chunks) : '');
     }
 
     if (!PLAN_STATE.selected_stage_id || !PLAN_STATE.stages.some(s => String(s.id) === PLAN_STATE.selected_stage_id)) {
@@ -3887,10 +3897,11 @@
 
   async function onAuditModeAsk(d) {
     if (!d || !d.answer) return;
+    const ti = STATE.i18n || {};
     const useFull = confirm(
-      'Duża książka (' + (d.total_pages || '?') + ' stron > 800).\n\n' +
-      'OK = Pełny audyt Vision wszystkich stron (zalecany dla dokładnych zakresów)\n' +
-      'Anuluj = Szybki audyt (~21 stron)'
+      (ti.plan_big_book || 'Large book ({pages} pages > 800).').replace('{pages}', d.total_pages || '?') + '\n\n' +
+      (ti.plan_big_book_ok || 'OK = full Vision audit of all pages (recommended for exact ranges)') + '\n' +
+      (ti.plan_big_book_cancel || 'Cancel = quick audit (~21 pages)')
     );
     try { await pywebview.api.answer_audit_mode(d.answer, useFull ? 'full' : 'fast'); } catch (e) {}
   }
@@ -3909,7 +3920,7 @@
 
   async function retrySelectedPlanStage() {
     if (!PLAN_STATE.selected_stage_id) {
-      alert('Wybierz na liście etap tłumaczenia (2A, 2B…), który chcesz ponowić.');
+      alert((STATE.i18n || {}).plan_pick_stage || 'Pick a translation stage (2A, 2B…) in the list to retry it.');
       return;
     }
     await retryPlanStageById(PLAN_STATE.selected_stage_id);

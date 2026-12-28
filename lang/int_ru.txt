@@ -541,6 +541,26 @@ audit_ctrl_auto_short = AUTO
 audit_ctrl_manual_short = MANUAL
 plan_tools_auto = 🤖 Инструменты: AUTO
 plan_tools_manual = 🎛️ Инструменты: MANUAL
+tab_plan = План книги
+plan_btn_continue = ▶️ Продолжить
+plan_btn_retry = 🔁 Повторить этап
+plan_btn_open = 📄 Открыть план
+plan_btn_report = 📊 Отчёт
+plan_btn_refresh = Обновить
+plan_meta_empty = Выберите книгу или запустите перевод, чтобы увидеть поэтапный план Режиссёра.
+plan_skipped = пропущен
+plan_autopilot_on = 🤖 Автопилот: ВКЛ.
+plan_autopilot_off = ✋ Автопилот: ВЫКЛ.
+plan_paused = ⏸️ Этап {stage} готов — нажмите «▶️ Продолжить», чтобы перейти к следующему этапу.
+plan_none = Для этой книги ещё нет плана — он будет создан автоматически после аудита Режиссёра.
+plan_book = Книга
+plan_stages = этапы
+plan_pages = стр.
+plan_chunks = пакеты
+plan_big_book = Большая книга ({pages} стр. > 800).
+plan_big_book_ok = OK = полный Vision-аудит всех страниц (рекомендуется для точных диапазонов)
+plan_big_book_cancel = Отмена = быстрый аудит (~21 стр.)
+plan_pick_stage = Выберите в списке этап перевода (2A, 2B…), который нужно повторить.
 pill_rapidocr = RapidOCR
 pill_aiocr = AIOCR
 tip_rapidocr_title = 🔤 RapidOCR — надписи на иллюстрациях

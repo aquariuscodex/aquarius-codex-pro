@@ -7,6 +7,7 @@ v2.2.0
 + 🛡️ Usunięto przeszukiwanie przypadkowych folderów dysku przy ładowaniu AIOCR; zaktualizowano listy zależności, `LICENSE` i `THIRD_PARTY_LICENSES` (w tym słownik polski `sjp.pl` na Apache 2.0).
 + 🔧 AIOCR nie przerywa już eksportu przy gęstych tablicach (np. układ okresowy); instalator i instrukcje wskazują nowe launchery „AC PRO - …”.
 + 🏷️ Nagłówek okna: u góry nazwa programu (Hybrid AI Book Translator / Backup Analyzer), pod spodem Aquarius Codex Pro; tytuł okna „AC PRO - … v2.2.0”.
++ 🌐 Zakładka „Plan książki” przetłumaczona na wszystkie języki interfejsu (EN/RU/ZH).
 
 v2.1.1
 + 📧 Powiadomienia e-mail: brak duplikatów po zerwaniu rozłączania (QUIT), natychmiastowe zatrzymanie przy błędnym haśle lub odrzuconym adresie (bez ryzyka blokady konta Google).

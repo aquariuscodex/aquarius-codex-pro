@@ -541,6 +541,26 @@ audit_ctrl_auto_short = AUTO
 audit_ctrl_manual_short = MANUAL
 plan_tools_auto = 🤖 Narzędzia: AUTO
 plan_tools_manual = 🎛️ Narzędzia: MANUAL
+tab_plan = Plan książki
+plan_btn_continue = ▶️ Kontynuuj
+plan_btn_retry = 🔁 Ponów etap
+plan_btn_open = 📄 Otwórz plan
+plan_btn_report = 📊 Raport
+plan_btn_refresh = Odśwież
+plan_meta_empty = Wybierz książkę lub uruchom tłumaczenie, aby zobaczyć plan etapowy Reżysera.
+plan_skipped = pominięty
+plan_autopilot_on = 🤖 Autopilot: WŁ.
+plan_autopilot_off = ✋ Autopilot: WYŁ.
+plan_paused = ⏸️ Etap {stage} gotowy — kliknij „▶️ Kontynuuj”, aby przejść do kolejnego etapu.
+plan_none = Brak wygenerowanego planu dla wybranej książki — zostanie utworzony automatycznie po audycie Reżysera.
+plan_book = Książka
+plan_stages = etapy
+plan_pages = str.
+plan_chunks = paczki
+plan_big_book = Duża książka ({pages} stron > 800).
+plan_big_book_ok = OK = Pełny audyt Vision wszystkich stron (zalecany dla dokładnych zakresów)
+plan_big_book_cancel = Anuluj = Szybki audyt (~21 stron)
+plan_pick_stage = Wybierz na liście etap tłumaczenia (2A, 2B…), który chcesz ponowić.
 pill_rapidocr = RapidOCR
 pill_aiocr = AIOCR
 tip_rapidocr_title = 🔤 RapidOCR — napisy na ilustracjach

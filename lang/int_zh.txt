@@ -541,6 +541,26 @@ audit_ctrl_auto_short = AUTO
 audit_ctrl_manual_short = MANUAL
 plan_tools_auto = 🤖 工具：AUTO
 plan_tools_manual = 🎛️ 工具：MANUAL
+tab_plan = 书籍计划
+plan_btn_continue = ▶️ 继续
+plan_btn_retry = 🔁 重试阶段
+plan_btn_open = 📄 打开计划
+plan_btn_report = 📊 报告
+plan_btn_refresh = 刷新
+plan_meta_empty = 选择一本书或开始翻译，即可查看导演的分阶段计划。
+plan_skipped = 已跳过
+plan_autopilot_on = 🤖 自动驾驶：开
+plan_autopilot_off = ✋ 自动驾驶：关
+plan_paused = ⏸️ 阶段 {stage} 已完成——点击「▶️ 继续」进入下一阶段。
+plan_none = 此书尚无计划——导演审计后将自动生成。
+plan_book = 书籍
+plan_stages = 阶段
+plan_pages = 页
+plan_chunks = 分块
+plan_big_book = 大型书籍（{pages} 页 > 800）。
+plan_big_book_ok = 确定 = 对所有页面进行完整 Vision 审计（推荐，用于精确划分区间）
+plan_big_book_cancel = 取消 = 快速审计（约 21 页）
+plan_pick_stage = 请在列表中选择要重试的翻译阶段（2A、2B…）。
 pill_rapidocr = RapidOCR
 pill_aiocr = AIOCR
 tip_rapidocr_title = 🔤 RapidOCR — 插图文字

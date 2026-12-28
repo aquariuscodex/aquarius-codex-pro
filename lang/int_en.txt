@@ -548,6 +548,26 @@ audit_ctrl_auto_short = AUTO
 audit_ctrl_manual_short = MANUAL
 plan_tools_auto = 🤖 Tools: AUTO
 plan_tools_manual = 🎛️ Tools: MANUAL
+tab_plan = Book plan
+plan_btn_continue = ▶️ Continue
+plan_btn_retry = 🔁 Retry stage
+plan_btn_open = 📄 Open plan
+plan_btn_report = 📊 Report
+plan_btn_refresh = Refresh
+plan_meta_empty = Choose a book or start a translation to see the Director’s stage plan.
+plan_skipped = skipped
+plan_autopilot_on = 🤖 Autopilot: ON
+plan_autopilot_off = ✋ Autopilot: OFF
+plan_paused = ⏸️ Stage {stage} is ready — click “▶️ Continue” to go to the next stage.
+plan_none = No plan for this book yet — it is created automatically after the Director’s audit.
+plan_book = Book
+plan_stages = stages
+plan_pages = pages
+plan_chunks = chunks
+plan_big_book = Large book ({pages} pages > 800).
+plan_big_book_ok = OK = full Vision audit of all pages (recommended for exact ranges)
+plan_big_book_cancel = Cancel = quick audit (~21 pages)
+plan_pick_stage = Pick a translation stage (2A, 2B…) in the list to retry it.
 pill_rapidocr = RapidOCR
 pill_aiocr = AIOCR
 tip_rapidocr_title = 🔤 RapidOCR — text on illustrations
