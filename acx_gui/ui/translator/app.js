@@ -1746,6 +1746,7 @@
     setTxt('lbl-pill-aiocr', t.pill_aiocr || 'AIOCR');
     mdlTexts();
     setTxt('btn-open-aiocr', t.btn_open_aiocr || '🖼️ Translate images (AIOCR)');
+    setTxt('btn-quickstart', t.btn_quickstart || '🚀 Quick Start (3-page sample)');
     setTxt('lbl-pr-pill-imgcap', t.pill_img_cap || 'AI Captions');
     setTxt('lbl-pr-pill-toc', t.pill_number_toc || 'TOC No.');
     setTxt('lbl-pr-pill-reas', t.pill_no_think || 'No Think');

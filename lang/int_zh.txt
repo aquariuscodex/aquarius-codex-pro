@@ -568,6 +568,7 @@ tip_rapidocr_body = 本地 OCR（在您的电脑上运行，0 token）精确定�
 tip_aiocr_title = 🤖 AIOCR — 插图文字翻译（内置）
 tip_aiocr_body = 内置 AIOCR 引擎可自动识别、结合术语表翻译并替换图表、示意图和插图上的文字。\n• 需要视觉模型（Vision），例如本地 LM Studio（Qwen-VL / Gemma）或云端视觉模型。\n• 原图安全保存在 _orig_img\ 中；若出错或模型不可用，将保留原图且书籍导出正常完成。\n• 开启 AIOCR 会关闭 RapidOCR。
 btn_open_aiocr = 🖼️ 翻译图片文字 (AIOCR)
+btn_quickstart = 🚀 快速开始（3 页示例）
 bp_title = 👁️ 书籍档案 — 视觉审核与工具矩阵
 bp_intro = 视觉审核已分析本书并匹配最佳工具。在 MANUAL 模式下可手动开关任意工具，或点击 AUTO 交由程序自主决策。
 bp_keep = 保留我的设置

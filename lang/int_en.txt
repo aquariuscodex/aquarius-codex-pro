@@ -575,6 +575,7 @@ tip_rapidocr_body = Local OCR (on your computer, 0 tokens) finds the exact posit
 tip_aiocr_title = 🤖 AIOCR — text on illustrations (built-in)
 tip_aiocr_body = Built-in AIOCR engine detects, translates (with the glossary), and replaces text directly on diagrams, charts, and illustrations.\n• Requires a vision model, e.g. locally in LM Studio (Qwen-VL / Gemma) or in the cloud.\n• Originals are kept in _orig_img\; on error or if the model is unavailable, the original stays and book export finishes normally.\n• Turning AIOCR on turns RapidOCR off.
 btn_open_aiocr = 🖼️ Translate images (AIOCR)
+btn_quickstart = 🚀 Quick Start (3-page sample)
 bp_title = 👁️ Book profile — Vision Audit & Tool Matrix
 bp_intro = Vision Audit analyzed the book and selected matching pipeline tools. Toggle any tool ON/OFF in MANUAL mode or switch to AUTO for autonomous operation.
 bp_keep = Keep my settings

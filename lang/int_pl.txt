@@ -568,6 +568,7 @@ tip_rapidocr_body = Lokalny OCR (na Twoim komputerze, 0 tokenów) znajduje dokł
 tip_aiocr_title = 🤖 AIOCR — napisy na ilustracjach (wbudowany)
 tip_aiocr_body = Wbudowany silnik AIOCR wykrywa, tłumaczy (z glosariuszem) i podmienia napisy bezpośrednio na schematach, wykresach i ilustracjach.\n• Wymaga modelu z obrazem (Vision), np. lokalnie w LM Studio (Qwen-VL / Gemma) albo w chmurze.\n• Oryginały ilustracji są chronione w _orig_img\; przy błędzie lub niedostępności modelu zostaje oryginał, a eksport książki idzie dalej.\n• Włączenie AIOCR wyłącza RapidOCR.
 btn_open_aiocr = 🖼️ Tłumacz obrazki (AIOCR)
+btn_quickstart = 🚀 Szybki start (próbka 3 stron)
 bp_title = 👁️ Profil książki — Audyt Vision i Matryca Narzędzi
 bp_intro = Audyt Vision przeanalizował książkę i dobrał narzędzia do jej układu. W trybie MANUAL możesz przełączyć dowolne narzędzie ON/OFF lub kliknąć AUTO, aby program działał autonomicznie.
 bp_keep = Zostaw moje ustawienia
