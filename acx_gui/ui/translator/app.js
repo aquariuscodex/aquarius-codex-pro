@@ -1696,7 +1696,7 @@
     setTxt('lbl-translate-title', t.chk_translate_title);
     setTxt('settings-close-btn', t.btn_close);
 
-    setTxt('hdr-title', (t.app_title || "").toUpperCase());
+    setTxt('hdr-title', (t.header_title || t.app_title || "").toUpperCase());  // program name on top, brand below
     setTxt('hdr-sub', t.header_subtitle);
     setTxt('drop-text', t.drop_text);
     setTxt('tab-btn-engine', "⚙️ " + t.tab_engine);

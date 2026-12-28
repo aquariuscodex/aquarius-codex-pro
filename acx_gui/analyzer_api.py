@@ -903,12 +903,15 @@ def bind_native_dnd(window, api: AnalyzerGUIAPI):
 
 
 
+WINDOW_TITLE = f"AC PRO - Backup Analyzer v{APP_VERSION}"  # same name as the launcher .exe
+
+
 def launch_analyzer_gui(initial_target: str = "") -> None:
     """Start the pywebview Backup Analyzer window."""
     api = AnalyzerGUIAPI(initial_target=initial_target)
     html_rendered = load_ui_html("analyzer", {"__LOGO_HTML__": get_logo_html(), "__APP_VERSION__": APP_VERSION})
     window = webview.create_window(
-        f"{APP_NAME} v{APP_VERSION}",
+        WINDOW_TITLE,
         html=html_rendered,
         js_api=api,
         width=1120,
@@ -921,4 +924,4 @@ def launch_analyzer_gui(initial_target: str = "") -> None:
     from acx_gui.win_icon import prepare_app_window
 
     # own taskbar entry + Aquarius icon with a magnifier (Backup Analyzer) instead of the Python icon
-    webview.start(**prepare_app_window("analyzer", window, f"{APP_NAME} v{APP_VERSION}"))
+    webview.start(**prepare_app_window("analyzer", window, WINDOW_TITLE))

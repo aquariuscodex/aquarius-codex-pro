@@ -6,6 +6,7 @@ v2.2.0
 + 🪟 主窗口新增「🖼️ 翻译图片文字 (AIOCR)」按钮可直接打开独立 AIOCR 窗口；更新 4 种语言的提示与使用手册，并新增离线 HTML 指南（`docs\`）。
 + 🛡️ 移除加载 AIOCR 时的磁盘相邻目录扫描；更新依赖清单、`LICENSE` 及 `THIRD_PARTY_LICENSES`（含 Apache 2.0 协议的 `sjp.pl` 波兰语词典）。
 + 🔧 AIOCR 遇到密集参考表（如完整元素周期表）时不再中断导出；安装程序与说明已改用新的启动器「AC PRO - …」。
++ 🏷️ 窗口标题：上方为程序名称（Hybrid AI Book Translator / Backup Analyzer），下方为 Aquarius Codex Pro；窗口标题栏为「AC PRO - … v2.2.0」。
 
 v2.1.1
 + 📧 邮件通知：断开连接（QUIT）出错不再重复发送邮件，密码错误或地址被拒立即停止（避免 Google 账号被锁）。

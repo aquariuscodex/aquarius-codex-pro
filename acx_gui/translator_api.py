@@ -2662,12 +2662,15 @@ def bind_native_dnd(window, api: HermesAPI):
 
 
 
+WINDOW_TITLE = f"AC PRO - Hybrid AI Book Translator v{APP_VERSION}"  # same name as the launcher .exe
+
+
 def launch_translator_gui() -> None:
     """Start the main Aquarius Codex PRO pywebview window."""
     api = HermesAPI()
     html_rendered = load_ui_html("translator", {"__LOGO_HTML__": get_logo_html(), "__APP_VERSION__": APP_VERSION})
     window = webview.create_window(
-        f"{APP_NAME} v{APP_VERSION}",
+        WINDOW_TITLE,
         html=html_rendered,
         js_api=api,
         width=1140,
@@ -2687,4 +2690,4 @@ def launch_translator_gui() -> None:
     from acx_gui.win_icon import prepare_app_window
 
     # own taskbar entry + Aquarius icon in the title bar / taskbar (instead of the Python icon)
-    webview.start(**prepare_app_window("translator", window, f"{APP_NAME} v{APP_VERSION}"))
+    webview.start(**prepare_app_window("translator", window, WINDOW_TITLE))

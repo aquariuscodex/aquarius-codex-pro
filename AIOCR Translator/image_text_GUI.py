@@ -748,7 +748,7 @@ class Api:
 def main():
     api = Api()
     win = webview.create_window(
-        "Aquarius Codex Pro · AIOCR",
+        f"AC PRO - AIOCR Translator v{getattr(engine, 'APP_VERSION', '')}".rstrip(" v"),
         html=build_html(),
         js_api=api,
         width=1020,

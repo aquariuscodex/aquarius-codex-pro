@@ -22,6 +22,7 @@ v2.2.0 (Current)
 + 🪟 New “🖼️ Translate images (AIOCR)” button in Translator GUI opens the standalone AIOCR window; refreshed AIOCR tooltips, 4-language user guides, and offline HTML guides (`docs\`).
 + 🛡️ Removed arbitrary disk directory scanning in AIOCR discovery; updated dependency files, `LICENSE`, and `THIRD_PARTY_LICENSES` (including `sjp.pl` Polish dictionary under Apache 2.0).
 + 🔧 AIOCR no longer aborts the export on dense reference charts (e.g. a full periodic table); the installer and guides point to the new “AC PRO - …” launchers.
++ 🏷️ Window header: program name on top (Hybrid AI Book Translator / Backup Analyzer), Aquarius Codex Pro below; title bar “AC PRO - … v2.2.0”.
 
 v2.1.1
 + 📧 Email notifications: no duplicate sends on QUIT disconnect, immediate stop on wrong credentials or rejected address (preventing Google account lockouts).

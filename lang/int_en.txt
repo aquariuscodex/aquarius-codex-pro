@@ -1,5 +1,6 @@
 app_title = Aquarius Codex Pro
-header_subtitle = Hybrid AI Book Translator (PDF / EPUB) → HTML + PDF + EPUB 3
+header_title = Hybrid AI Book Translator
+header_subtitle = Aquarius Codex Pro · PDF / EPUB → HTML + PDF + EPUB 3
 chk_translate_title = 🏷️ Append translated book title to output filenames
 chk_scientific_mode = 🧪 Scientific / Technical document (Math, Physics, Chemistry — native equations)
 
