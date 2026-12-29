@@ -34,7 +34,7 @@ Built for long, complex books (even 2,400+ pages), it splits documents into ligh
 ## ✨ Key Features
 
 ### 🖼️ Built-in AIOCR Translator & RapidOCR (Illustration Text Translation)
-- **Built-in `AIOCR Translator/` (API v1):** shipped right inside Aquarius Codex Pro — works automatically during book export (toggle **🤖 AIOCR**) and as a standalone window via the **🖼️ Translate images (AIOCR)** button (or `AIOCR Translator/AC AIOCR.vbs`). See [AIOCR Translator/README.md](AIOCR%20Translator/README.md).
+- **Built-in `AIOCR Translator/` (API v1):** shipped right inside Aquarius Codex Pro — works automatically during book export (toggle **🤖 AIOCR**) and as a standalone window via the **🖼️ Translate images (AIOCR)** button (or `AIOCR Translator/AC AIOCR.vbs`). See [AIOCR Translator/README.md](AIOCR%20Translator/README.md). Also available as a separate, lightweight program: [aquarius-codex-aiocr](https://github.com/aquariuscodex/aquarius-codex-aiocr).
 - **Local RapidOCR Option (0 Tokens):** toggle **🔤 RapidOCR** for local OCR reading (including vertical chart axis labels), with the AI model translating only the extracted label list.
 - **“All or Nothing” Safety & Originals Protected:** originals stay untouched in `_orig_img/`; if a Vision model (e.g. LM Studio) is unavailable or an error occurs, the original image is kept and book export completes normally. Inspect before/after results via Backup Analyzer's **🖼️ Illustrations** HTML report.
 - **Note on AI Models:** AI model weights (such as Qwen-VL or Gemma) are **not bundled** — users download and run models under each model provider's own license and terms.

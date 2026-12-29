@@ -34,7 +34,7 @@ Zaprojektowana z myślą o długich i wymagających publikacjach (nawet powyżej
 ## ✨ Najważniejsze funkcje
 
 ### 🖼️ Wbudowany AIOCR Translator i RapidOCR (tłumaczenie napisów na ilustracjach)
-- **Wbudowany `AIOCR Translator/` (API v1):** dostarczany razem z Aquarius Codex Pro — działa automatycznie przy eksporcie książki (przełącznik **🤖 AIOCR**) oraz w osobnym oknie przez przycisk **🖼️ Tłumacz obrazki (AIOCR)** (lub `AIOCR Translator/AC AIOCR.vbs`). Szczegóły: [AIOCR Translator/README.md](../AIOCR%20Translator/README.md).
+- **Wbudowany `AIOCR Translator/` (API v1):** dostarczany razem z Aquarius Codex Pro — działa automatycznie przy eksporcie książki (przełącznik **🤖 AIOCR**) oraz w osobnym oknie przez przycisk **🖼️ Tłumacz obrazki (AIOCR)** (lub `AIOCR Translator/AC AIOCR.vbs`). Szczegóły: [AIOCR Translator/README.md](../AIOCR%20Translator/README.md). Dostępny też jako osobny, lekki program: [aquarius-codex-aiocr](https://github.com/aquariuscodex/aquarius-codex-aiocr).
 - **Lokalny RapidOCR (0 tokenów):** przełącznik **🔤 RapidOCR** czyta napisy lokalnie (także pionowe opisy osi wykresów), a model AI tłumaczy tylko listę odczytanych etykiet.
 - **Zasada „wszystko albo nic” i ochrona oryginałów:** oryginały zostają w `_orig_img/`; jeśli model Vision (np. LM Studio) jest niedostępny albo wystąpi błąd, zostaje oryginalna grafika, a eksport książki kończy się normalnie. Wyniki przed i po obejrzysz w raporcie HTML **🖼️ Ilustracje** w Backup Analyzerze.
 - **Modele AI:** wagi modeli (np. Qwen-VL, Gemma) **nie są dołączone** — użytkownik pobiera je i uruchamia na licencji i warunkach danego dostawcy.

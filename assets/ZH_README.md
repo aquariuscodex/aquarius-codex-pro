@@ -34,7 +34,7 @@
 ## ✨ 核心功能
 
 ### 🖼️ 内置 AIOCR Translator 与 RapidOCR（插图文字翻译）
-- **内置 `AIOCR Translator/`（API v1）：** 随 Aquarius Codex Pro 一同提供——导出书籍时自动运行（开关 **🤖 AIOCR**），也可通过 **🖼️ 翻译图片文字 (AIOCR)** 按钮（或 `AIOCR Translator/AC AIOCR.vbs`）在独立窗口中使用。详见 [AIOCR Translator/README.md](../AIOCR%20Translator/README.md)。
+- **内置 `AIOCR Translator/`（API v1）：** 随 Aquarius Codex Pro 一同提供——导出书籍时自动运行（开关 **🤖 AIOCR**），也可通过 **🖼️ 翻译图片文字 (AIOCR)** 按钮（或 `AIOCR Translator/AC AIOCR.vbs`）在独立窗口中使用。详见 [AIOCR Translator/README.md](../AIOCR%20Translator/README.md)。也可作为独立的轻量程序使用：[aquarius-codex-aiocr](https://github.com/aquariuscodex/aquarius-codex-aiocr)。
 - **本地 RapidOCR（0 Token）：** 开关 **🔤 RapidOCR** 在本地识别文字（包括图表的竖排坐标轴标签），AI 模型只翻译识别出的标签列表。
 - **“全有或全无”原则与原图保护：** 原图保存在 `_orig_img/`；若 Vision 模型（如 LM Studio）不可用或出错，则保留原图，书籍导出照常完成。可在 Backup Analyzer 的 **🖼️ 插图** HTML 报告中查看前后对比。
 - **关于 AI 模型：** 程序**不附带** AI 模型权重（如 Qwen-VL、Gemma）——用户需按各模型提供方的许可与条款自行下载和运行。
